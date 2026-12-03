@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 
+mod agent;
 mod agents;
+mod app_update;
 mod editor;
 mod git;
 mod remotes;
@@ -168,6 +170,7 @@ pub fn run() {
         .manage(update::Pending::default())
         .manage(tray::Tray::default())
         .manage(remotes::Remotes::default())
+        .manage(app_update::Updates::default())
         .manage(LaunchFolder(Mutex::new(folder_arg(
             &std::env::args().collect::<Vec<_>>(),
         ))))
@@ -207,6 +210,8 @@ pub fn run() {
             remotes::set_git_watch,
             git::git_pull,
             git::migrate_task,
+            app_update::update_app,
+            app_update::app_update,
             tray::set_tray_enabled,
             tray::agent_waiting,
             tray::set_tray_text,

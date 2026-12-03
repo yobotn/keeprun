@@ -93,6 +93,29 @@ pub struct AppSpec {
     /// succeeds. Runs on start, restart and agent start, never on a restart after a crash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_start: Option<String>,
+    /// Bring the app to the new commits on its remote branch without being asked: "now", as
+    /// soon as a background check finds them, or a local time of day such as "03:00". The
+    /// desktop app does it, as the signed-in user: pull, install, build, migrate, restart.
+    /// None: only when the user clicks Update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<String>,
+    /// Stop the app before an update builds it, and start it again afterwards. For apps whose
+    /// build writes over the files the running app serves, such as Next.js: building beside
+    /// them would break the running app for the length of the build.
+    #[serde(default)]
+    pub stop_to_build: bool,
+}
+
+/// Whether an `auto_update` value is "now" or a time of day "HH:MM".
+pub fn valid_auto_update(v: &str) -> bool {
+    v == "now" || time_of_day(v).is_some()
+}
+
+/// Hours and minutes of an "HH:MM" value.
+pub fn time_of_day(v: &str) -> Option<(u8, u8)> {
+    let (h, m) = v.split_once(':')?;
+    let (h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60 && v.len() == 5).then_some((h, m))
 }
 
 /// A saved one-off command for an app. Runs in the app folder with the app environment.
@@ -173,6 +196,9 @@ pub struct UpdateApp {
     pub health_restart: Option<bool>,
     /// Saved task to run before every start. An empty string turns it off.
     pub before_start: Option<String>,
+    /// "now", a time of day "HH:MM", or an empty string to turn automatic updates off.
+    pub auto_update: Option<String>,
+    pub stop_to_build: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +266,9 @@ pub struct AppView {
     pub restarts: u32,
     /// Unix time in milliseconds of the next restart attempt.
     pub next_restart_at: Option<u64>,
+    /// The port picked for `PORT=auto` on the current or last run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_port: Option<u16>,
     pub stats: Option<Stats>,
     /// The running or most recent task since the agent started.
     #[serde(default)]
@@ -261,6 +290,25 @@ pub struct AppView {
     /// The database seems to need migrating. None when nothing says so.
     #[serde(default)]
     pub migration: Option<MigrationStatus>,
+    /// The build and the checked-out commit. None when the app has no build task or its
+    /// folder is not in a Git repository.
+    #[serde(default)]
+    pub build: Option<BuildStatus>,
+}
+
+/// Where the build stands against the code, for an app with a build task in a Git folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BuildStatus {
+    /// The saved task that builds the app.
+    pub task: String,
+    /// The commit checked out now.
+    pub commit: String,
+    /// The commit the last build through Keeprun came from, or the one seen first.
+    pub built_commit: Option<String>,
+    /// Unix time in milliseconds of that build. None when nothing has been built yet.
+    pub built_at: Option<u64>,
+    /// The checked-out commit is not the built one: run the build task, then restart.
+    pub stale: bool,
 }
 
 /// Why Keeprun thinks an app's database needs migrating.
@@ -326,6 +374,28 @@ pub struct AppIssue {
     pub summary: String,
     /// Output around the first occurrence, with repeats removed.
     pub excerpt: Vec<String>,
+    /// A cause Keeprun recognises in the error, with a fix it can offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<IssueHint>,
+}
+
+/// A cause Keeprun recognises in an app's error output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IssueHint {
+    /// The app could not bind its port because Windows reserves it (an excluded port range,
+    /// usually held for Hyper-V or WSL). Setting PORT to `auto` gets around it.
+    ReservedPort,
+}
+
+/// The PORT value that makes Keeprun pick a free port on every start.
+pub const AUTO_PORT: &str = "auto";
+
+/// Whether PORT in `env` asks for an automatically chosen port.
+pub fn wants_auto_port(env: &BTreeMap<String, String>) -> bool {
+    env.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("PORT"))
+        .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case(AUTO_PORT))
 }
 
 /// Body of `GET /apps/{id}/issue`.

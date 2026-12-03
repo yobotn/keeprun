@@ -10,13 +10,14 @@ use crate::health;
 use crate::job::{self, Job};
 use anyhow::{anyhow, Context, Result};
 use keeprun_core::issue::{self, IssueTracker, Levels};
-use keeprun_core::migrate;
 use keeprun_core::model::{
-    changed_keys, read_env_file, slugify, AppSpec, AppState, AppView, EnvFileStatus, Event,
-    EventKind, HealthStatus, IssueReport, LogLine, MigrationStatus, NewApp, OutsideCopy,
-    RestartPolicy, RunTask, Stats, Stream, TaskRun, TaskSpec, UpdateApp,
+    changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
+    BuildStatus, EnvFileStatus, Event, EventKind, HealthStatus, IssueReport, LogLine,
+    MigrationStatus, NewApp, OutsideCopy, RestartPolicy, RunTask, Stats, Stream, TaskRun, TaskSpec,
+    UpdateApp,
 };
 use keeprun_core::Settings;
+use keeprun_core::{build, migrate};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -104,6 +105,16 @@ struct Managed {
     health_restarted: Mutex<bool>,
     /// Migration files added since the last successful migrate run, from the last check.
     migration_files: Mutex<Vec<String>>,
+    /// The build against the checked-out commit, from the last check. None without a build
+    /// task or a Git repository.
+    build: Mutex<Option<BuildStatus>>,
+}
+
+/// The commit the last build through Keeprun came from. Saved next to the app's logs.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Built {
+    commit: String,
+    at: u64,
 }
 
 type EnvVars = BTreeMap<String, String>;
@@ -138,6 +149,9 @@ struct Runtime {
     generation: u64,
     restarts: u32,
     next_restart_at: Option<u64>,
+    /// The port picked for `PORT=auto` on the current or last run. Saved next to the logs, so
+    /// the app comes back on the same port after an agent restart when it is still free.
+    auto_port: Option<u16>,
     cpu_sample: Option<(Instant, u64)>,
     cpu_percent: f32,
     /// Env file variables the current process started with. None without a linked file or
@@ -364,6 +378,7 @@ impl Managed {
         });
         AppView {
             migration,
+            build: self.build.lock().unwrap().clone(),
             spec,
             state,
             pid: rt.pid,
@@ -371,6 +386,7 @@ impl Managed {
             started_at: rt.started_at,
             restarts: rt.restarts,
             next_restart_at: rt.next_restart_at,
+            auto_port: rt.auto_port,
             stats,
             task: self.task.lock().unwrap().run.clone(),
             issue,
@@ -381,6 +397,15 @@ impl Managed {
                 .flatten(),
         }
     }
+}
+
+/// Why a port in a Windows excluded range cannot be used, and the two ways out.
+fn reserved_port_message(port: u16, lo: u16, hi: u16) -> String {
+    format!(
+        "Port {port} is reserved by Windows (excluded port range {lo}-{hi}, usually held for \
+         Hyper-V or WSL), so no program can listen on it. Set the port to auto and Keeprun picks \
+         a free one on every start, or choose another port."
+    )
 }
 
 /// What started a run.
@@ -435,9 +460,15 @@ impl Supervisor {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
+        let auto_port = std::fs::read_to_string(self.auto_port_path(&spec.id))
+            .ok()
+            .and_then(|t| t.trim().parse().ok());
         Arc::new(Managed {
             spec: RwLock::new(spec),
-            rt: Mutex::new(Runtime::default()),
+            rt: Mutex::new(Runtime {
+                auto_port,
+                ..Runtime::default()
+            }),
             logs,
             task: Mutex::new(TaskSlot::default()),
             env_cache: Mutex::default(),
@@ -446,6 +477,7 @@ impl Supervisor {
             health: Mutex::default(),
             health_restarted: Mutex::default(),
             migration_files: Mutex::default(),
+            build: Mutex::default(),
         })
     }
 
@@ -564,6 +596,8 @@ impl Supervisor {
             health_check: None,
             health_restart: false,
             before_start: None,
+            auto_update: None,
+            stop_to_build: false,
         };
         {
             let mut apps = self.apps.write().unwrap();
@@ -586,6 +620,7 @@ impl Supervisor {
         }
         if let Ok(m) = self.get(&id) {
             self.check_migrations(&m);
+            self.check_build(&m);
         }
         self.event(&id, EventKind::Added, "App added");
         tracing::info!(app = %id, "app added");
@@ -665,6 +700,18 @@ impl Supervisor {
             let v = v.trim();
             spec.before_start = (!v.is_empty()).then(|| v.to_string());
         }
+        if let Some(v) = u.auto_update {
+            let v = v.trim();
+            if !v.is_empty() && !valid_auto_update(v) {
+                return Err(SupError::BadRequest(format!(
+                    "Automatic update \"{v}\" is not valid. Use now, a time of day such as 03:00, or none."
+                )));
+            }
+            spec.auto_update = (!v.is_empty()).then(|| v.to_string());
+        }
+        if let Some(v) = u.stop_to_build {
+            spec.stop_to_build = v;
+        }
         if let Some(task) = &spec.before_start {
             if !spec.tasks.iter().any(|t| &t.name == task) {
                 return Err(SupError::BadRequest(
@@ -688,13 +735,19 @@ impl Supervisor {
         }
         self.db.update_app(&spec)?;
         if spec.cwd != before.cwd {
-            // Migrations of the old folder say nothing about the new one.
+            // Migrations and builds of the old folder say nothing about the new one.
             let _ = std::fs::remove_file(self.migrations_path(id));
             m.migration_files.lock().unwrap().clear();
             m.logs.clear_migration();
+            let _ = std::fs::remove_file(self.built_path(id));
         }
         let changed = describe_changes(&before, &spec);
+        let tasks_changed =
+            spec.tasks != before.tasks || spec.cwd != before.cwd || spec.command != before.command;
         *m.spec.write().unwrap() = spec;
+        if tasks_changed {
+            self.check_build(&m);
+        }
         let running = m.state().is_active();
         let note = if running && needs_restart(&before, &m.spec.read().unwrap()) {
             " Restart to apply."
@@ -797,6 +850,9 @@ impl Supervisor {
         let Some(port) = job::port_of(env) else {
             return Ok(());
         };
+        if let Some((lo, hi)) = job::reserved_range(port) {
+            return Err(SupError::BadRequest(reserved_port_message(port, lo, hi)));
+        }
         for (other, m) in apps.iter().filter(|(k, _)| k.as_str() != id) {
             let spec = m.spec.read().unwrap().clone();
             if job::port_of(&m.effective_env(&spec).0) == Some(port) {
@@ -819,9 +875,31 @@ impl Supervisor {
         env
     }
 
-    /// Port given in the app env as PORT, if another process already listens on it.
+    /// Ports the other apps are set to or were given for `PORT=auto`, so a new automatic
+    /// port never collides with one that is about to start.
+    fn other_ports(&self, id: &str) -> Vec<u16> {
+        let apps = self.apps.read().unwrap();
+        apps.iter()
+            .filter(|(k, _)| k.as_str() != id)
+            .filter_map(|(_, m)| {
+                let spec = m.spec.read().unwrap().clone();
+                job::port_of(&m.effective_env(&spec).0).or_else(|| m.rt.lock().unwrap().auto_port)
+            })
+            .collect()
+    }
+
+    fn auto_port_path(&self, id: &str) -> PathBuf {
+        self.settings.logs_dir().join(id).join("auto-port")
+    }
+
+    /// Port given in the app env as PORT, if Windows reserves it or another process already
+    /// listens on it. Checked before the start, so the app does not crash and restart over a
+    /// port it can never get.
     fn port_conflict(env: &EnvVars) -> Option<String> {
         let port = job::port_of(env)?;
+        if let Some((lo, hi)) = job::reserved_range(port) {
+            return Some(reserved_port_message(port, lo, hi));
+        }
         let (pid, _) = job::listening_ports()
             .into_iter()
             .find(|(_, p)| *p == port)?;
@@ -860,7 +938,7 @@ impl Supervisor {
         let spec = m.spec.read().unwrap().clone();
         let id = spec.id.clone();
 
-        let (env, file) = m.effective_env(&spec);
+        let (mut env, file) = m.effective_env(&spec);
         // A missing or broken env file is reported but does not stop the app from starting:
         // keeping it up comes first, and the status shows the error.
         if let Some(Err(e)) = &file {
@@ -870,7 +948,28 @@ impl Supervisor {
         m.rt.lock().unwrap().env_file_loaded = file.and_then(Result::ok);
         // A copy started outside Keeprun would hold the port and print errors nobody sees here.
         self.end_copies(std::slice::from_ref(m));
-        let started = Self::port_conflict(&env).map_or_else(
+        // PORT=auto: a free port, the same as last time when it is still free.
+        let mut refused = None;
+        if keeprun_core::model::wants_auto_port(&env) {
+            let prefer = m.rt.lock().unwrap().auto_port;
+            match job::free_port(prefer, &self.other_ports(&id)) {
+                Some(port) => {
+                    if let Some(k) = env.keys().find(|k| k.eq_ignore_ascii_case("PORT")).cloned() {
+                        env.insert(k, port.to_string());
+                    }
+                    m.rt.lock().unwrap().auto_port = Some(port);
+                    if let Err(e) = std::fs::write(self.auto_port_path(&id), port.to_string()) {
+                        tracing::warn!(app = %id, "cannot save auto port: {e}");
+                    }
+                    m.logs.push(
+                        Stream::System,
+                        format!("PORT is auto: using free port {port}"),
+                    );
+                }
+                None => refused = Some("No free port found for PORT=auto.".to_string()),
+            }
+        }
+        let started = refused.or_else(|| Self::port_conflict(&env)).map_or_else(
             || job::spawn_in_job(&spec.cwd, &spec.command, &env),
             |msg| Err(anyhow!(msg)),
         );
@@ -1285,6 +1384,9 @@ impl Supervisor {
             if migrate::task(&spec.tasks).is_some_and(|t| Some(&t.name) == name.as_ref()) {
                 sup.accept_migrations(&m2);
             }
+            if build::task(&spec.tasks).is_some_and(|t| Some(&t.name) == name.as_ref()) {
+                sup.accept_build(&m2);
+            }
             if restart {
                 let state = m2.state();
                 let result = if state.is_active() {
@@ -1504,6 +1606,85 @@ impl Supervisor {
         self.view(id)
     }
 
+    fn built_path(&self, id: &str) -> PathBuf {
+        self.settings.logs_dir().join(id).join("built.json")
+    }
+
+    /// Compare the checked-out commit with the one the last build came from. The first look
+    /// only records the commit: Keeprun cannot know what was built before it. Nothing is
+    /// known without a build task, outside a Git repository, or for a development server.
+    fn check_build(&self, m: &Managed) {
+        let (id, cwd, task) = {
+            let spec = m.spec.read().unwrap();
+            // A development server builds as it runs: its build is never behind.
+            let task = (!build::dev_server(&spec.cwd, &spec.command))
+                .then(|| build::task(&spec.tasks).map(|t| t.name.clone()))
+                .flatten();
+            (spec.id.clone(), spec.cwd.clone(), task)
+        };
+        let status = task.and_then(|task| {
+            let commit = build::head(&cwd)?;
+            let path = self.built_path(&id);
+            let built: Option<Built> = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok());
+            let built = match built {
+                Some(b) => b,
+                None => {
+                    let b = Built {
+                        commit: commit.clone(),
+                        at: now_ms(),
+                    };
+                    Self::record_built(&path, &b);
+                    b
+                }
+            };
+            Some(BuildStatus {
+                task,
+                stale: built.commit != commit,
+                commit,
+                built_commit: Some(built.commit),
+                built_at: Some(built.at),
+            })
+        });
+        *m.build.lock().unwrap() = status;
+    }
+
+    fn record_built(path: &std::path::Path, built: &Built) {
+        if let Ok(json) = serde_json::to_string(built) {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    /// The checked-out commit counts as built, from now: after the build task succeeded, or
+    /// when the user says the app was built another way.
+    fn accept_build(&self, m: &Managed) {
+        let (id, cwd) = {
+            let spec = m.spec.read().unwrap();
+            (spec.id.clone(), spec.cwd.clone())
+        };
+        if let Some(commit) = build::head(&cwd) {
+            Self::record_built(
+                &self.built_path(&id),
+                &Built {
+                    commit,
+                    at: now_ms(),
+                },
+            );
+        }
+        self.check_build(m);
+    }
+
+    /// User action: the app is built, e.g. from a terminal.
+    pub fn dismiss_build(&self, id: &str) -> Result<AppView, SupError> {
+        let m = self.get(id)?;
+        self.accept_build(&m);
+        self.view(id)
+    }
+
     /// End the running task and its process tree.
     pub fn stop_task(&self, id: &str) -> Result<AppView, SupError> {
         let m = self.get(id)?;
@@ -1546,6 +1727,7 @@ impl Supervisor {
                         .collect();
                     for m in &apps {
                         sup.check_migrations(m);
+                        sup.check_build(m);
                     }
                     for (m, found) in sup.find_copies(&apps) {
                         *m.outside.lock().unwrap() = found
@@ -1660,7 +1842,7 @@ impl Supervisor {
         let Some(check) = spec.health_check.clone() else {
             return;
         };
-        let (generation, young) = {
+        let (generation, young, auto_port) = {
             let rt = m.rt.lock().unwrap();
             if rt.state != Some(AppState::Running) {
                 return;
@@ -1668,7 +1850,7 @@ impl Supervisor {
             let young = rt
                 .started_instant
                 .is_none_or(|t| t.elapsed() < HEALTH_GRACE);
-            (rt.generation, young)
+            (rt.generation, young, rt.auto_port)
         };
         if young {
             return;
@@ -1678,6 +1860,7 @@ impl Supervisor {
             self.stats(m, &ports)
                 .and_then(|s| s.ports.first().copied())
                 .or_else(|| job::port_of(&Self::spec_env(&spec)))
+                .or(auto_port)
         };
         let result = match health::target(&check, port) {
             Ok(t) => health::check(&t).await,
@@ -1928,6 +2111,19 @@ fn describe_changes(a: &AppSpec, b: &AppSpec) -> String {
         parts.push(match &b.before_start {
             Some(t) => format!("task before start to {t}"),
             None => "task before start off".into(),
+        });
+    }
+    if a.stop_to_build != b.stop_to_build {
+        parts.push(format!(
+            "stop before an update builds to {}",
+            if b.stop_to_build { "on" } else { "off" }
+        ));
+    }
+    if a.auto_update != b.auto_update {
+        parts.push(match b.auto_update.as_deref() {
+            Some("now") => "automatic update to as soon as new commits are found".into(),
+            Some(t) => format!("automatic update to every day at {t}"),
+            None => "automatic update off".into(),
         });
     }
     if a.health_restart != b.health_restart {
@@ -2709,6 +2905,69 @@ mod tests {
         s.check_migrations(&m);
         assert!(s.view(&id).unwrap().migration.is_some());
         s.stop(&id).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn build_is_stale_once_the_commit_moves() {
+        let s = sup("build");
+        let id = app(
+            &s,
+            "builder",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::Never,
+            0,
+        );
+        let dir = own_folder(&s, &id, "build-app");
+        // Not in a Git repository, or no build task: nothing to say.
+        s.update(&id, tasks(&[("build", "echo built")])).unwrap();
+        s.check_build(&s.get(&id).unwrap());
+        assert!(s.view(&id).unwrap().build.is_none());
+        let git = dir.join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        std::fs::write(
+            git.join("HEAD"),
+            "ref: refs/heads/main
+",
+        )
+        .unwrap();
+        let commit = |c: char| {
+            std::fs::write(git.join("refs/heads/main"), c.to_string().repeat(40)).unwrap()
+        };
+        commit('a');
+        s.update(&id, tasks(&[])).unwrap();
+        assert!(s.view(&id).unwrap().build.is_none());
+
+        // The first look records the commit as built: Keeprun cannot know better.
+        s.update(&id, tasks(&[("build", "echo built")])).unwrap();
+        let b = s.view(&id).unwrap().build.expect("no build status");
+        assert_eq!((b.task.as_str(), b.stale), ("build", false));
+        assert_eq!(b.built_commit.as_deref(), Some(b.commit.as_str()));
+
+        // A pull moves the commit: the build is stale until the build task runs.
+        commit('b');
+        s.check_build(&s.get(&id).unwrap());
+        assert!(s.view(&id).unwrap().build.unwrap().stale);
+        s.run_task(
+            &id,
+            RunTask {
+                name: Some("build".into()),
+                command: None,
+                restart: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(wait_task(&s, &id, 10).await.exit_code, Some(0));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let b = s.view(&id).unwrap().build.unwrap();
+        assert!(!b.stale);
+        assert_eq!(b.built_commit.as_deref(), Some("b".repeat(40).as_str()));
+
+        // Built from a terminal: the user marks it.
+        commit('c');
+        s.check_build(&s.get(&id).unwrap());
+        assert!(s.view(&id).unwrap().build.unwrap().stale);
+        assert!(!s.dismiss_build(&id).unwrap().build.unwrap().stale);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

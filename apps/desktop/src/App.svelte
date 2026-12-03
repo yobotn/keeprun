@@ -7,6 +7,7 @@
     ChevronDown,
     Download,
     CirclePower,
+    CircleStop,
     Monitor,
     Moon,
     Play,
@@ -15,7 +16,6 @@
     Search,
     Server,
     Settings2,
-    Square,
     Sun,
     TriangleAlert,
   } from "@lucide/svelte";
@@ -420,6 +420,9 @@
                     <StatusDot state={app.state} issue={showsIssue(app)} />
                   {/if}
                   <span class="flex-1 truncate">{app.name}</span>
+                  {#if showsIssue(app) && app.state === "running"}
+                    <TriangleAlert size={11} class="shrink-0 text-warn" aria-label={t("app.printingErrors")} />
+                  {/if}
                   {#if behindOf(app)}
                     <span
                       class="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-warn"
@@ -458,6 +461,7 @@
                 {#if selected.state === "running" && selected.health && !selected.health.ok}<span class="text-warn">· {t("app.notResponding")}</span>{:else if showsIssue(selected) && selected.state === "running"}<span class="text-warn">· {t("app.printingErrors")}</span>{/if}
                 {#if selected.state === "exited" && selected.exit_code !== null}{t("app.exitCode", { code: selected.exit_code })}{/if}
                 {#if restartCountdown !== null}{t("app.restartIn", { seconds: restartCountdown })}{/if}
+                {#if isActive(selected.state) && selected.restarts > 0}<span class="text-warn">· {t("app.restartedTimes", { count: selected.restarts })}</span>{/if}
               {/if}
             </span>
             <div class="flex-1"></div>
@@ -468,12 +472,12 @@
               </button>
             {:else}
               {#if isActive(selected.state)}
-                <button class="btn" disabled={busy} onclick={() => stop(selected!.id)} title={t("app.stopHint")}>
-                  <Square size={13} />
+                <button class="btn btn-danger" disabled={busy} onclick={() => stop(selected!.id)} title={t("app.stopHint")}>
+                  <CircleStop size={13} />
                   {t("app.stop")}
                 </button>
                 <button
-                  class="btn"
+                  class="btn btn-warn"
                   disabled={busy || selected.state === "restarting"}
                   onclick={() => restart(selected!.id)}
                   title={t("app.restartHint")}
@@ -508,7 +512,11 @@
                   ? 'border-accent font-medium text-fg'
                   : 'border-transparent text-fg-muted hover:text-fg'}"
                 onclick={() => (tab = tb)}
-                title="Ctrl+{i + 1}">{tabLabel(tb)}</button
+                title="Ctrl+{i + 1}"
+                >{tabLabel(tb)}{#if tb === "logs" && selected && showsIssue(selected) && isActive(selected.state)}<span
+                    class="ms-1.5 inline-block size-1.5 rounded-full bg-warn align-middle"
+                    title={t("app.printingErrors")}
+                  ></span>{/if}</button
               >
             {/each}
           </div>

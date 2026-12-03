@@ -6,7 +6,7 @@
 //! a browser retrying a broken page 60 times still gives one short excerpt. A successful
 //! request or build after the errors stop clears it, and so does a new run.
 
-use crate::model::{format_utc, AppIssue, AppState, AppView, Event, LogLevel};
+use crate::model::{format_utc, AppIssue, AppState, AppView, Event, IssueHint, LogLevel};
 use std::collections::VecDeque;
 
 /// Lines kept before the error line, e.g. the file name Next.js prints above it.
@@ -126,13 +126,18 @@ fn is_error(raw: &str, s: &str) -> bool {
         "error[E",
         "error TS",
     ];
-    const CONTAINS: [&str; 8] = [
+    const CONTAINS: [&str; 12] = [
         "Module not found",
         "Cannot find module",
         ": error TS",
         ": error CS",
         "panicked at",
         "EADDRINUSE",
+        // A port in a Windows excluded range: Node, Python, Rust and .NET each say it their way.
+        "EACCES",
+        "WinError 10013",
+        "os error 10013",
+        "forbidden by its access permissions",
         "] ERROR",
         // Postgres started directly by an app that runs as LocalSystem
         "by a user with administrative permissions is not permitted",
@@ -140,6 +145,22 @@ fn is_error(raw: &str, s: &str) -> bool {
     starts_with_error_type(s)
         || STARTS.iter().any(|p| s.starts_with(p))
         || CONTAINS.iter().any(|p| s.contains(p))
+}
+
+/// Whether an error line says the app could not bind its port for lack of permission. On
+/// Windows that is WSAEACCES (10013), which a port in an excluded range gives to every
+/// program: Node prints `listen EACCES: permission denied 0.0.0.0:3000`, Python
+/// `[WinError 10013]`, Rust `os error 10013` and .NET `An attempt was made to access a socket
+/// in a way forbidden by its access permissions`.
+pub fn reserved_port_error(line: &str) -> bool {
+    let s = clean(line).to_ascii_lowercase();
+    s.contains("forbidden by its access permissions")
+        || s.contains("winerror 10013")
+        || s.contains("os error 10013")
+        || (s.contains("eacces")
+            && ["listen", "bind", "address", "port"]
+                .iter()
+                .any(|w| s.contains(w)))
 }
 
 /// Whether a line of app output reports an error, a success, or neither.
@@ -363,6 +384,7 @@ impl IssueTracker {
             count: 1,
             summary: truncate(&clean(line), SUMMARY_MAX),
             excerpt,
+            hint: reserved_port_error(line).then_some(IssueHint::ReservedPort),
         });
     }
 
@@ -431,7 +453,17 @@ pub fn agent_prompt(app: &AppView, events: &[Event], local_system: bool) -> Opti
             format_utc(issue.last_at)
         )
     };
-    p.push_str(&format!("Error seen: {seen}\n\n"));
+    p.push_str(&format!("Error seen: {seen}\n"));
+    if issue.hint == Some(IssueHint::ReservedPort) {
+        p.push_str(&format!(
+            "Likely cause: the port is in a Windows excluded port range (reserved, usually for \
+             Hyper-V or WSL), so no program can bind it. This is not a bug in the code. Fix it \
+             in Keeprun: set the app's port to auto (`keeprun set {id} --port auto`), so Keeprun \
+             picks a free port on every start, or choose a port outside the ranges that `netsh \
+             interface ipv4 show excludedportrange protocol=tcp` lists.\n"
+        ));
+    }
+    p.push('\n');
     p.push_str("First occurrence, repeats removed:\n```\n");
     for l in &issue.excerpt {
         p.push_str(l);
@@ -458,6 +490,40 @@ pub fn agent_prompt(app: &AppView, events: &[Event], local_system: bool) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_port_lines() {
+        for l in [
+            "Error: listen EACCES: permission denied 0.0.0.0:3000",
+            "PermissionError: [WinError 10013] An attempt was made to access a socket in a way forbidden by its access permissions",
+            "Error: Address already in use (os error 10013)",
+            "System.Net.Sockets.SocketException (10013): An attempt was made to access a socket in a way forbidden by its access permissions.",
+        ] {
+            assert_eq!(classify(l), Signal::Error, "{l}");
+            assert!(reserved_port_error(l), "{l}");
+        }
+        for l in [
+            "Error: listen EADDRINUSE: address already in use :::3000",
+            "Error: EACCES: permission denied, open 'C:\\x\\.env'",
+        ] {
+            assert!(!reserved_port_error(l), "{l}");
+        }
+        let mut t = IssueTracker::default();
+        t.feed(
+            "Error: listen EACCES: permission denied 0.0.0.0:3000",
+            1_000,
+        );
+        assert_eq!(
+            t.current(1_000).unwrap().hint,
+            Some(IssueHint::ReservedPort)
+        );
+        let mut t = IssueTracker::default();
+        t.feed(
+            "Error: listen EADDRINUSE: address already in use :::3000",
+            1_000,
+        );
+        assert_eq!(t.current(1_000).unwrap().hint, None);
+    }
 
     #[test]
     fn classify_lines() {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-  import { Bot, Copy, Database, ExternalLink, FolderOpen, LoaderCircle, TriangleAlert } from "@lucide/svelte";
-  import { api, appPort, desktop, formatBytes, formatDuration, formatTime, isActive, type AppView } from "./api";
+  import { Bot, Copy, Database, ExternalLink, FolderOpen, Hammer, LoaderCircle, TriangleAlert } from "@lucide/svelte";
+  import { api, appPort, desktop, formatBytes, isAutoPort, formatDuration, formatTime, isActive, type AppView } from "./api";
   import { t } from "./i18n/index.svelte";
   import EventsList from "./EventsList.svelte";
   import GitInfo from "./GitInfo.svelte";
@@ -49,6 +49,22 @@
 
   // Errors while running: copy a ready prompt for a coding agent, or dismiss.
   let issueError = $state("");
+  let switchingPort = $state(false);
+  const reservedPort = $derived(app.issue?.hint === "reserved-port" && !isAutoPort(app.env.PORT));
+
+  // The port is in a Windows excluded range: PORT=auto gets a free one on every start.
+  async function useFreePort() {
+    issueError = "";
+    switchingPort = true;
+    try {
+      await api.update(app.id, { env: { ...app.env, PORT: "auto" } });
+      await api.restart(app.id);
+    } catch (e) {
+      issueError = (e as Error).message;
+    } finally {
+      switchingPort = false;
+    }
+  }
   let promptCopied = $state(false);
   async function copyPrompt() {
     issueError = "";
@@ -155,6 +171,32 @@
       migrationError = (e as Error).message;
     }
   }
+  // The code moved on since the last build: run the build task, and the agent restarts the
+  // app when it succeeds.
+  let buildFor = $state({ id: "", since: 0 });
+  let buildError = $state("");
+  const buildRun = $derived(buildFor.id === app.id && app.task && app.task.started_at >= buildFor.since ? app.task : null);
+  const building = $derived(!!buildRun?.running);
+  const buildFailed = $derived(!!buildRun && !buildRun.running && buildRun.exit_code !== 0);
+  const short = (hash: string | null) => (hash ?? "").slice(0, 7);
+  async function build(task: string) {
+    buildError = "";
+    buildFor = { id: app.id, since: Date.now() - 1000 };
+    try {
+      await api.runTask(app.id, { name: task, restart: true });
+    } catch (e) {
+      buildFor = { id: "", since: 0 };
+      buildError = (e as Error).message;
+    }
+  }
+  async function dismissBuild() {
+    buildError = "";
+    try {
+      await api.dismissBuild(app.id);
+    } catch (e) {
+      buildError = (e as Error).message;
+    }
+  }
   // Starting, and the task set to run before start is still running.
   const prestart = $derived(
     app.state === "starting" && !app.pid && app.before_start && app.task?.running ? app.before_start : null,
@@ -217,6 +259,28 @@
           </button>
         {/if}
         <button class="text-xs hover:underline" onclick={dismissMigration} disabled={migrating} title={t("overview.migrationDismissHint")}>{t("overview.dismiss")}</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if app.build?.stale}
+    {@const b = app.build}
+    <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
+      <Hammer size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">{t("overview.build")}</p>
+        <p class="mt-1 text-xs opacity-80" dir="ltr">{t("overview.buildCommits", { built: short(b.built_commit), commit: short(b.commit) })}</p>
+        {#if buildFailed && buildRun}
+          <p class="mt-2 text-xs text-danger" role="alert">{t("overview.buildFailed", { task: buildRun.name ?? buildRun.command })}</p>
+        {/if}
+        {#if buildError}<p class="selectable mt-2 text-xs text-danger" role="alert">{buildError}</p>{/if}
+      </div>
+      <div class="flex shrink-0 flex-col items-end gap-1.5">
+        <button class="btn btn-primary" onclick={() => build(b.task)} disabled={building} title={t("overview.buildRunHint", { task: b.task })}>
+          {#if building}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
+          {t(building ? "overview.building" : "overview.buildRun")}
+        </button>
+        <button class="text-xs hover:underline" onclick={dismissBuild} disabled={building} title={t("overview.buildDismissHint")}>{t("overview.dismiss")}</button>
       </div>
     </div>
   {/if}
@@ -288,6 +352,9 @@
         <div class="min-w-0 flex-1">
           <p class="font-medium">{t("overview.issue")}</p>
           <p class="selectable mt-1 truncate font-mono text-[12px]" dir="ltr" title={app.issue.summary}>{app.issue.summary}</p>
+          {#if app.issue.hint === "reserved-port"}
+            <p class="mt-1 text-xs">{t("overview.reservedPort")}</p>
+          {/if}
           <p class="mt-1 text-xs opacity-80">{t("overview.issueSeen", { count: app.issue.count, time: formatTime(app.issue.last_at, true) })}</p>
           {#if app.issue.excerpt.length}
             <details class="mt-2">
@@ -298,7 +365,12 @@
           {#if issueError}<p class="mt-2 text-xs text-danger" role="alert">{issueError}</p>{/if}
         </div>
         <div class="flex shrink-0 flex-col items-end gap-1.5">
-          <button class="btn btn-primary" onclick={copyPrompt} title={t("overview.copyPromptHint")}>
+          {#if reservedPort}
+            <button class="btn btn-primary" onclick={useFreePort} disabled={switchingPort} title={t("overview.useFreePortHint")}>
+              {t("overview.useFreePort")}
+            </button>
+          {/if}
+          <button class="btn {reservedPort ? '' : 'btn-primary'}" onclick={copyPrompt} title={t("overview.copyPromptHint")}>
             <Copy size={13} />
             {promptCopied ? t("common.copied") : t("overview.copyPrompt")}
           </button>

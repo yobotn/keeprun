@@ -1,6 +1,7 @@
 //! Shared types and configuration for the Keeprun agent, CLI and desktop UI.
 
 pub mod agent_note;
+pub mod build;
 pub mod config;
 pub mod detect;
 pub mod git;
@@ -9,5 +10,6 @@ pub mod migrate;
 pub mod model;
 pub mod sessions;
 pub mod token;
+pub mod update;
 
 pub use config::{Env, Settings};

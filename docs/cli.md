@@ -20,11 +20,12 @@ keeprun add [name] [--cwd <folder>]    Add an app. Without a command, the best d
     [--no-env-file]                    --env-file the folder's .env is linked, else its first
                                        .env.* file that is not a template like .env.example.
     [-t tag]... [--restart never|on-failure|always] [--no-autostart] [--start]
-    [--port n]                         Sets PORT. Defaults to the detected port.
+    [--port n|auto]                    Sets PORT. auto picks a free port on every start.
+                                       Defaults to the detected port.
     [-- <command line>]
 
 keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [--watch-errors false]
-                  [--autostart true|false] [--tags a,b] [--port n, 0 removes it]
+                  [--autostart true|false] [--tags a,b] [--port n|auto, 0 removes it]
                   [--env-file .env.local, none unlinks it]
                   [--health /health, none removes it] [--health-restart true|false]
                   [--before-start <task>, none turns it off]
@@ -47,9 +48,11 @@ keeprun tasks <app> --rm <name>
 keeprun run <app> <task>               Run a saved task. Shows output, exits with its exit code.
 keeprun run <app> -- <command line>    Run a command once in the app folder with the app env
 keeprun logs <app> [-n 200] [-f]       Recent lines, -f to follow
-keeprun pull <app> [--no-restart]      Fast-forward its Git branch, run its install task when
-    [--no-migrate]                     dependencies changed and its migrate task when
-                                       migrations changed, then restart it. Never merges.
+keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward its Git
+    [--no-migrate]                     branch, then run its install task when dependencies
+                                       changed, its build task when it has one, its migrate
+                                       task when migrations changed, and restart it. Never
+                                       merges. `keeprun pull` is the same command.
 keeprun issue <app>                    Errors the app printed while running, as a prompt for a coding agent
 keeprun issue <app> --clear            Dismiss them
 keeprun events [app] [-n 30]           Started, stopped, crashed, restarted, config changed
@@ -103,12 +106,57 @@ on every restart. It tells you when a migration is needed, and runs it when you 
 - **Migrate and restart.** `keeprun migrate <app>`, **Migrate and restart** on the Overview tab
   and the MCP tool `migrate_app` run that task with its output, then restart the app. When the
   task fails, the app is left as it is.
-- **On pull.** `keeprun pull` and **Pull and restart** run the migrate task before the restart
-  when the pull changed a migration.
+- **On update.** `keeprun update` and **Update and restart** run the migrate task before the
+  restart when the pull changed a migration. See [Updates](#updates).
 - **Before every start.** For a dev app whose database should always be current,
   `keeprun set <app> --before-start migrate` (or **Task before start** in Settings) runs the
   task before each start, restart and agent start. The app starts only when it succeeds. It does
   not run when Keeprun restarts the app after a crash.
+
+## Updates
+
+One chain brings an app to the newest code, the same from the CLI, the Overview tab and the
+schedule an app opts into: pull, install, build, migrate, restart. It stops at the first step
+that fails. Keeprun never merges, rebases, commits or
+pushes: the pull is a fast-forward, and a branch with local changes or its own commits is
+reported, not touched.
+
+- **What runs.** `keeprun update <app>` and **Update and restart** fast-forward the branch,
+  then run the `install` task when a lockfile or other dependency list changed, the build task
+  when the app has one, the migrate task when a migration changed, and restart the app when it
+  runs. Each task shows in the app's task log. Git runs as you, with your credentials: in the
+  desktop app or the CLI, never in the agent.
+- **The build task** is the saved task named `build`, or else the first one whose name or
+  command builds: `npm run build`, `tsc`, `dotnet build`, `vite build` and similar. Watchers,
+  dev servers and checks (`build:watch`, `build:dev`, `lint`) are never picked. The Add app
+  dialog saves an app's `build` script as a task. A development server (`npm run dev`,
+  `next dev`, a watcher, or an npm script that runs one) builds as it runs: an update never
+  runs its build task, and its build is never behind.
+- **Build needed.** When a build task ran through Keeprun, Keeprun remembers the commit it
+  built. When the checked-out commit differs later, after a pull from Keeprun or from a
+  terminal, the Overview tab, `keeprun status` and the MCP server's `app_status` say the build
+  is behind the code, and offer **Build and restart**. The first look at an app only records
+  the commit: Keeprun cannot know what was built before it. An app built from a terminal still
+  shows the notice: **Dismiss** marks it as built. An app without a build task, or whose
+  folder is not a Git repository, has no build notice.
+- **Automatic updates** are off, and a setting of each app: `keeprun set <app> --auto-update
+  now`, `--auto-update 03:00` or `none`, or **Automatic updates** in Settings. With `now`, the
+  app updates as soon as a check finds new commits on its remote branch. With a time of day,
+  it updates within the hour after that time when there are new commits or the build is
+  behind the code, once a day, which is
+  the right choice for a production app: a predictable window, and a restart that bothers
+  nobody. The desktop app does the work, as the signed-in user, while it runs, also in the
+  notification area with the window closed: it checks such apps every 15 minutes whatever the
+  background check preference says, and sends a Windows notification with what an update did
+  or why it stopped. Nothing updates while the desktop app is closed.
+- **While it builds.** By default the app keeps running during the build and restarts once
+  the chain is done, so a failed step leaves it on the code it runs. Some tools, Next.js among
+  them, write the new build over the files the running app serves, which breaks it until the
+  build ends, and leaves it broken when the build fails. For such an app turn on **Stop the app
+  while an update builds it** in Settings, or `keeprun set <app> --stop-to-build true`: the
+  update stops the app before the build and starts it again afterwards, also when the build
+  fails. The app is down for the build, so pair it with a timed update at a quiet hour. A build
+  task that writes next to the running build (Next.js: `NEXT_DIST_DIR`) avoids the downtime.
 
 Exit code is 1 on any error, with the message on stderr. `keeprun run` exits with the task's
 exit code.

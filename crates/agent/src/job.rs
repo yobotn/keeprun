@@ -38,7 +38,7 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_VM_READ,
 };
 use windows::Win32::System::Threading::{
-    OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
+    OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
     CREATE_UNICODE_ENVIRONMENT, THREAD_SUSPEND_RESUME,
 };
 
@@ -447,6 +447,81 @@ pub fn port_of(env: &BTreeMap<String, String>) -> Option<u16> {
         .filter(|p| *p != 0)
 }
 
+/// TCP port ranges Windows keeps from every program: the excluded port ranges that Hyper-V,
+/// WSL and WinNAT reserve, plus any an administrator added with `netsh ... add excludedportrange`.
+/// Binding a port in one fails with WSAEACCES (10013), whatever the account. Read from netsh
+/// and kept for 30 seconds: the ranges move when a virtual machine or WSL starts.
+pub fn excluded_ranges() -> Vec<(u16, u16)> {
+    /// The ranges, and when they were read.
+    type Cached = Option<(std::time::Instant, Vec<(u16, u16)>)>;
+    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, ranges)) = cache
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(30))
+    {
+        return ranges.clone();
+    }
+    let mut ranges = vec![];
+    for family in ["ipv4", "ipv6"] {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("netsh")
+            .args([
+                "interface",
+                family,
+                "show",
+                "excludedportrange",
+                "protocol=tcp",
+            ])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .output();
+        if let Ok(out) = out {
+            ranges.extend(parse_excluded_ranges(&String::from_utf8_lossy(&out.stdout)));
+        }
+    }
+    ranges.sort_unstable();
+    ranges.dedup();
+    *cache = Some((std::time::Instant::now(), ranges.clone()));
+    ranges
+}
+
+/// Parse `netsh interface ipv4 show excludedportrange protocol=tcp`: a header, then one
+/// `start  end` line per range, with `*` after the ones an administrator added.
+fn parse_excluded_ranges(text: &str) -> Vec<(u16, u16)> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let lo: u16 = it.next()?.parse().ok()?;
+            let hi: u16 = it.next()?.parse().ok()?;
+            (lo <= hi).then_some((lo, hi))
+        })
+        .collect()
+}
+
+/// The excluded range `port` falls in, if Windows reserves it.
+pub fn reserved_range(port: u16) -> Option<(u16, u16)> {
+    excluded_ranges()
+        .into_iter()
+        .find(|(lo, hi)| (*lo..=*hi).contains(&port))
+}
+
+/// A port for `PORT=auto`: `prefer`, the port of the last run, when it is still free, so URLs
+/// and bookmarks keep working; else the first free port from 3000 up. Reserved ports, ports in
+/// use and `avoid`, the ports other apps are set to, are skipped.
+pub fn free_port(prefer: Option<u16>, avoid: &[u16]) -> Option<u16> {
+    let listening: Vec<u16> = listening_ports().into_iter().map(|(_, p)| p).collect();
+    let excluded = excluded_ranges();
+    let free = |p: u16| {
+        !avoid.contains(&p)
+            && !listening.contains(&p)
+            && !excluded.iter().any(|(lo, hi)| (*lo..=*hi).contains(&p))
+            && std::net::TcpListener::bind(("0.0.0.0", p)).is_ok()
+    };
+    prefer
+        .filter(|p| free(*p))
+        .or_else(|| (3000..=65535).find(|p| free(*p)))
+}
+
 const NO_CWD_IN_PATH: &str = "NoDefaultCurrentDirectoryInExePath";
 
 pub fn spawn_in_job(
@@ -563,6 +638,28 @@ pub fn ensure_hidden_console() {
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn parses_netsh_excluded_ranges() {
+        let text = "\nProtocol tcp Port Exclusion Ranges\n\nStart Port    End Port\n----------    --------\n      1026        1125\n      5357        5357     *\n     49152       49251\n\n* - Administered port exclusions.\n";
+        assert_eq!(
+            parse_excluded_ranges(text),
+            vec![(1026, 1125), (5357, 5357), (49152, 49251)]
+        );
+        assert!(parse_excluded_ranges("").is_empty());
+    }
+
+    #[test]
+    fn free_port_prefers_the_last_one_and_skips_avoided() {
+        let p = free_port(None, &[]).unwrap();
+        assert!(p >= 3000);
+        assert_eq!(free_port(Some(p), &[]), Some(p));
+        assert_ne!(free_port(Some(p), &[p]), Some(p));
+        // A port that is held is not offered.
+        let held = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let taken = held.local_addr().unwrap().port();
+        assert_ne!(free_port(Some(taken), &[]), Some(taken));
+    }
 
     /// A script in the app folder runs even when the agent inherited
     /// NoDefaultCurrentDirectoryInExePath (set on hardened servers and some shells).

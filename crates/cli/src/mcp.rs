@@ -113,8 +113,10 @@ impl Server {
                 copy fights over the port and its errors never reach Keeprun. Read its logs \
                 and errors here, and restart it here after changing config or dependencies. \
                 When app_status shows migration_needed, call migrate_app: it runs the app's \
-                migrate task and restarts the app. Tools default to the app in the current \
-                folder. In a shell, `kr` is short for `keeprun` (kr restart, kr migrate)."
+                migrate task and restarts the app. When it shows build_needed, the code \
+                changed since the last build: run_task with the build task, then restart_app, \
+                or `kr update` in a shell, which also pulls. Tools default to the app in the \
+                current folder. In a shell, `kr` is short for `keeprun` (kr restart, kr migrate)."
         })
     }
 
@@ -619,6 +621,16 @@ fn summary(a: &AppView) -> Value {
             ),
         });
         v["migration_needed"] = why;
+    }
+    if let Some(b) = a.build.as_ref().filter(|b| b.stale) {
+        v["build_needed"] = json!({
+            "built_commit": keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("")),
+            "commit": keeprun_core::build::short(&b.commit),
+            "fix": format!(
+                "The code changed since the last build. Call run_task with \"{}\", then restart_app.                  Or ask the user to run `keeprun update {}`, which pulls, installs, builds, migrates and restarts.",
+                b.task, a.spec.id
+            ),
+        });
     }
     v
 }

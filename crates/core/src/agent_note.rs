@@ -26,6 +26,9 @@ pub fn note(id: &str) -> String {
          \x20 until the app runs and prints its URL, or the errors of the new run.\n\
          - Database migrations: `kr migrate` runs the app's migrate task, then restarts it.\n\
          \x20 `kr status` says when a migration is needed.\n\
+         - New commits on the remote: `kr update` pulls (fast-forward only), then runs the\n\
+         \x20 install, build and migrate tasks the change needs, and restarts. `kr status` says\n\
+         \x20 when the build is behind the code.\n\
          - Errors as a fix prompt: `kr issue`\n\
          - Logs: `kr logs` (add `-f` to follow)\n\
          - Installed as a service, Keeprun runs the app as LocalSystem, not as you. Programs\n\

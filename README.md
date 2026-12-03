@@ -89,7 +89,7 @@ CPU, memory, process count, uptime and the TCP ports each app actually listens o
 <tr>
 <td valign="top">
 <img src="docs/assets/icons/network.svg" width="20" align="left">&nbsp;<b>Ports without surprises</b><br>
-One port per app. Keeprun refuses duplicates and names the process holding a busy port.
+One port per app. Keeprun refuses duplicates and ports Windows reserves, names the process holding a busy port, and picks a free port on every start when PORT is auto.
 </td>
 <td valign="top">
 <img src="docs/assets/icons/list-checks.svg" width="20" align="left">&nbsp;<b>Tasks on demand</b><br>

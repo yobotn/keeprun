@@ -2,11 +2,17 @@
 //! also while the window is closed, fetch each app's repository and tell the user when a remote
 //! branch has commits to pull. Only fetches: the working tree never changes here.
 //!
+//! Apps that opted into automatic updates are checked every 15 minutes whatever the
+//! preference says, and updated when the check finds new commits: right away, or at the time
+//! of day the app's settings name. That is the one case where Keeprun changes a working tree
+//! on its own, and the app's own settings asked for it.
+//!
 //! This runs in the desktop shell, as the signed-in user, never in the agent: the service
 //! account has none of the user's Git credentials.
 
+use crate::app_update::{self, Progress, Updates};
 use keeprun_core::git::{GitStatus, Sync};
-use keeprun_core::model::AppView;
+use keeprun_core::model::{time_of_day, AppView};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,6 +25,10 @@ use tauri_plugin_notification::NotificationExt;
 /// The first check waits for startup to settle.
 const FIRST: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(30);
+/// Apps with automatic updates are checked at least this often.
+const AUTO_CHECK: Duration = Duration::from_secs(15 * 60);
+/// A timed update runs within this many minutes after its time, once a day.
+const UPDATE_WINDOW_MINUTES: u32 = 60;
 
 /// Notification text from the UI, in its language.
 #[derive(Deserialize, Clone)]
@@ -28,6 +38,13 @@ pub struct RemoteText {
     title: String,
     /// "{count} new commits on {upstream}. Open Keeprun to pull."
     body: String,
+    /// "{name} updated"
+    updated_title: String,
+    /// "{name} could not be updated"
+    failed_title: String,
+    /// Words of the update summary: "commits" ("New commits: {count}."), "install"
+    /// ("installed"), "build", "migrate", "restart" and "up_to_date".
+    words: HashMap<String, String>,
 }
 
 impl Default for RemoteText {
@@ -35,6 +52,9 @@ impl Default for RemoteText {
         Self {
             title: "{name} has new commits".into(),
             body: "New commits on {upstream}: {count}. Open Keeprun to pull.".into(),
+            updated_title: "{name} updated".into(),
+            failed_title: "{name} could not be updated".into(),
+            words: HashMap::new(),
         }
     }
 }
@@ -155,7 +175,7 @@ impl Remotes {
         );
     }
 
-    fn checked(&self, cwd: &str) -> Option<Checked> {
+    pub(crate) fn checked(&self, cwd: &str) -> Option<Checked> {
         self.checked.lock().unwrap().get(cwd).cloned()
     }
 }
@@ -192,22 +212,44 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
             .unwrap_or_default();
         tokio::time::sleep(FIRST).await;
         let mut last: Option<Instant> = None;
+        let mut auto_last: Option<Instant> = None;
+        let mut schedule = Schedule::default();
         loop {
             let minutes = handle.state::<Remotes>().minutes.load(Ordering::Relaxed);
             let due = minutes > 0
                 && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(minutes as u64 * 60));
-            if due {
-                last = Some(Instant::now());
-                if let Some(apps) = crate::tray::list_apps(&http).await {
-                    check_all(&handle, folders(&apps)).await;
+            let auto_due = auto_last.is_none_or(|t| t.elapsed() >= AUTO_CHECK);
+            if let Some(apps) = crate::tray::list_apps(&http).await {
+                let automatic: Vec<AppView> = apps
+                    .iter()
+                    .filter(|a| a.spec.auto_update.is_some())
+                    .cloned()
+                    .collect();
+                let quiet: HashSet<String> = folders(&automatic)
+                    .into_iter()
+                    .map(|(cwd, _)| cwd.to_lowercase())
+                    .collect();
+                if due {
+                    last = Some(Instant::now());
+                    auto_last = Some(Instant::now());
+                    check_all(&handle, folders(&apps), &quiet).await;
+                } else if auto_due && !automatic.is_empty() {
+                    auto_last = Some(Instant::now());
+                    check_all(&handle, folders(&automatic), &quiet).await;
                 }
+                update_due(&handle, &automatic, &mut schedule).await;
             }
             tokio::time::sleep(TICK).await;
         }
     });
 }
 
-async fn check_all<R: Runtime>(app: &AppHandle<R>, folders: Vec<(String, String)>) {
+/// Fetch each folder, and notify about new commits, except for apps that update on their own.
+async fn check_all<R: Runtime>(
+    app: &AppHandle<R>,
+    folders: Vec<(String, String)>,
+    quiet: &HashSet<String>,
+) {
     for (cwd, name) in folders {
         let handle = app.clone();
         let dir = cwd.clone();
@@ -226,7 +268,8 @@ async fn check_all<R: Runtime>(app: &AppHandle<R>, folders: Vec<(String, String)
         let _ = app.emit("git-checked", &checked);
         let Ok(status) = result else { continue };
         let count = news(&mut state.told.lock().unwrap(), &cwd, &status);
-        if let (Some(count), true) = (count, state.notify.load(Ordering::Relaxed)) {
+        let notify = state.notify.load(Ordering::Relaxed) && !quiet.contains(&cwd.to_lowercase());
+        if let (Some(count), true) = (count, notify) {
             let text = state.text.lock().unwrap().clone();
             let upstream = status.upstream.as_deref().unwrap_or("");
             let _ = app
@@ -241,6 +284,101 @@ async fn check_all<R: Runtime>(app: &AppHandle<R>, folders: Vec<(String, String)
                 .show();
         }
     }
+}
+
+/// What the schedule did already, so nothing runs twice.
+#[derive(Default)]
+struct Schedule {
+    /// Day of the last timed update per app id.
+    ran_on: HashMap<String, i32>,
+    /// The check an app in "now" mode was last updated after: a failed update is tried again
+    /// after the next check, not every half minute.
+    tried: HashMap<String, u64>,
+    /// The error last told per app: the same one is not told again.
+    told_error: HashMap<String, String>,
+}
+
+/// Update the apps whose settings say so: right away when the last check found new commits,
+/// or at their time of day when there are new commits or the build is behind the code.
+async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mut Schedule) {
+    let now = time::OffsetDateTime::now_local().ok();
+    for a in apps.iter().filter(|a| !a.spec.disabled) {
+        let Some(when) = a.spec.auto_update.as_deref() else {
+            continue;
+        };
+        let id = &a.spec.id;
+        if app.state::<Updates>().is_running(id) || a.task.as_ref().is_some_and(|t| t.running) {
+            continue;
+        }
+        let cwd = a.spec.cwd.to_string_lossy().to_string();
+        let checked = app.state::<Remotes>().checked(&cwd);
+        let behind = checked
+            .as_ref()
+            .and_then(|c| c.status.as_ref())
+            .is_some_and(|s| s.sync == Sync::Behind && s.behind > 0);
+        let at = checked.and_then(|c| c.at).unwrap_or(0);
+        let stale = a.build.as_ref().is_some_and(|b| b.stale);
+        let go = if when == "now" {
+            behind && sched.tried.get(id) != Some(&at) && {
+                sched.tried.insert(id.clone(), at);
+                true
+            }
+        } else {
+            let (Some((h, m)), Some(now)) = (time_of_day(when), now) else {
+                continue;
+            };
+            let Some((_, day)) = in_window(now, h, m) else {
+                continue;
+            };
+            (behind || stale) && sched.ran_on.get(id) != Some(&day) && {
+                sched.ran_on.insert(id.clone(), day);
+                true
+            }
+        };
+        if !go {
+            continue;
+        }
+        let Ok(p) = app_update::run(app, id, false, true).await else {
+            continue;
+        };
+        notify_update(app, &a.spec.name, &p, sched);
+    }
+}
+
+/// Whether `now` is within the hour after the time of day `h:m`: an update of another app, or
+/// a slow fetch, may hold the loop past the minute itself. Returns the minutes since that time
+/// and the day it fell on, which counts as the day of the update, also past midnight.
+fn in_window(now: time::OffsetDateTime, h: u8, m: u8) -> Option<(u32, i32)> {
+    let minute = u32::from(now.hour()) * 60 + u32::from(now.minute());
+    let target = u32::from(h) * 60 + u32::from(m);
+    let since = (minute + 24 * 60 - target) % (24 * 60);
+    if since >= UPDATE_WINDOW_MINUTES {
+        return None;
+    }
+    let at = now - time::Duration::minutes(i64::from(since));
+    Some((since, at.date().to_julian_day()))
+}
+
+/// Tell the user what an automatic update did, or why it stopped. A failure is told once.
+fn notify_update<R: Runtime>(app: &AppHandle<R>, name: &str, p: &Progress, sched: &mut Schedule) {
+    let text = app.state::<Remotes>().text.lock().unwrap().clone();
+    let (title, body) = match &p.error {
+        None => {
+            sched.told_error.remove(&p.id);
+            (
+                text.updated_title.replace("{name}", name),
+                app_update::summary(p, &text.words),
+            )
+        }
+        Some(e) => {
+            if sched.told_error.get(&p.id) == Some(e) {
+                return;
+            }
+            sched.told_error.insert(p.id.clone(), e.clone());
+            (text.failed_title.replace("{name}", name), e.clone())
+        }
+    };
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 /// Fetch for the UI: the refresh button, or opening an app when background checks are on.
@@ -305,6 +443,25 @@ mod tests {
             sync: if n > 0 { Sync::Behind } else { Sync::InSync },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn timed_updates_run_within_the_hour_also_past_midnight() {
+        use time::macros::datetime;
+        let at = |t: time::PrimitiveDateTime| t.assume_utc();
+        let (since, day) = in_window(at(datetime!(2026-12-03 03:00)), 3, 0).unwrap();
+        assert_eq!(since, 0);
+        assert_eq!(
+            in_window(at(datetime!(2026-12-03 03:59)), 3, 0).unwrap().1,
+            day
+        );
+        assert!(in_window(at(datetime!(2026-12-03 04:00)), 3, 0).is_none());
+        assert!(in_window(at(datetime!(2026-12-03 02:59)), 3, 0).is_none());
+        // 23:30: the window runs into the next day, which still counts as the day before.
+        let (_, d1) = in_window(at(datetime!(2026-12-03 23:45)), 23, 30).unwrap();
+        let (since, d2) = in_window(at(datetime!(2026-12-04 00:20)), 23, 30).unwrap();
+        assert_eq!((since, d1), (50, d2));
+        assert!(in_window(at(datetime!(2026-12-04 00:30)), 23, 30).is_none());
     }
 
     #[test]

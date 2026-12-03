@@ -8,11 +8,42 @@ use keeprun_core::model::{
     looks_secret, parse_dotenv, ApiError, AppState, AppView, Event, Health, IssueReport, LogLine,
     NewApp, RestartPolicy, RunTask, Stream, TaskSpec, UpdateApp,
 };
-use keeprun_core::{Env, Settings};
+use keeprun_core::{update, Env, Settings};
 use reqwest::{Method, StatusCode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use tokio_tungstenite::tungstenite::Message;
+
+/// `--port`: a number, `auto` for a free port on every start, or 0 to remove PORT.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PortArg {
+    Fixed(u16),
+    Auto,
+    Remove,
+}
+
+impl PortArg {
+    /// The PORT value to save, or None to remove it.
+    fn value(&self) -> Option<String> {
+        match self {
+            PortArg::Fixed(p) => Some(p.to_string()),
+            PortArg::Auto => Some(keeprun_core::model::AUTO_PORT.into()),
+            PortArg::Remove => None,
+        }
+    }
+}
+
+fn parse_port(s: &str) -> Result<PortArg, String> {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case(keeprun_core::model::AUTO_PORT) {
+        return Ok(PortArg::Auto);
+    }
+    match s.parse::<u16>() {
+        Ok(0) => Ok(PortArg::Remove),
+        Ok(p) => Ok(PortArg::Fixed(p)),
+        Err(_) => Err("expected a port number from 1 to 65535, auto, or 0".into()),
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -82,9 +113,10 @@ enum Cmd {
         /// Start it right after adding.
         #[arg(long)]
         start: bool,
-        /// Port the app listens on. Sets PORT. Defaults to the detected port.
-        #[arg(long)]
-        port: Option<u16>,
+        /// Port the app listens on. Sets PORT. "auto" picks a free port on every start.
+        /// Defaults to the detected port.
+        #[arg(long, value_parser = parse_port)]
+        port: Option<PortArg>,
         /// Command line that starts the app.
         #[arg(last = true)]
         command: Vec<String>,
@@ -111,9 +143,10 @@ enum Cmd {
         /// Replace tags (comma separated).
         #[arg(long)]
         tags: Option<String>,
-        /// Port the app listens on. Sets PORT. 0 removes it.
-        #[arg(long)]
-        port: Option<u16>,
+        /// Port the app listens on. Sets PORT. "auto" picks a free port on every start, 0
+        /// removes it.
+        #[arg(long, value_parser = parse_port)]
+        port: Option<PortArg>,
         /// Watch the output for errors: true or false.
         #[arg(long)]
         watch_errors: Option<bool>,
@@ -131,6 +164,15 @@ enum Cmd {
         /// succeeds. Not run on restarts after a crash. "none" turns it off.
         #[arg(long, value_name = "TASK")]
         before_start: Option<String>,
+        /// Update the app on its own when its remote branch has new commits: "now" (as soon as
+        /// the desktop app's check finds them), a time of day such as 03:00, or "none". Needs
+        /// the desktop app running, which does the pull as you.
+        #[arg(long, value_name = "WHEN")]
+        auto_update: Option<String>,
+        /// Stop the app before an update builds it, and start it again afterwards: true or
+        /// false. For apps whose build writes over the files they serve, such as Next.js.
+        #[arg(long)]
+        stop_to_build: Option<bool>,
     },
     /// Show, set or remove environment variables.
     Env {
@@ -272,16 +314,20 @@ enum Cmd {
         #[arg(last = true)]
         command: Vec<String>,
     },
-    /// Update an app from Git: fast-forward its branch, run its install task when a lockfile or
-    /// other dependency list changed, then restart it if it runs. Never merges.
+    /// Bring an app to the newest code: fast-forward its Git branch, then run what the change
+    /// needs, in order: the install task when a dependency list changed, the build task when
+    /// the app has one, the migrate task when a migration changed, and a restart when the app
+    /// runs. Stops at the first step that fails, and the app keeps running as it was. Never
+    /// merges, never commits, never pushes.
     ///
     /// Examples:
-    ///   keeprun pull hr-portal
-    ///   keeprun pull hr-portal --no-restart
-    Pull {
+    ///   keeprun update hr-portal
+    ///   keeprun update hr-portal --no-restart
+    #[command(alias = "pull")]
+    Update {
         /// App id. Defaults to the app whose folder holds the current folder.
         app: Vec<String>,
-        /// Pull, install and migrate, but leave the app running as it is.
+        /// Pull, install, build and migrate, but leave the app running as it is.
         #[arg(long)]
         no_restart: bool,
         /// Do not run the migrate task when migrations changed.
@@ -547,6 +593,13 @@ async fn report(c: &Client, a: &AppView, since: Option<u64>) -> Result<bool> {
     }
     if let Some(m) = migration_text(a) {
         println!("{m}");
+    }
+    if let Some(b) = a.build.as_ref().filter(|b| b.stale) {
+        println!(
+            "Build needed: the code changed since the last build (built from {}, now {}). Run: kr update {id}",
+            keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("?")),
+            keeprun_core::build::short(&b.commit)
+        );
     }
     if !running && a.state != AppState::Starting {
         let Some(since) = since else {
@@ -881,8 +934,8 @@ async fn run() -> Result<()> {
             env.extend(parse_vars(&vars)?);
             // Detected commands may read %PORT%, so give the app a port whenever one is known.
             // A PORT in the env file is left to the file, so editing it there takes effect.
-            if let Some(p) = port.filter(|p| *p != 0) {
-                env.insert("PORT".into(), p.to_string());
+            if let Some(p) = port.as_ref().and_then(PortArg::value) {
+                env.insert("PORT".into(), p);
             } else if let Some(p) = detected_port
                 .filter(|_| !env.contains_key("PORT") && !file_vars.contains_key("PORT"))
             {
@@ -935,6 +988,8 @@ async fn run() -> Result<()> {
             health,
             health_restart,
             before_start,
+            auto_update,
+            stop_to_build,
         } => {
             let app = one(&c, &app).await?.spec.id;
             let needs_restart =
@@ -943,11 +998,10 @@ async fn run() -> Result<()> {
                 Some(p) => {
                     let v: AppView = c.get(&format!("/apps/{app}")).await?;
                     let mut env = v.spec.env;
-                    if p == 0 {
-                        env.remove("PORT");
-                    } else {
-                        env.insert("PORT".into(), p.to_string());
-                    }
+                    match p.value() {
+                        Some(p) => env.insert("PORT".into(), p),
+                        None => env.remove("PORT"),
+                    };
                     Some(env)
                 }
                 None => None,
@@ -979,6 +1033,14 @@ async fn run() -> Result<()> {
                 health_restart,
                 before_start: before_start.map(|t| {
                     if t.eq_ignore_ascii_case("none") {
+                        String::new()
+                    } else {
+                        t
+                    }
+                }),
+                stop_to_build,
+                auto_update: auto_update.map(|t| {
+                    if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") {
                         String::new()
                     } else {
                         t
@@ -1214,64 +1276,59 @@ async fn run() -> Result<()> {
                 );
             }
         }
-        Cmd::Pull {
+        Cmd::Update {
             app,
             no_restart,
             no_migrate,
         } => {
             let v = one(&c, &app).await?;
+            let id = v.spec.id.clone();
             let r = keeprun_core::git::pull(&v.spec.cwd, true).map_err(|e| match e.as_str() {
                 "no-git" => anyhow::anyhow!("Git is not installed or not on PATH."),
                 _ => anyhow::anyhow!("git pull in {}: {e}", v.spec.cwd.display()),
             })?;
             let branch = r.status.branch.as_deref().unwrap_or("HEAD");
-            if r.commits == 0 {
-                println!("{} is up to date ({branch}).", v.spec.id);
+            let plan = update::plan(
+                &v,
+                Some(&r),
+                update::Options {
+                    restart: !no_restart,
+                    migrate: !no_migrate,
+                },
+            );
+            if r.commits == 0 && plan.is_empty() {
+                println!("{id} is up to date ({branch}).");
                 return Ok(());
             }
-            println!("Pulled {branch}. New commits: {}.", r.commits);
-            if r.dependencies {
-                if v.spec.tasks.iter().any(|t| t.name == "install") {
-                    println!("Dependencies changed. Running the install task.");
-                    let body = RunTask {
-                        name: Some("install".into()),
-                        command: None,
-                        restart: false,
-                    };
-                    let code = run_task(&c, &v.spec.id, &body, false).await?;
-                    if code != 0 {
-                        bail!("The install task failed with exit code {code}. The app was not restarted.");
-                    }
-                } else {
-                    println!(
-                        "Dependencies changed. Install them: {} has no install task (keeprun tasks {} --add install -- <command>).",
-                        v.spec.id, v.spec.id
-                    );
-                }
+            if r.commits == 0 {
+                println!("No new commits on {branch}, but the code changed since the last build.");
+            } else {
+                println!("Pulled {branch}. New commits: {}.", r.commits);
             }
-            if r.migrations && !no_migrate {
-                match keeprun_core::migrate::task(&v.spec.tasks) {
-                    Some(t) => {
-                        println!("Migrations changed. Running the {} task.", t.name);
-                        let body = RunTask {
-                            name: Some(t.name.clone()),
-                            command: None,
-                            restart: false,
-                        };
-                        let code = run_task(&c, &v.spec.id, &body, false).await?;
-                        if code != 0 {
-                            bail!("The {} task failed with exit code {code}. The app was not restarted.", t.name);
+            for note in &plan.notes {
+                println!("{}", note.text(&id));
+            }
+            let mut done = vec![];
+            for step in &plan.steps {
+                if let Err(e) = update_step(&c, &id, step).await {
+                    // Stopped for the build: start it again on what it has.
+                    if let Some(recover) = update::recovery(&done) {
+                        println!("Starting {id} again.");
+                        if let Err(e2) = update_step(&c, &id, &recover).await {
+                            println!("It did not start: {e2:#}");
                         }
+                        return Err(e);
                     }
-                    None => println!(
-                        "Migrations changed. Apply them: {} has no migrate task (kr tasks {} --add migrate -- <command>).",
-                        v.spec.id, v.spec.id
-                    ),
+                    let restart = plan.steps.contains(&update::Step::Restart);
+                    return Err(if restart {
+                        e.context("The app was not restarted")
+                    } else {
+                        e
+                    });
                 }
+                done.push(step.clone());
             }
-            if !no_restart && v.state.is_active() {
-                start(&c, &v.spec.id, "restart", false).await?;
-            }
+            println!("{}", update::summary(r.commits, &done));
         }
         Cmd::Run {
             words,
@@ -1552,6 +1609,33 @@ fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
         println!("Could not add the MCP server. Add it yourself: claude mcp add --scope user keeprun -- keeprun mcp");
     }
     Ok(())
+}
+
+/// Run one step of an update. A task step fails on a non-zero exit code.
+async fn update_step(c: &Client, id: &str, step: &update::Step) -> Result<()> {
+    use update::Step;
+    match step {
+        Step::Stop => {
+            println!("Stopping {id} for the build.");
+            action(c, id, "stop").await
+        }
+        Step::Start => start(c, id, "start", false).await,
+        Step::Restart => start(c, id, "restart", false).await,
+        _ => {
+            let task = step.task().unwrap_or_default();
+            println!("Running the {task} task.");
+            let body = RunTask {
+                name: Some(task.to_string()),
+                command: None,
+                restart: false,
+            };
+            let code = run_task(c, id, &body, false).await?;
+            if code != 0 {
+                bail!("The {task} task failed with exit code {code}.");
+            }
+            Ok(())
+        }
+    }
 }
 
 async fn action(c: &Client, app: &str, verb: &str) -> Result<()> {

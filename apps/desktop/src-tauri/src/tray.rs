@@ -596,6 +596,7 @@ mod tests {
             count: 3,
             summary: "Error: x".into(),
             excerpt: vec![],
+            hint: None,
         });
         let apps = [view(AppState::Running, None, false), broken.clone()];
         let text = TrayText {

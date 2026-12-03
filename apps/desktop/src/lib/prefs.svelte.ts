@@ -60,7 +60,20 @@ export function setGitNotify(on: boolean) {
 
 /** Send the background Git check settings and notification text to the shell. */
 export function syncGitWatch() {
-  const text = { title: t("notify.gitTitle", { name: "{name}" }), body: t("notify.gitBody", { count: "{count}", upstream: "{upstream}" }) };
+  const text = {
+    title: t("notify.gitTitle", { name: "{name}" }),
+    body: t("notify.gitBody", { count: "{count}", upstream: "{upstream}" }),
+    updatedTitle: t("notify.updatedTitle", { name: "{name}" }),
+    failedTitle: t("notify.updateFailedTitle", { name: "{name}" }),
+    words: {
+      commits: t("git.pulled", { count: "{count}" }),
+      install: t("notify.installed"),
+      build: t("notify.built"),
+      migrate: t("notify.migrated"),
+      restart: t("notify.restarted"),
+      up_to_date: t("git.upToDate"),
+    },
+  };
   desktop.setGitWatch(prefs.gitFetchMinutes, prefs.gitNotify, text).catch(() => {});
 }
 

@@ -148,8 +148,7 @@
             class="input tabular-nums"
             bind:value={port}
             oninput={() => (portEdited = true)}
-            inputmode="numeric"
-            pattern="\d{'{'}1,5{'}'}"
+            pattern="(\d{'{'}1,5{'}'}|auto)"
             maxlength="5"
             placeholder={t("common.none")}
             title={t("add.portHint")}
@@ -157,7 +156,7 @@
         </div>
       </div>
 
-      <fieldset>
+      <fieldset class="min-w-0">
         <legend class="label">{t("add.command")}</legend>
         <div class="flex max-h-56 flex-col overflow-auto rounded-md border border-border">
           {#each detection.suggestions as s}
@@ -200,7 +199,7 @@
       {/if}
 
       {#if detection.env_files.length}
-        <fieldset>
+        <fieldset class="min-w-0">
           <legend class="label">{t("add.envFile")}</legend>
           <div class="flex max-h-44 flex-col overflow-auto rounded-md border border-border">
             {#each detection.env_files as f}
@@ -220,7 +219,7 @@
                     </span>
                   </span>
                   {#if Object.keys(f.vars).length}
-                    <span class="block truncate font-mono text-xs text-fg-muted">{Object.keys(f.vars).join(", ")}</span>
+                    <span class="block truncate font-mono text-xs text-fg-muted" title={Object.keys(f.vars).join(", ")}>{Object.keys(f.vars).join(", ")}</span>
                   {/if}
                 </span>
               </label>

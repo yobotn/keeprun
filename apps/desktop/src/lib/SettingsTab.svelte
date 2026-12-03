@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { FolderOpen } from "@lucide/svelte";
-  import { api, desktop, isActive, splitTags, type AppView, type RestartPolicy, type Suggestion } from "./api";
+  import { api, desktop, isActive, isAutoPort, splitTags, type AppView, type RestartPolicy, type Suggestion } from "./api";
   import { t } from "./i18n/index.svelte";
 
   let { app, onsaved, onremoved }: { app: AppView; onsaved: () => void; onremoved: () => void } = $props();
@@ -31,12 +31,17 @@
       health_check: a.health_check ?? "",
       health_restart: a.health_restart ?? false,
       before_start: a.before_start ?? "",
+      auto_mode: !a.auto_update ? "off" : a.auto_update === "now" ? "now" : "at",
+      auto_time: a.auto_update && a.auto_update !== "now" ? a.auto_update : "03:00",
+      stop_to_build: a.stop_to_build ?? false,
       tags: a.tags.join(", "),
       port: a.env.PORT ?? "",
     };
   }
 
-  const portValid = $derived(form.port.trim() === "" || /^\d{1,5}$/.test(form.port.trim()) && +form.port >= 1 && +form.port <= 65535);
+  const portValid = $derived(
+    form.port.trim() === "" || isAutoPort(form.port) || (/^\d{1,5}$/.test(form.port.trim()) && +form.port >= 1 && +form.port <= 65535),
+  );
 
   const dirty = $derived(JSON.stringify(form) !== baseline);
   let error = $state("");
@@ -89,6 +94,8 @@
         health_check: form.health_check.trim(),
         health_restart: form.health_restart,
         before_start: form.before_start,
+        auto_update: form.auto_mode === "off" ? "" : form.auto_mode === "now" ? "now" : form.auto_time,
+        stop_to_build: form.stop_to_build,
         tags: splitTags(form.tags),
       });
       form = fresh(v);
@@ -160,14 +167,20 @@
 
       <div>
         <label class="label" for="s-port">{t("settings.port")}</label>
-        <input
-          id="s-port"
-          class="input w-32 tabular-nums {portValid ? '' : '!border-danger'}"
-          bind:value={form.port}
-          inputmode="numeric"
-          maxlength="5"
-          placeholder={t("common.none")}
-        />
+        <div class="flex items-center gap-3">
+          <input
+            id="s-port"
+            class="input w-32 tabular-nums {portValid ? '' : '!border-danger'}"
+            bind:value={form.port}
+            maxlength="5"
+            placeholder={t("common.none")}
+          />
+          {#if !isAutoPort(form.port)}
+            <button type="button" class="text-xs text-fg-muted hover:text-fg hover:underline" onclick={() => (form.port = "auto")}>
+              {t("settings.autoPort")}
+            </button>
+          {/if}
+        </div>
         <p class="hint">
           {@render withCode(t("settings.portHint", { port: "\u0000port\u0000", urls: "\u0000urls\u0000" }), {
             port: "%PORT%",
@@ -238,6 +251,28 @@
           <p class="hint">{t("settings.beforeStartHint")}</p>
         </div>
       {/if}
+
+      <div>
+        <label class="label" for="s-auto">{t("settings.autoUpdate")}</label>
+        <div class="flex gap-2">
+          <select id="s-auto" class="input w-72" bind:value={form.auto_mode}>
+            <option value="off">{t("settings.autoUpdateOff")}</option>
+            <option value="now">{t("settings.autoUpdateNow")}</option>
+            <option value="at">{t("settings.autoUpdateAt")}</option>
+          </select>
+          {#if form.auto_mode === "at"}
+            <input class="input w-28 tabular-nums" type="time" bind:value={form.auto_time} required aria-label={t("settings.autoUpdateTime")} />
+          {/if}
+        </div>
+        <p class="hint">{t("settings.autoUpdateHint")}</p>
+        <label class="mt-2 flex items-start gap-3">
+          <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.stop_to_build} />
+          <span>
+            <span class="text-[13px] font-medium">{t("settings.stopToBuild")}</span>
+            <span class="hint block">{t("settings.stopToBuildHint")}</span>
+          </span>
+        </label>
+      </div>
 
       <div>
         <label class="label" for="s-tags">{t("settings.tags")}</label>

@@ -31,10 +31,11 @@ certificate, without setting up IIS or nginx.
 Update an app from a Git branch, a zip file or a network share. Previous versions are kept so you
 can roll back with one click or one command.
 
-The first step has shipped: **Pull and restart** on the Overview tab and `keeprun pull <app>`
-fast-forward the app's Git branch, run its install task when dependencies changed, and restart
-it. Still planned: zip files and network shares, scheduled or webhook-triggered updates, and
-rollback to the previous version.
+The Git part has shipped: **Update and restart** on the Overview tab and `keeprun update <app>`
+fast-forward the app's Git branch, run its install, build and migrate tasks when the change
+needs them, and restart it. Keeprun tells you when the build is behind the code, and an app can
+update on its own as soon as new commits are found or every day at a set time. Still planned:
+zip files and network shares, webhook-triggered updates, and rollback to the previous version.
 
 ## Several servers, directory sign-in and an audit log
 

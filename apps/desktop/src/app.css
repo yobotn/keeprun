@@ -202,6 +202,9 @@ select,
   .btn-danger {
     color: var(--danger);
   }
+  .btn-warn {
+    color: var(--warn);
+  }
   .btn-icon {
     display: inline-flex;
     align-items: center;

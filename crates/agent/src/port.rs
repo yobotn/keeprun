@@ -9,6 +9,12 @@ pub fn ensure_free(settings: &Settings, port: u16) -> Result<()> {
     if port == 0 {
         bail!("Port 0 is not valid. Use a number from 1 to 65535.");
     }
+    if let Some((lo, hi)) = crate::job::reserved_range(port) {
+        bail!(
+            "Port {port} is reserved by Windows (excluded port range {lo}-{hi}, usually held \
+             for Hyper-V or WSL). Choose another port."
+        );
+    }
     if std::net::TcpListener::bind((settings.host.as_str(), port)).is_ok() {
         return Ok(());
     }

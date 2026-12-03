@@ -2,7 +2,7 @@
 
 Run and manage internal apps on Windows. Pick a folder, click Run, and it stays up.
 
-Status: M0 to M3 built, plus the MCP server, Git pull, health checks and outside-copy detection. Next: pilot with existing customers, then v1.1. Last updated 2026-11-13.
+Status: M0 to M3 built, plus the MCP server, Git updates (pull, install, build, migrate, restart, on a schedule), health checks and outside-copy detection. Next: pilot with existing customers, then v1.1. Last updated 2026-12-02.
 
 ---
 

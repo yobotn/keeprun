@@ -237,6 +237,19 @@
         }
       }
     },
+    "/apps/{id}/build": {
+      "parameters": [{ "$ref": "#/components/parameters/AppId" }],
+      "delete": {
+        "operationId": "dismissAppBuild",
+        "tags": ["Tasks"],
+        "summary": "Mark the app as built, e.g. from a terminal: the checked-out commit counts as built. Runs nothing.",
+        "responses": {
+          "200": { "description": "The app, with a current build.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppView" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/apps/{id}/events": {
       "parameters": [{ "$ref": "#/components/parameters/AppId" }],
       "get": {
@@ -295,7 +308,7 @@
         "properties": {
           "ok": { "type": "boolean" },
           "env": { "type": "string", "enum": ["dev", "prod"] },
-          "version": { "type": "string", "examples": ["0.6.3"] }
+          "version": { "type": "string", "examples": ["0.7.0"] }
         }
       },
       "RestartPolicy": {
@@ -346,7 +359,9 @@
           "env_file": { "type": "string", "description": "Env file read on every start. An empty string unlinks it. Restart a running app to apply." },
           "health_check": { "type": "string", "description": "HTTP check while the app runs: a path on its port such as /health, or a local http:// URL. An empty string removes it.", "examples": ["/health"] },
           "health_restart": { "type": "boolean", "description": "Restart the app when the health check fails 3 times in a row." },
-          "before_start": { "type": "string", "description": "Saved task to run before every start, restart and agent start, e.g. migrate. The app starts only when it succeeds. Not run on restarts after a crash. An empty string turns it off." }
+          "before_start": { "type": "string", "description": "Saved task to run before every start, restart and agent start, e.g. migrate. The app starts only when it succeeds. Not run on restarts after a crash. An empty string turns it off." },
+          "auto_update": { "type": "string", "description": "Update the app on new commits without being asked: now, or a time of day such as 03:00. The desktop app does it, as the signed-in user. An empty string turns it off.", "examples": ["now", "03:00"] },
+          "stop_to_build": { "type": "boolean", "description": "Stop the app while an update builds it, and start it again afterwards. For apps whose build writes over the files they serve, such as Next.js." }
         }
       },
       "RunTask": {
@@ -366,6 +381,18 @@
           "error": { "type": ["string", "null"], "description": "An output line of the current run that says the schema is behind, e.g. relation \"users\" does not exist." },
           "new_files": { "type": "array", "items": { "type": "string" }, "description": "Migration files added since the last successful migrate run, relative to the app folder." },
           "task": { "type": ["string", "null"], "description": "Saved task that applies migrations. Run it with POST /apps/{id}/tasks/run and restart: true. Null when the app has none." }
+        }
+      },
+      "BuildStatus": {
+        "type": "object",
+        "required": ["task", "commit", "built_commit", "built_at", "stale"],
+        "description": "Where the build stands against the code, for an app with a build task in a Git folder.",
+        "properties": {
+          "task": { "type": "string", "description": "Saved task that builds the app." },
+          "commit": { "type": "string", "description": "The commit checked out now." },
+          "built_commit": { "type": ["string", "null"], "description": "The commit the last build through Keeprun came from, or the one seen first." },
+          "built_at": { "type": ["integer", "null"], "description": "Unix time in milliseconds of that build." },
+          "stale": { "type": "boolean", "description": "The checked-out commit is not the built one: run the build task, then restart." }
         }
       },
       "Stats": {
@@ -410,6 +437,8 @@
           "health_check": { "type": "string", "description": "Health check path or local URL. Absent when there is none." },
           "health_restart": { "type": "boolean" },
           "before_start": { "type": "string", "description": "Saved task run before every start. Absent when there is none." },
+          "auto_update": { "type": "string", "description": "now, or a time of day such as 03:00. Absent when automatic updates are off." },
+          "stop_to_build": { "type": "boolean" },
           "restart": { "$ref": "#/components/schemas/RestartPolicy" },
           "max_restarts": { "type": "integer" },
           "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
@@ -425,7 +454,8 @@
           "env_file_status": { "oneOf": [{ "$ref": "#/components/schemas/EnvFileStatus" }, { "type": "null" }], "description": "The linked env file as the agent sees it now. Null when the app has no env file." },
           "health": { "oneOf": [{ "$ref": "#/components/schemas/HealthStatus" }, { "type": "null" }], "description": "Last health check of the current run. Null without a check, before the first one, or when the app does not run." },
           "outside": { "type": "array", "items": { "$ref": "#/components/schemas/OutsideCopy" }, "description": "Copies of the app running outside Keeprun, e.g. npm run dev started by a coding agent. Checked every 10 seconds." },
-          "migration": { "oneOf": [{ "$ref": "#/components/schemas/MigrationStatus" }, { "type": "null" }], "description": "The database seems to need migrating. Null when nothing says so." }
+          "migration": { "oneOf": [{ "$ref": "#/components/schemas/MigrationStatus" }, { "type": "null" }], "description": "The database seems to need migrating. Null when nothing says so." },
+          "build": { "oneOf": [{ "$ref": "#/components/schemas/BuildStatus" }, { "type": "null" }], "description": "The build against the checked-out commit. Null without a build task, outside a Git repository, or for a development server." }
         }
       },
       "HealthStatus": {

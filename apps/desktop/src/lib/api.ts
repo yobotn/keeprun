@@ -51,6 +51,45 @@ export interface AppSpec {
   health_restart?: boolean;
   /** Saved task run before every start, e.g. "migrate". The app starts only when it succeeds. */
   before_start?: string | null;
+  /** Update on new commits without being asked: "now", or a time of day "HH:MM". Null: only on click. */
+  auto_update?: string | null;
+  /** Stop the app before an update builds it, and start it again afterwards. */
+  stop_to_build?: boolean;
+}
+
+/** The build against the checked-out commit, for an app with a build task in a Git folder. */
+export interface BuildStatus {
+  /** The saved task that builds the app. */
+  task: string;
+  /** The commit checked out now. */
+  commit: string;
+  /** The commit the last build through Keeprun came from. */
+  built_commit: string | null;
+  built_at: number | null;
+  /** The code moved on since the build: run the task, then restart. */
+  stale: boolean;
+}
+
+/** A change the pull brought that no task of the app takes care of. */
+export type UpdateNote = "no_install_task" | "no_migrate_task";
+
+/** An update of one app by the desktop shell: running, or how it ended. Sent as the `app-update` event. */
+export interface AppUpdate {
+  id: string;
+  running: boolean;
+  /** The step running now: "pull", "install", "stop", "build", "migrate", "start" or "restart". */
+  step: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+  /** Started by the schedule, not a click. */
+  automatic: boolean;
+  commits: number;
+  /** Steps that ran: "install", "build", "migrate", "restart". */
+  done: string[];
+  notes: UpdateNote[];
+  error: string | null;
+  /** The step that failed. */
+  failed: string | null;
 }
 
 /** Why Keeprun thinks the app's database needs migrating. */
@@ -93,6 +132,8 @@ export interface AppIssue {
   summary: string;
   /** Output around the first occurrence, with repeats removed. */
   excerpt: string[];
+  /** A cause Keeprun recognises in the error, with a fix it offers. */
+  hint?: "reserved-port" | null;
 }
 
 export interface IssueReport {
@@ -122,6 +163,8 @@ export interface AppView extends AppSpec {
   started_at: number | null;
   restarts: number;
   next_restart_at: number | null;
+  /** The port picked for PORT=auto on the current or last run. */
+  auto_port?: number | null;
   stats: Stats | null;
   task: TaskRun | null;
   issue: AppIssue | null;
@@ -130,6 +173,8 @@ export interface AppView extends AppSpec {
   outside: OutsideCopy[];
   health: HealthStatus | null;
   migration: MigrationStatus | null;
+  /** Null without a build task or a Git repository. Absent from older agents. */
+  build?: BuildStatus | null;
 }
 
 /** Git state of an app folder, read as the signed-in user. */
@@ -190,7 +235,14 @@ export type UpdateApp = Partial<NewApp> & { disabled?: boolean };
 
 /** PORT the app gets: set in Keeprun, else from its env file. */
 export function appPort(app: AppView): string | null {
-  return app.env.PORT ?? (app.env_file_status?.port ? String(app.env_file_status.port) : null);
+  const port = app.env.PORT ?? (app.env_file_status?.port ? String(app.env_file_status.port) : null);
+  if (isAutoPort(port)) return app.auto_port ? String(app.auto_port) : null;
+  return port;
+}
+
+/** PORT=auto: Keeprun picks a free port on every start. */
+export function isAutoPort(port: string | null | undefined): boolean {
+  return port?.trim().toLowerCase() === "auto";
 }
 
 export interface LogLine {
@@ -315,6 +367,8 @@ export const api = {
   clearIssue: (id: string) => call<AppView>("DELETE", `/apps/${enc(id)}/issue`),
   /** The database is up to date: forget the new migration files and errors seen so far. */
   dismissMigration: (id: string) => call<AppView>("DELETE", `/apps/${enc(id)}/migration`),
+  /** The app is built, e.g. from a terminal: the checked-out commit counts as built. */
+  dismissBuild: (id: string) => call<AppView>("DELETE", `/apps/${enc(id)}/build`),
   endOutside: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/outside/end`),
   events: (id: string, limit = 100) => call<AppEvent[]>("GET", `/apps/${enc(id)}/events?limit=${limit}`),
   async logSocket(id: string): Promise<WebSocket> {
@@ -350,8 +404,11 @@ export const desktop = {
   /** Commits to pull per folder, as of the last fetch. */
   gitBehind: () => invoke<Record<string, number>>("git_behind"),
   /** Background checks: minutes between them (0: off), notifications, and their text. */
-  setGitWatch: (minutes: number, notify: boolean, text: { title: string; body: string }) =>
-    invoke<void>("set_git_watch", { minutes, notify, text }),
+  setGitWatch: (minutes: number, notify: boolean, text: GitWatchText) => invoke<void>("set_git_watch", { minutes, notify, text }),
+  /** Bring the app to the newest code: pull, then the tasks the change needs, then a restart. Git may ask for credentials. */
+  updateApp: (id: string) => invoke<AppUpdate>("update_app", { id }),
+  /** The last update of the app since the desktop app started, running or ended. */
+  appUpdate: (id: string) => invoke<AppUpdate | null>("app_update", { id }),
   /** Fast-forward only. Rejects with Git's message when it cannot. */
   gitPull: (cwd: string) => invoke<GitPulled>("git_pull", { cwd }),
   /** The saved task that applies database migrations, as `kr migrate` picks it. */
@@ -359,6 +416,20 @@ export const desktop = {
   /** Folder Keeprun was started with from the Explorer menu, once. */
   takeLaunchFolder: () => invoke<string | null>("take_launch_folder"),
 };
+
+/** Notification text for background checks and automatic updates, in the UI language. */
+export interface GitWatchText {
+  /** "{name} has new commits" */
+  title: string;
+  /** "New commits on {upstream}: {count}. Open Keeprun to pull." */
+  body: string;
+  /** "{name} updated" */
+  updatedTitle: string;
+  /** "{name} could not be updated" */
+  failedTitle: string;
+  /** Words of the update summary: commits ("New commits: {count}."), install ("installed"), build, migrate, restart, up_to_date. */
+  words: Record<string, string>;
+}
 
 export interface TrayText {
   show: string;

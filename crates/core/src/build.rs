@@ -1,0 +1,262 @@
+//! Spots an app whose code moved on since its last build, and finds the task that builds it.
+//!
+//! A build task that ran through Keeprun stamps the commit it built. When the checked-out
+//! commit differs later, after a pull from Keeprun or from a terminal, the build is stale and
+//! the app needs the task again, then a restart. The commit is read from the `.git` files
+//! directly: the agent runs as a service account that may not run Git at all, and only needs
+//! to know which commit is checked out.
+//!
+//! Like migrations, the first look only records the commit: Keeprun cannot know whether the
+//! build in the folder came from it. A build made from a terminal leaves the notice standing,
+//! so the user can mark the app as built.
+//!
+//! A development server (`npm run dev`, `next dev`, a watcher) builds as it runs: it is never
+//! built, and its build is never behind.
+
+use crate::model::TaskSpec;
+use std::path::{Path, PathBuf};
+
+/// Words in a task name that mean something other than building the app for a run: a
+/// watcher, a dev server, a clean-up or a check. Such a task is never picked.
+const NOT_A_BUILD: &[&str] = &[
+    "watch",
+    "dev",
+    "clean",
+    "test",
+    "lint",
+    "check",
+    "analyze",
+    "storybook",
+    "docs",
+    "image",
+    "docker",
+];
+
+fn words(s: &str) -> impl Iterator<Item = String> + '_ {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+}
+
+/// The command without paths, e.g. "D:\dev\shop\node_modules\.bin\tsc -p ." gives "-p .": a
+/// folder named "dev" or "docs" says nothing about what the command does.
+fn arguments(command: &str) -> String {
+    command
+        .split_whitespace()
+        .filter(|t| !t.contains('\\') && !t.contains('/'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether a task builds the app, judged by its name and command.
+fn builds(t: &TaskSpec) -> bool {
+    let args = arguments(&t.command);
+    let name_says = words(&t.name).any(|w| w == "build" || w == "compile" || w == "bundle");
+    let command_says = words(&args).any(|w| w == "build");
+    let other = words(&t.name)
+        .chain(words(&args))
+        .any(|w| NOT_A_BUILD.contains(&w.as_str()));
+    (name_says || command_says) && !other
+}
+
+/// Words in a start command that mean a development server or a watcher.
+const DEV: &[&str] = &["dev", "develop", "watch", "nodemon", "hmr", "hot"];
+
+/// The script `npm run X`, `pnpm X`, `yarn X` or `bun run X` runs, from package.json in `cwd`.
+fn npm_script(cwd: &Path, command: &str) -> Option<String> {
+    let mut it = command.split_whitespace().map(|w| {
+        w.trim_end_matches(".cmd")
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(w)
+            .to_ascii_lowercase()
+    });
+    let tool = it.next()?;
+    if !matches!(tool.as_str(), "npm" | "pnpm" | "yarn" | "bun") {
+        return None;
+    }
+    let mut name = it.next()?;
+    if name == "run" || name == "run-script" {
+        name = it.next()?;
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(cwd.join("package.json")).ok()?).ok()?;
+    json.get("scripts")?.get(&name)?.as_str().map(String::from)
+}
+
+/// Whether the app runs a development server, which builds as it runs: `npm run dev`,
+/// `next dev`, `vite`, a watcher. Such an app is never built and never behind.
+pub fn dev_server(cwd: &Path, command: &str) -> bool {
+    let is_dev = |c: &str| {
+        let args = arguments(c);
+        words(&args).any(|w| DEV.contains(&w.as_str()))
+            || args.split_whitespace().next() == Some("vite")
+    };
+    is_dev(command) || npm_script(cwd, command).is_some_and(|s| is_dev(&s))
+}
+
+/// The saved task that builds the app: one named "build" first, then the first task whose
+/// name or command says it builds. Watchers, dev servers and checks are never picked.
+pub fn task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
+    tasks
+        .iter()
+        .find(|t| t.name.eq_ignore_ascii_case("build") && builds(t))
+        .or_else(|| tasks.iter().find(|t| builds(t)))
+}
+
+/// The `.git` folder of the repository that holds `dir`: in `dir` or a parent. A `.git` file
+/// (a worktree or submodule) points at the folder.
+fn git_dir(dir: &Path) -> Option<PathBuf> {
+    for d in dir.ancestors() {
+        let dot = d.join(".git");
+        if dot.is_dir() {
+            return Some(dot);
+        }
+        if dot.is_file() {
+            let text = std::fs::read_to_string(&dot).ok()?;
+            let target = text.trim().strip_prefix("gitdir:")?.trim();
+            let target = Path::new(target);
+            return Some(if target.is_absolute() {
+                target.to_path_buf()
+            } else {
+                d.join(target)
+            });
+        }
+    }
+    None
+}
+
+/// The folder that holds the shared refs of a worktree: its `commondir`, or the dir itself.
+fn common_dir(git: &Path) -> PathBuf {
+    std::fs::read_to_string(git.join("commondir"))
+        .ok()
+        .map(|t| git.join(t.trim()))
+        .unwrap_or_else(|| git.to_path_buf())
+}
+
+/// The commit a ref points at, from its loose file or `packed-refs`.
+fn resolve(common: &Path, reference: &str) -> Option<String> {
+    if let Ok(t) = std::fs::read_to_string(common.join(reference)) {
+        let t = t.trim();
+        if let Some(next) = t.strip_prefix("ref:") {
+            return resolve(common, next.trim());
+        }
+        if is_hash(t) {
+            return Some(t.to_string());
+        }
+    }
+    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+    packed.lines().find_map(|l| {
+        let (hash, name) = l.split_once(' ')?;
+        (name.trim() == reference && is_hash(hash)).then(|| hash.to_string())
+    })
+}
+
+fn is_hash(s: &str) -> bool {
+    s.len() >= 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The commit checked out in the repository that holds `dir`. None outside a repository, or
+/// on a branch with no commit yet. Reads the `.git` files only: no Git needed, nothing written.
+pub fn head(dir: &Path) -> Option<String> {
+    let git = git_dir(dir)?;
+    let text = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let text = text.trim();
+    match text.strip_prefix("ref:") {
+        Some(reference) => resolve(&common_dir(&git), reference.trim()),
+        None => is_hash(text).then(|| text.to_string()),
+    }
+}
+
+/// The first 7 characters, as Git shows a commit.
+pub fn short(hash: &str) -> &str {
+    hash.get(..7).unwrap_or(hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(name: &str, command: &str) -> TaskSpec {
+        TaskSpec {
+            name: name.into(),
+            command: command.into(),
+        }
+    }
+
+    #[test]
+    fn picks_the_build_task() {
+        let tasks = [
+            t("build:watch", "npm run build -- --watch"),
+            t("compile", "tsc -p ."),
+            t("build", "npm run build"),
+        ];
+        assert_eq!(task(&tasks).unwrap().name, "build");
+        let tasks = [t("test", "npm test"), t("bundle", "npm run build:prod")];
+        assert_eq!(task(&tasks).unwrap().name, "bundle");
+        let tasks = [t("dev", "npm run build:dev"), t("docs:build", "typedoc")];
+        assert!(task(&tasks).is_none());
+        let tasks = [t("publish", "dotnet build -c Release")];
+        assert_eq!(task(&tasks).unwrap().name, "publish");
+        // A folder named dev or docs in a tool path does not count.
+        let tasks = [t(
+            "build",
+            "D:\\dev\\docs-site\\node_modules\\.bin\\next build",
+        )];
+        assert_eq!(task(&tasks).unwrap().name, "build");
+    }
+
+    #[test]
+    fn spots_development_servers() {
+        let dir = std::env::temp_dir().join(format!("keeprun-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{ "scripts": { "start": "next start -p 3000", "dev": "next dev", "serve": "vite" } }"#,
+        )
+        .unwrap();
+        assert!(dev_server(&dir, "npm run dev"));
+        assert!(dev_server(&dir, "pnpm serve"));
+        assert!(dev_server(&dir, "npx nodemon server.js"));
+        assert!(!dev_server(&dir, "npm start"));
+        assert!(!dev_server(&dir, "npm.cmd run start"));
+        assert!(!dev_server(&dir, "node .next\\standalone\\server.js"));
+        assert!(!dev_server(&dir, "C:\\dev\\tools\\node.exe server.js"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_head_from_loose_and_packed_refs() {
+        let dir = std::env::temp_dir().join(format!("keeprun-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let git = dir.join("app/.git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        std::fs::write(git.join("refs/heads/main"), format!("{a}\n")).unwrap();
+        assert_eq!(head(&dir.join("app")).as_deref(), Some(a.as_str()));
+        // A subfolder of the repository, as an app folder in a monorepo.
+        std::fs::create_dir_all(dir.join("app/packages/web")).unwrap();
+        assert_eq!(
+            head(&dir.join("app/packages/web")).as_deref(),
+            Some(a.as_str())
+        );
+        // Packed after `git gc`: the loose file is gone.
+        std::fs::remove_file(git.join("refs/heads/main")).unwrap();
+        std::fs::write(
+            git.join("packed-refs"),
+            format!("# pack-refs with: peeled fully-peeled sorted\n{b} refs/heads/main\n"),
+        )
+        .unwrap();
+        assert_eq!(head(&dir.join("app")).as_deref(), Some(b.as_str()));
+        // Detached.
+        std::fs::write(git.join("HEAD"), format!("{a}\n")).unwrap();
+        assert_eq!(head(&dir.join("app")).as_deref(), Some(a.as_str()));
+        // No repository.
+        assert_eq!(head(&dir), None);
+        assert_eq!(short(&a), "aaaaaaa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

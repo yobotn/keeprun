@@ -43,6 +43,7 @@ pub fn router(state: AppState) -> Router {
         .route("/apps/{id}/logs/recent", get(recent_logs))
         .route("/apps/{id}/issue", get(app_issue).delete(clear_issue))
         .route("/apps/{id}/migration", delete(dismiss_migration))
+        .route("/apps/{id}/build", delete(dismiss_build))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Router::new()
@@ -201,6 +202,10 @@ async fn dismiss_migration(
     Path(id): Path<String>,
 ) -> ApiResult<AppView> {
     st.sup.dismiss_migration(&id).map(Json)
+}
+
+async fn dismiss_build(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<AppView> {
+    st.sup.dismiss_build(&id).map(Json)
 }
 
 async fn stop_task(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<AppView> {

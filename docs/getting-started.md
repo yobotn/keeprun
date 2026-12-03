@@ -59,6 +59,12 @@ work when the service runs as LocalSystem, which does not see per-user tools on 
 - File paths in logs and in error output, such as `src\routes\users.ts:42:17` in a stack trace,
   are links. Click one to open the file at that line in VS Code, Cursor or Windsurf, whichever is
   installed. Paths relative to the app folder work too. Choose the editor in **Preferences**.
+- The **Port** field (Settings) sets the PORT variable. Keeprun refuses a port another app uses
+  and a port Windows reserves (an excluded port range, usually held for Hyper-V or WSL): no
+  program can listen on one, whatever the account. Enter `auto` and Keeprun picks a free port on
+  every start, the same one as last time while it stays free. When an app that set its own port
+  prints a reserved-port error, the Overview tab offers **Use a free port**, which switches to
+  `auto` and restarts.
 - A **health check** (Settings) catches an app that runs but no longer answers, such as a
   server stuck on a lock. Enter a path such as `/health`: Keeprun requests it on the app's port
   every 10 seconds, and any 2xx or 3xx answer within 5 seconds passes. The Overview tab shows the
@@ -66,10 +72,16 @@ work when the service runs as LocalSystem, which does not see per-user tools on 
   check still fails after that restart, Keeprun stops restarting and says so, since the check
   itself is probably wrong.
 - When the app folder is in a Git repository, the Overview tab shows the branch, commits to pull
-  or push, uncommitted changes and the last commit. **Pull and restart** fast-forwards the
-  branch (it never merges), runs the app's `install` task when a lockfile or other dependency
-  list changed and its migrate task when a migration changed, then restarts the app. Git runs
-  as you, with your credentials.
+  or push, uncommitted changes and the last commit. **Update and restart** fast-forwards the
+  branch (it never merges), then runs the app's `install` task when a lockfile or other
+  dependency list changed, its build task when it has one and its migrate task when a migration
+  changed, then restarts the app. It stops at the first step that fails. For apps whose build
+  writes over the files they serve, such as Next.js, turn on **Stop the app while an update
+  builds it** in Settings. Git runs as you, with your credentials.
+- When the code changed since the last build, after a pull from Keeprun or from a terminal, the
+  Overview tab says the build is behind the code and offers **Build and restart**. To update an
+  app without clicking, set **Automatic updates** in its Settings: as soon as new commits are
+  found, or every day at a set time. See [Updates](cli.md#updates).
 - The status says In sync, Needs pull, Needs push, Diverged, Merged into main, or Remote branch
   deleted (common after a pull request merges and GitHub deletes the branch). Keeprun never
   acts on your repository by itself: reading the status writes nothing, and it fetches only
@@ -78,7 +90,8 @@ work when the service runs as LocalSystem, which does not see per-user tools on 
   in the notification area with the window closed, it fetches every app's repository at the
   interval you pick and when you open an app, and sends a Windows notification when there are
   new commits to pull. The sidebar shows how many. It only fetches, with `--prune`; nothing
-  changes your files until you click **Pull**. When a branch needs you (diverged, not pushed,
+  changes your files until you click **Update**, or an app's own settings schedule an update.
+  When a branch needs you (diverged, not pushed,
   remote branch deleted), **Copy fix prompt** gives your coding agent the folder, the state and
   the Git commands to check.
 - When the database needs migrating, because the app prints an error such as
