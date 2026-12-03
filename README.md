@@ -21,8 +21,8 @@ process: no Docker, no WSL, no Hyper-V.
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
-  <img src="docs/assets/screenshot-light.png" width="900" alt="Keeprun desktop app with HR Portal running: CPU, memory, uptime, URL, folder, command and recent events.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/crash-restart-dark.gif">
+  <img src="docs/assets/crash-restart-light.gif" width="900" alt="Keeprun desktop app: HR Portal crashes with exit code 1, Keeprun shows the error, restarts it a second later and it is running again with a new PID.">
 </picture>
 
 <sub>DETECTS AND RUNS</sub><br>
