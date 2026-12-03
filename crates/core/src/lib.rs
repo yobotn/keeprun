@@ -8,6 +8,7 @@ pub mod git;
 pub mod issue;
 pub mod migrate;
 pub mod model;
+pub mod phase;
 pub mod ports;
 pub mod sessions;
 pub mod token;

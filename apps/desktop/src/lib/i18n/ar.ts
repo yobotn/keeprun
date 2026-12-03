@@ -21,6 +21,12 @@ const ar: Catalog = {
 
   // App states
   "state.running": "قيد التشغيل",
+  "phase.starting": "يبدأ",
+  "phase.compiling": "يُترجم",
+  "phase.ready": "جاهز",
+  "phase.startingHint": "العملية تعمل، ومنفذها لا يستجيب بعد.",
+  "phase.compilingHint": "خادم التطوير يترجم، مثل صفحة عند أول طلب لها.",
+  "phase.readyHint": "يستمع على منفذه ويخدم الطلبات.",
   "state.starting": "جارٍ البدء",
   "state.stopping": "جارٍ الإيقاف",
   "state.stopped": "متوقف",

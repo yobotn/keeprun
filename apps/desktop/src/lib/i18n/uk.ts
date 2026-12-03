@@ -20,6 +20,12 @@ const catalog: Catalog = {
 
   // Стани програми
   "state.running": "Працює",
+  "phase.starting": "Запуск",
+  "phase.compiling": "Компіляція",
+  "phase.ready": "Готово",
+  "phase.startingHint": "Процес працює, але його порт ще не відповідає.",
+  "phase.compilingHint": "Dev-сервер компілює, наприклад сторінку під час першого запиту.",
+  "phase.readyHint": "Слухає свій порт і відповідає.",
   "state.starting": "Запускається",
   "state.stopping": "Зупиняється",
   "state.stopped": "Зупинено",

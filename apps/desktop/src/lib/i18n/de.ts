@@ -20,6 +20,12 @@ const catalog: Catalog = {
 
   // App states
   "state.running": "Wird ausgeführt",
+  "phase.starting": "Startet",
+  "phase.compiling": "Kompiliert",
+  "phase.ready": "Bereit",
+  "phase.startingHint": "Der Prozess läuft, sein Port antwortet noch nicht.",
+  "phase.compilingHint": "Der Dev-Server kompiliert, z. B. eine Seite bei ihrem ersten Aufruf.",
+  "phase.readyHint": "Lauscht auf seinem Port und liefert aus.",
   "state.starting": "Wird gestartet",
   "state.stopping": "Wird beendet",
   "state.stopped": "Beendet",

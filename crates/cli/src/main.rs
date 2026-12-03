@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use keeprun_core::detect;
 use keeprun_core::model::{
     looks_secret, parse_dotenv, ApiError, AppState, AppView, Event, Health, IssueReport, LogLine,
-    NewApp, RestartPolicy, RunTask, Stream, TaskSpec, UpdateApp,
+    NewApp, RestartPolicy, RunPhase, RunTask, Stream, TaskSpec, UpdateApp,
 };
 use keeprun_core::{ports, update, Env, Settings};
 use reqwest::{Method, StatusCode};
@@ -581,8 +581,13 @@ async fn report(c: &Client, a: &AppView, since: Option<u64>) -> Result<bool> {
     let id = &a.spec.id;
     let pid = a.pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
     let running = a.state == AppState::Running;
+    // "Running, compiling": the process is up, but it does not serve yet.
+    let phase = match a.phase {
+        Some(p @ (RunPhase::Starting | RunPhase::Compiling)) => format!(", {p}"),
+        _ => String::new(),
+    };
     match url(a) {
-        Some(u) if running => println!("{id}: Running on {u}{pid}"),
+        Some(u) if running => println!("{id}: Running{phase} on {u}{pid}"),
         _ => println!("{id}: {}{pid}", status_text(a)),
     }
     for u in ports::lan_urls(a) {
@@ -660,6 +665,9 @@ fn status_text(a: &AppView) -> String {
         (s, _) if a.issue.is_some() => format!("{s}, errors"),
         (s, _) if a.migration.as_ref().is_some_and(|m| m.error.is_some()) => {
             format!("{s}, migrate")
+        }
+        (s, _) if matches!(a.phase, Some(RunPhase::Starting | RunPhase::Compiling)) => {
+            format!("{s}, {}", a.phase.unwrap())
         }
         (s, _) => s.to_string(),
     }

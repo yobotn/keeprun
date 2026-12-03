@@ -23,6 +23,12 @@ const catalog: Catalog = {
 
   // アプリの状態
   "state.running": "実行中",
+  "phase.starting": "起動中",
+  "phase.compiling": "コンパイル中",
+  "phase.ready": "準備完了",
+  "phase.startingHint": "プロセスは動いていますが、ポートはまだ応答しません。",
+  "phase.compilingHint": "開発サーバーがコンパイル中です (例: 最初のリクエストでのページ)。",
+  "phase.readyHint": "ポートで待ち受けて応答しています。",
   "state.starting": "開始中",
   "state.stopping": "停止中",
   "state.stopped": "停止",

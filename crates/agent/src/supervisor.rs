@@ -13,9 +13,10 @@ use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
     BuildStatus, EnvFileStatus, Event, EventKind, HealthStatus, IssueReport, LogLine,
-    MigrationStatus, NewApp, OutsideCopy, PortKind, PortMismatch, PortUse, RestartPolicy, RunTask,
-    Stats, Stream, TaskRun, TaskSpec, UpdateApp,
+    MigrationStatus, NewApp, OutsideCopy, PortKind, PortMismatch, PortUse, RestartPolicy, RunPhase,
+    RunTask, Stats, Stream, TaskRun, TaskSpec, UpdateApp,
 };
+use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
 use keeprun_core::{build, migrate, ports};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -178,6 +179,8 @@ pub struct LogHub {
     migration: Mutex<Option<String>>,
     /// Error and warning levels of app output, and of task output, each in order.
     levels: Mutex<(Levels, Levels)>,
+    /// Compile and ready lines of the current run's app output.
+    phase: Mutex<PhaseTracker>,
 }
 
 impl LogHub {
@@ -199,6 +202,7 @@ impl LogHub {
             issue: Mutex::default(),
             migration: Mutex::default(),
             levels: Mutex::default(),
+            phase: Mutex::default(),
         }
     }
 
@@ -237,6 +241,7 @@ impl LogHub {
         }
         if !task && stream != Stream::System {
             self.issue.lock().unwrap().feed(&line.text, line.ts);
+            self.phase.lock().unwrap().feed(&line.text, line.ts);
             if migrate::is_pending(&line.text) {
                 let mut hint = self.migration.lock().unwrap();
                 if hint.is_none() {
@@ -415,6 +420,23 @@ impl Managed {
                 }
             }
         }
+        let phase = (state == AppState::Running)
+            .then(|| {
+                let t = self.logs.phase.lock().unwrap();
+                let listening = stats.as_ref().is_some_and(|s| s.main_port.is_some());
+                if t.compiling(now_ms()) {
+                    Some(RunPhase::Compiling)
+                } else if listening {
+                    Some(RunPhase::Ready)
+                } else if wanted.is_some() {
+                    // Set to a port that does not answer yet.
+                    Some(RunPhase::Starting)
+                } else {
+                    // No port to watch: only its output can tell.
+                    t.ready().then_some(RunPhase::Ready)
+                }
+            })
+            .flatten();
         let rt = self.rt.lock().unwrap();
         // A user stop ends the run; its errors are no longer news.
         let spec_has_health = spec.health_check.is_some();
@@ -458,6 +480,7 @@ impl Managed {
                 .then(|| self.health.lock().unwrap().clone())
                 .flatten(),
             port_mismatch,
+            phase,
         }
     }
 }
@@ -1050,8 +1073,9 @@ impl Supervisor {
     ) -> Result<(), SupError> {
         let spec = m.spec.read().unwrap().clone();
         let id = spec.id.clone();
-        // A new run is judged on its own ports, not on how long the last one was off.
+        // A new run is judged on its own ports and output, not on the last run's.
         m.rt.lock().unwrap().mismatch_since = None;
+        m.logs.phase.lock().unwrap().clear();
 
         let (mut env, file) = m.effective_env(&spec);
         // A missing or broken env file is reported but does not stop the app from starting:

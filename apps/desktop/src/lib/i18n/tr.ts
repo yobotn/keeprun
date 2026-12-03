@@ -21,6 +21,12 @@ const tr: Catalog = {
 
   // App states
   "state.running": "Çalışıyor",
+  "phase.starting": "Başlıyor",
+  "phase.compiling": "Derleniyor",
+  "phase.ready": "Hazır",
+  "phase.startingHint": "İşlem çalışıyor, portu henüz yanıt vermiyor.",
+  "phase.compilingHint": "Geliştirme sunucusu derliyor, örn. ilk istekte bir sayfa.",
+  "phase.readyHint": "Portunu dinliyor ve yanıt veriyor.",
   "state.starting": "Başlatılıyor",
   "state.stopping": "Durduruluyor",
   "state.stopped": "Durduruldu",

@@ -337,6 +337,32 @@ pub struct AppView {
     /// The app runs, but not on the port it is set to: its command or code sets its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_mismatch: Option<PortMismatch>,
+    /// Where a running app is in starting up. None when it does not run, or when it has no
+    /// port and printed nothing that tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<RunPhase>,
+}
+
+/// Where a running app is: its process is up, but is it serving yet?
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunPhase {
+    /// The process runs, and its port does not answer yet.
+    Starting,
+    /// A dev server compiles, e.g. a page on its first request.
+    Compiling,
+    /// It listens on its port and compiles nothing.
+    Ready,
+}
+
+impl std::fmt::Display for RunPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            RunPhase::Starting => "starting",
+            RunPhase::Compiling => "compiling",
+            RunPhase::Ready => "ready",
+        })
+    }
 }
 
 /// An app set to one port that listens on others. Shown once it has lasted a few seconds,

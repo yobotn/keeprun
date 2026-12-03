@@ -23,6 +23,12 @@ const catalog: Catalog = {
 
   // 应用状态
   "state.running": "正在运行",
+  "phase.starting": "正在启动",
+  "phase.compiling": "正在编译",
+  "phase.ready": "就绪",
+  "phase.startingHint": "进程已运行，但端口尚未响应。",
+  "phase.compilingHint": "开发服务器正在编译，例如首次请求时的页面。",
+  "phase.readyHint": "正在其端口上监听并提供服务。",
   "state.starting": "正在启动",
   "state.stopping": "正在停止",
   "state.stopped": "已停止",

@@ -21,6 +21,12 @@ const he: Catalog = {
 
   // App states
   "state.running": "פועלת",
+  "phase.starting": "מתחילה",
+  "phase.compiling": "מהדרת",
+  "phase.ready": "מוכנה",
+  "phase.startingHint": "התהליך רץ, והפורט שלו עדיין לא עונה.",
+  "phase.compilingHint": "שרת הפיתוח מהדר, למשל דף בבקשה הראשונה אליו.",
+  "phase.readyHint": "מאזינה על הפורט שלה ומגישה.",
   "state.starting": "בהפעלה",
   "state.stopping": "בעצירה",
   "state.stopped": "עצורה",

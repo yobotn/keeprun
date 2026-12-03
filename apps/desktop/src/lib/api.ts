@@ -222,6 +222,17 @@ export interface AppView extends AppSpec {
   /** Null without a build task or a Git repository. Absent from older agents. */
   build?: BuildStatus | null;
   port_mismatch?: PortMismatch | null;
+  /** Where a running app is in starting up. Missing when it does not run, or nothing tells. */
+  phase?: RunPhase | null;
+}
+
+/** Starting: its port does not answer yet. Compiling: a dev server compiles. Ready: it serves. */
+export type RunPhase = "starting" | "compiling" | "ready";
+
+/** The phase of a running app that is not serving yet: starting or compiling. */
+export function busyPhase(app: AppView): "starting" | "compiling" | null {
+  if (app.state !== "running" || app.disabled) return null;
+  return app.phase === "starting" || app.phase === "compiling" ? app.phase : null;
 }
 
 /** The URLs other computers on the network open a running app at. */

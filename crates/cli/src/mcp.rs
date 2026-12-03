@@ -597,6 +597,9 @@ fn summary(a: &AppView) -> Value {
         "folder": a.spec.cwd,
         "command": a.spec.command,
     });
+    if let Some(p) = a.phase {
+        v["phase"] = json!(p.to_string());
+    }
     if let Some(u) = url(a) {
         v["url"] = json!(u);
     }

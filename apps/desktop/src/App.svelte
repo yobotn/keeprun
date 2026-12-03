@@ -7,6 +7,7 @@
     ChevronDown,
     Download,
     CirclePower,
+    LoaderCircle,
     CircleStop,
     Monitor,
     Moon,
@@ -19,7 +20,7 @@
     Sun,
     TriangleAlert,
   } from "@lucide/svelte";
-  import { api, appUrl, config, connection, desktop, isActive, mainPort, samePath, stateText, type AppView, type Connection } from "./lib/api";
+  import { api, appUrl, busyPhase, config, connection, desktop, isActive, mainPort, samePath, stateText, type AppView, type Connection } from "./lib/api";
   import { cycleTheme, applyTheme, theme } from "./lib/theme.svelte";
   import { languages, locale, setLocale, t, type Key } from "./lib/i18n/index.svelte";
   import { prefs, rememberSelection, setTray, syncGitWatch, syncTrayText, toggleSection } from "./lib/prefs.svelte";
@@ -409,7 +410,8 @@
                 <p class="truncate px-5 pb-0.5 pt-1.5 text-[11px] text-fg-muted">{group}</p>
               {/if}
               {#each list as app (app.id)}
-                {@const state = app.disabled ? t("state.disabled") : stateText(app.state)}
+                {@const busy = busyPhase(app)}
+                {@const state = app.disabled ? t("state.disabled") : busy ? `${stateText(app.state)} · ${t(`phase.${busy}`)}` : stateText(app.state)}
                 <button
                   class="mx-2 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-start text-[13px] hover:bg-bg-hover {app.id ===
                   selectedId
@@ -425,6 +427,9 @@
                     <StatusDot state={app.state} issue={showsIssue(app)} />
                   {/if}
                   <span class="flex-1 truncate">{app.name}</span>
+                  {#if busy}
+                    <LoaderCircle size={11} class="shrink-0 animate-spin text-fg-muted motion-reduce:animate-none" aria-label={t(`phase.${busy}`)} />
+                  {/if}
                   {#if showsIssue(app) && app.state === "running"}
                     <TriangleAlert size={11} class="shrink-0 text-warn" aria-label={t("app.printingErrors")} />
                   {/if}
@@ -463,6 +468,14 @@
               {:else}
                 <StatusDot state={selected.state} issue={showsIssue(selected)} />
                 {stateText(selected.state)}
+                {#if selected.state === "running" && selected.phase}
+                  <span
+                    class="inline-flex items-center gap-1 {selected.phase === 'ready' ? 'text-accent' : ''}"
+                    title={t(`phase.${selected.phase}Hint`)}
+                  >
+                    · {#if selected.phase !== "ready"}<LoaderCircle size={11} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}{t(`phase.${selected.phase}`)}
+                  </span>
+                {/if}
                 {#if selected.state === "running" && selected.health && !selected.health.ok}<span class="text-warn">· {t("app.notResponding")}</span>{:else if showsIssue(selected) && selected.state === "running"}<span class="text-warn">· {t("app.printingErrors")}</span>{/if}
                 {#if selected.state === "exited" && selected.exit_code !== null}{t("app.exitCode", { code: selected.exit_code })}{/if}
                 {#if restartCountdown !== null}{t("app.restartIn", { seconds: restartCountdown })}{/if}

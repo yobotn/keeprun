@@ -21,6 +21,12 @@ export const en = {
 
   // App states
   "state.running": "Running",
+  "phase.starting": "Starting",
+  "phase.compiling": "Compiling",
+  "phase.ready": "Ready",
+  "phase.startingHint": "The process runs, and its port does not answer yet.",
+  "phase.compilingHint": "The dev server compiles, e.g. a page on its first request.",
+  "phase.readyHint": "It listens on its port and serves.",
   "state.starting": "Starting",
   "state.stopping": "Stopping",
   "state.stopped": "Stopped",
