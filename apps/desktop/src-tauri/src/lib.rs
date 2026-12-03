@@ -16,6 +16,7 @@ mod app_update;
 mod editor;
 mod git;
 mod remotes;
+mod terminal;
 mod tray;
 mod update;
 
@@ -212,6 +213,8 @@ pub fn run() {
             git::migrate_task,
             app_update::update_app,
             app_update::app_update,
+            app_update::discard_and_update,
+            terminal::open_terminal,
             tray::set_tray_enabled,
             tray::agent_waiting,
             tray::set_tray_text,

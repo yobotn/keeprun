@@ -16,6 +16,7 @@
     "lint": "cargo clippy --workspace -- -D warnings && cargo fmt --all --check && node scripts/text-lint.mjs && node scripts/i18n-check.mjs && npm --prefix apps/desktop run check",
     "lint:i18n": "node scripts/i18n-check.mjs",
     "lint:text": "node scripts/text-lint.mjs",
+    "test:ui": "node --test scripts/code-state.test.mjs",
     "test:site": "node scripts/build-site.mjs && node --test scripts/site.test.mjs"
   }
 }

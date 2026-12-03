@@ -41,10 +41,12 @@
   };
 </script>
 
+<!-- A failed reload keeps the events already shown: only a list that never loaded shows the error alone. -->
 {#if error}
-  <p class="alert" role="alert">{error}</p>
-{:else if events.length === 0}
-  <p class="text-sm text-fg-muted">{t("events.none")}</p>
+  <p class="alert {events.length ? 'mb-2' : ''}" role="alert">{error}</p>
+{/if}
+{#if events.length === 0}
+  {#if !error}<p class="text-sm text-fg-muted">{t("events.none")}</p>{/if}
 {:else}
   <ol class="selectable flex flex-col">
     {#each events as e (e.id)}

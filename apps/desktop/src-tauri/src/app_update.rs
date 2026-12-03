@@ -35,6 +35,8 @@ pub struct Progress {
     pub error: Option<String>,
     /// The step that failed, when one did.
     pub failed: Option<String>,
+    /// Git refused the pull because of local changes: which, and whether discarding is offered.
+    pub blocked: Option<keeprun_core::git::Blocked>,
 }
 
 /// The last update of each app, by id.
@@ -129,11 +131,16 @@ async fn chain<R: Runtime>(
     let cwd = view.spec.cwd.to_string_lossy().to_string();
     let dir = cwd.clone();
     let pulled = tauri::async_runtime::spawn_blocking(move || {
-        keeprun_core::git::pull(Path::new(&dir), interactive)
+        let path = Path::new(&dir);
+        keeprun_core::git::pull(path, interactive).map_err(|e| {
+            let blocked = keeprun_core::git::blocked_pull(path, &e);
+            (e, blocked)
+        })
     })
     .await
     .map_err(|e| (Some("pull".into()), e.to_string()))?
-    .map_err(|e| {
+    .map_err(|(e, blocked)| {
+        p.blocked = blocked;
         let e = match e.as_str() {
             "no-git" => "Git is not installed or not on PATH.".to_string(),
             _ => e,
@@ -198,6 +205,25 @@ async fn run_step(agent: &Agent, id: &str, step: &Step) -> Result<(), String> {
 /// Update an app now, for a click: Git may ask for credentials.
 #[tauri::command(async)]
 pub async fn update_app<R: Runtime>(app: AppHandle<R>, id: String) -> Result<Progress, String> {
+    run(&app, &id, true, false).await
+}
+
+/// After Git refused a pull for changes tools made to their own files: discard those changes,
+/// then update again. The click is the user's consent. The shell reads the changes again
+/// first and refuses when a person's edit is among them.
+#[tauri::command(async)]
+pub async fn discard_and_update<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<Progress, String> {
+    if app.state::<Updates>().is_running(&id) {
+        return Err("This app is being updated already.".into());
+    }
+    let view = Agent::new().app(&id).await?;
+    let cwd = view.spec.cwd.clone();
+    tauri::async_runtime::spawn_blocking(move || keeprun_core::git::discard_tool_changes(&cwd))
+        .await
+        .map_err(|e| e.to_string())??;
     run(&app, &id, true, false).await
 }
 

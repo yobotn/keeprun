@@ -48,7 +48,8 @@
   const showsIssue = (a: AppView) => !!a.issue && !waiting.includes(a.id);
   /** Commits to pull per app folder, from the last Git fetch. */
   let behind = $state<Record<string, number>>({});
-  const behindOf = (a: AppView) => behind[a.cwd] ?? 0;
+  // While a task runs (a build, an update step), the app is busy, not behind.
+  const behindOf = (a: AppView) => (a.task?.running ? 0 : (behind[a.cwd] ?? 0));
   let selectedId = $state<string | null>(null);
   let tab = $state<Tab>(tabs.includes(prefs.lastTab as Tab) ? (prefs.lastTab as Tab) : "overview");
   let agentError = $state("");
@@ -98,10 +99,13 @@
   const sectionLabel: Record<SectionId, Key> = { running: "sidebar.running", off: "sidebar.off", disabled: "sidebar.disabled" };
   const sectionEmpty: Partial<Record<SectionId, Key>> = { running: "sidebar.noneRunning", off: "sidebar.noneOff" };
 
+  /** Polls failed in a row. One failure keeps the last state on screen; the next one says so. */
+  let failures = 0;
   async function refresh() {
     try {
       conn = await connection();
       apps = await api.list();
+      failures = 0;
       agentError = "";
       if (!selectedId || !apps.some((a) => a.id === selectedId)) {
         // Open the app the user looked at last, as long as it still exists.
@@ -111,7 +115,8 @@
         actionError = "";
       }
     } catch (e) {
-      agentError = (e as Error).message;
+      failures += 1;
+      if (!loaded || failures > 1) agentError = (e as Error).message;
     } finally {
       loaded = true;
     }

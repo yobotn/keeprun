@@ -1,8 +1,23 @@
 <script lang="ts">
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-  import { Bot, Copy, Database, ExternalLink, FolderOpen, Hammer, LoaderCircle, TriangleAlert } from "@lucide/svelte";
-  import { api, appPort, desktop, formatBytes, isAutoPort, formatDuration, formatTime, isActive, type AppView } from "./api";
+  import { listen } from "@tauri-apps/api/event";
+  import { Bot, Copy, Database, ExternalLink, FolderOpen, Hammer, LoaderCircle, SquareTerminal, TriangleAlert } from "@lucide/svelte";
+  import {
+    api,
+    appPort,
+    desktop,
+    formatBytes,
+    isAutoPort,
+    formatDuration,
+    formatTime,
+    isActive,
+    type AppUpdate,
+    type AppView,
+    type GitStatus,
+  } from "./api";
+  import { codeState } from "./codeState";
   import { t } from "./i18n/index.svelte";
+  import type { Key } from "./i18n/en";
   import EventsList from "./EventsList.svelte";
   import GitInfo from "./GitInfo.svelte";
   import SourceText from "./SourceText.svelte";
@@ -39,6 +54,17 @@
     } catch (e) {
       openError = t("overview.cannotOpen", { what, error: String(e) });
     }
+  }
+
+  // A terminal in the app's folder: Windows Terminal when installed, else Command Prompt.
+  function openTerminal() {
+    open(async () => {
+      try {
+        await desktop.openTerminal(app.cwd);
+      } catch (e) {
+        throw e === "not-found" ? t("overview.folderGone") : e;
+      }
+    }, t("overview.aTerminal"));
   }
 
   function copy(text: string) {
@@ -146,20 +172,19 @@
 
   // The database needs migrating: run the migrate task, and the agent restarts the app when
   // it succeeds, or starts it when it failed on the missing migration.
-  let migrateFor = $state({ id: "", since: 0 });
+  let migrateFor = $state({ id: "", since: 0, task: "" });
   let migrationError = $state("");
   const migrateRun = $derived(
     migrateFor.id === app.id && app.task && app.task.started_at >= migrateFor.since ? app.task : null,
   );
-  const migrating = $derived(!!migrateRun?.running);
   const migrateFailed = $derived(!!migrateRun && !migrateRun.running && migrateRun.exit_code !== 0);
   async function migrate(task: string) {
     migrationError = "";
-    migrateFor = { id: app.id, since: Date.now() - 1000 };
+    migrateFor = { id: app.id, since: Date.now() - 1000, task };
     try {
       await api.runTask(app.id, { name: task, restart: true });
     } catch (e) {
-      migrateFor = { id: "", since: 0 };
+      migrateFor = { id: "", since: 0, task: "" };
       migrationError = (e as Error).message;
     }
   }
@@ -173,19 +198,18 @@
   }
   // The code moved on since the last build: run the build task, and the agent restarts the
   // app when it succeeds.
-  let buildFor = $state({ id: "", since: 0 });
+  let buildFor = $state({ id: "", since: 0, task: "" });
   let buildError = $state("");
   const buildRun = $derived(buildFor.id === app.id && app.task && app.task.started_at >= buildFor.since ? app.task : null);
-  const building = $derived(!!buildRun?.running);
   const buildFailed = $derived(!!buildRun && !buildRun.running && buildRun.exit_code !== 0);
   const short = (hash: string | null) => (hash ?? "").slice(0, 7);
   async function build(task: string) {
     buildError = "";
-    buildFor = { id: app.id, since: Date.now() - 1000 };
+    buildFor = { id: app.id, since: Date.now() - 1000, task };
     try {
       await api.runTask(app.id, { name: task, restart: true });
     } catch (e) {
-      buildFor = { id: "", since: 0 };
+      buildFor = { id: "", since: 0, task: "" };
       buildError = (e as Error).message;
     }
   }
@@ -197,6 +221,46 @@
       buildError = (e as Error).message;
     }
   }
+  // The Git state, read by the Git row, and the shell's last update of this app.
+  let git = $state<GitStatus | null>(null);
+  let progress = $state<AppUpdate | null>(null);
+  // Each status poll is a new app object: follow the id only, or every poll would reset this.
+  const appId = $derived(app.id);
+  $effect(() => {
+    const id = appId;
+    let live = true;
+    progress = null;
+    desktop.appUpdate(id).then((p) => live && (progress = p), () => {});
+    let unlisten: (() => void) | undefined;
+    listen<AppUpdate>("app-update", (e) => live && e.payload.id === id && (progress = e.payload)).then((un) =>
+      live ? (unlisten = un) : un(),
+    );
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  });
+
+  /** A task started from a notice, until the agent reports it. Given up after a while, in case it never does. */
+  const pending = $derived.by(() => {
+    for (const f of [buildFor, migrateFor]) {
+      const seen = app.task && app.task.started_at >= f.since;
+      if (f.id === app.id && !seen && now - f.since < 15_000) return { task: f.task, since: f.since };
+    }
+    return null;
+  });
+  /** The one state every build and update label reads: busy, behind, build behind, or up to date. */
+  const code = $derived(codeState({ app, git, progress, pending, now }));
+  const busyText: Record<string, Key> = {
+    pull: "git.stepPull",
+    install: "git.stepInstall",
+    stop: "git.stepStop",
+    build: "git.stepBuild",
+    migrate: "git.stepMigrate",
+    start: "git.stepStart",
+    restart: "git.stepRestart",
+  };
+
   // Starting, and the task set to run before start is still running.
   const prestart = $derived(
     app.state === "starting" && !app.pid && app.before_start && app.task?.running ? app.before_start : null,
@@ -231,7 +295,19 @@
     </p>
   {/if}
 
-  {#if app.migration}
+  <!-- Apart from the alerts above: a failed or crashed app is often the one being rebuilt. -->
+  {#if code.kind === "busy" && !prestart}
+    <p class="mb-4 flex items-center gap-2 text-xs text-fg-muted" role="status">
+      <LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+      <span class="font-medium text-fg">
+        {busyText[code.step] ? t(busyText[code.step]) : t("overview.runningTask", { task: code.task ?? "" })}
+      </span>
+      <span class="tabular-nums">{formatDuration(now - code.since)}</span>
+    </p>
+  {/if}
+
+  <!-- While work runs, the busy line above is the only label. The notices come back when it ends. -->
+  {#if app.migration && code.kind !== "busy"}
     {@const m = app.migration}
     <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
       <Database size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
@@ -253,17 +329,16 @@
       <div class="flex shrink-0 flex-col items-end gap-1.5">
         {#if m.task}
           {@const task = m.task}
-          <button class="btn btn-primary" onclick={() => migrate(task)} disabled={migrating} title={t("overview.migrateHint", { task })}>
-            {#if migrating}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
-            {t(migrating ? "overview.migrating" : "overview.migrate")}
+          <button class="btn btn-primary" onclick={() => migrate(task)} title={t("overview.migrateHint", { task })}>
+            {t("overview.migrate")}
           </button>
         {/if}
-        <button class="text-xs hover:underline" onclick={dismissMigration} disabled={migrating} title={t("overview.migrationDismissHint")}>{t("overview.dismiss")}</button>
+        <button class="text-xs hover:underline" onclick={dismissMigration} title={t("overview.migrationDismissHint")}>{t("overview.dismiss")}</button>
       </div>
     </div>
   {/if}
 
-  {#if app.build?.stale}
+  {#if app.build?.stale && code.kind === "build-stale"}
     {@const b = app.build}
     <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
       <Hammer size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
@@ -276,11 +351,10 @@
         {#if buildError}<p class="selectable mt-2 text-xs text-danger" role="alert">{buildError}</p>{/if}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1.5">
-        <button class="btn btn-primary" onclick={() => build(b.task)} disabled={building} title={t("overview.buildRunHint", { task: b.task })}>
-          {#if building}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
-          {t(building ? "overview.building" : "overview.buildRun")}
+        <button class="btn btn-primary" onclick={() => build(b.task)} title={t("overview.buildRunHint", { task: b.task })}>
+          {t("overview.buildRun")}
         </button>
-        <button class="text-xs hover:underline" onclick={dismissBuild} disabled={building} title={t("overview.buildDismissHint")}>{t("overview.dismiss")}</button>
+        <button class="text-xs hover:underline" onclick={dismissBuild} title={t("overview.buildDismissHint")}>{t("overview.dismiss")}</button>
       </div>
     </div>
   {/if}
@@ -417,8 +491,11 @@
     <dd class="flex min-w-0 items-center gap-2">
       <span class="selectable truncate font-mono text-[12.5px]">{app.cwd}</span>
       <button class="btn-icon !size-6" onclick={() => open(() => openPath(app.cwd), t("overview.theFolder"))} title={t("overview.openFolder")}><FolderOpen size={13} /></button>
+      <button class="btn-icon !size-6" onclick={openTerminal} title={t("overview.openTerminal")} aria-label={t("overview.openTerminal")}>
+        <SquareTerminal size={13} aria-hidden="true" />
+      </button>
     </dd>
-    <GitInfo {app} />
+    <GitInfo {app} {code} bind:git bind:progress />
     {#if app.health_check}
       <dt class="text-fg-muted">{t("overview.health")}</dt>
       <dd class="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px]">

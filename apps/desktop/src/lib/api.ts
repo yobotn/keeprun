@@ -90,6 +90,16 @@ export interface AppUpdate {
   error: string | null;
   /** The step that failed. */
   failed: string | null;
+  /** Git refused the pull because of local changes. Absent from older shells. */
+  blocked?: PullBlocked | null;
+}
+
+/** Local changes that stopped a pull. */
+export interface PullBlocked {
+  /** Tracked files with local changes, relative to the repository root. */
+  files: string[];
+  /** Only files tools rewrite by themselves (package-lock.json, tsconfig.json), unstaged: discarding is offered. */
+  toolsOnly: boolean;
 }
 
 /** Why Keeprun thinks the app's database needs migrating. */
@@ -407,6 +417,10 @@ export const desktop = {
   setGitWatch: (minutes: number, notify: boolean, text: GitWatchText) => invoke<void>("set_git_watch", { minutes, notify, text }),
   /** Bring the app to the newest code: pull, then the tasks the change needs, then a restart. Git may ask for credentials. */
   updateApp: (id: string) => invoke<AppUpdate>("update_app", { id }),
+  /** After a pull stopped on changes tools made: `git checkout --` those files, then update again. The shell refuses when a person's edit is among them. */
+  discardAndUpdate: (id: string) => invoke<AppUpdate>("discard_and_update", { id }),
+  /** Open a terminal in the folder. Rejects with `not-found` when the folder is gone. */
+  openTerminal: (cwd: string) => invoke<void>("open_terminal", { cwd }),
   /** The last update of the app since the desktop app started, running or ended. */
   appUpdate: (id: string) => invoke<AppUpdate | null>("app_update", { id }),
   /** Fast-forward only. Rejects with Git's message when it cannot. */

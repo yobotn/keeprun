@@ -353,6 +353,112 @@ pub fn pull(cwd: &Path, interactive: bool) -> Result<Pulled, String> {
     })
 }
 
+/// Files that tools rewrite by themselves: npm rewrites the lockfile on install, and editors
+/// and TypeScript tools rewrite tsconfig.json. A change to them is rarely a person's work.
+const TOOL_FILES: &[&str] = &["package-lock.json", "tsconfig.json"];
+
+/// Git's message when local changes stop a pull. Git runs with `LC_ALL=C`, so it is English.
+const OVERWRITE: &str = "Your local changes to the following files would be overwritten";
+
+/// A pull Git refused because of local changes, and what is changed.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocked {
+    /// Tracked files with local changes, relative to the repository root.
+    pub files: Vec<String>,
+    /// Every change is to a file tools rewrite, in the working tree only, so discarding them
+    /// is safe to offer. False when a person edited or staged anything: they decide.
+    pub tools_only: bool,
+}
+
+/// One tracked file with local changes, from `git status --porcelain -z`.
+#[derive(Debug, PartialEq)]
+struct Change {
+    path: String,
+    /// The index column: ' ' when nothing is staged.
+    staged: char,
+    /// The working tree column.
+    worktree: char,
+}
+
+/// Untracked and ignored files are left out: a checkout never touches them, and they are not
+/// what stops this pull.
+fn parse_porcelain(text: &str) -> Vec<Change> {
+    let mut out = vec![];
+    let mut entries = text.split('\0');
+    while let Some(e) = entries.next() {
+        let mut chars = e.chars();
+        let (Some(x), Some(y)) = (chars.next(), chars.next()) else {
+            continue;
+        };
+        let Some(path) = e.get(3..).filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        // A rename or copy is followed by its old path.
+        if matches!(x, 'R' | 'C') {
+            entries.next();
+        }
+        if (x, y) == ('?', '?') || (x, y) == ('!', '!') {
+            continue;
+        }
+        out.push(Change {
+            path: path.to_string(),
+            staged: x,
+            worktree: y,
+        });
+    }
+    out
+}
+
+fn is_tool_change(c: &Change) -> bool {
+    let name = c.path.rsplit('/').next().unwrap_or(&c.path);
+    TOOL_FILES.contains(&name) && c.staged == ' ' && matches!(c.worktree, 'M' | 'D')
+}
+
+fn classify(changes: &[Change]) -> Blocked {
+    Blocked {
+        files: changes.iter().map(|c| c.path.clone()).collect(),
+        tools_only: !changes.is_empty() && changes.iter().all(is_tool_change),
+    }
+}
+
+/// The local changes of the repository that holds `cwd`.
+pub fn local_changes(cwd: &Path) -> Result<Blocked, String> {
+    let text = git(cwd, &["status", "--porcelain", "-z"], false, QUICK)?;
+    Ok(classify(&parse_porcelain(&text)))
+}
+
+/// When `error` is Git refusing a pull because of local changes, the changes.
+pub fn blocked_pull(cwd: &Path, error: &str) -> Option<Blocked> {
+    if !error.contains(OVERWRITE) {
+        return None;
+    }
+    local_changes(cwd).ok().filter(|b| !b.files.is_empty())
+}
+
+/// Discard the local changes of files tools rewrite, with `git checkout -- <files>`, so a pull
+/// they stopped can go on. The changes are read again here, not taken from the caller: when
+/// any other file is changed, or one of these is staged, nothing is discarded. Returns the
+/// files it reset.
+pub fn discard_tool_changes(cwd: &Path) -> Result<Vec<String>, String> {
+    let b = local_changes(cwd)?;
+    if b.files.is_empty() {
+        return Ok(vec![]);
+    }
+    if !b.tools_only {
+        return Err(format!(
+            "Other files changed too, so nothing was discarded: {}. Decide what to keep, then update.",
+            b.files.join(", ")
+        ));
+    }
+    // Porcelain paths are relative to the repository root, pathspecs to the folder Git runs in.
+    let top = git(cwd, &["rev-parse", "--show-toplevel"], false, QUICK)?;
+    let mut args = vec!["checkout", "--"];
+    args.extend(b.files.iter().map(String::as_str));
+    git(Path::new(top.trim()), &args, false, QUICK)?;
+    Ok(b.files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,5 +656,84 @@ mod tests {
 
         assert!(status(&root).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_porcelain_changes() {
+        let c = parse_porcelain(
+            " M package-lock.json\0M  web/tsconfig.json\0?? notes.txt\0R  new.js\0old.js\0 D src/a.ts\0",
+        );
+        let paths: Vec<_> = c.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "package-lock.json",
+                "web/tsconfig.json",
+                "new.js",
+                "src/a.ts"
+            ]
+        );
+        assert!(is_tool_change(&c[0]));
+        // Staged: a person did that.
+        assert!(!is_tool_change(&c[1]));
+        assert!(!classify(&c).tools_only);
+        assert!(classify(&c[..1]).tools_only);
+        assert!(!classify(&[]).tools_only);
+    }
+
+    /// A remote commit that touches `files`, and the same files changed in the clone.
+    fn refused_pull(name: &str, files: &[&str]) -> (Repos, String) {
+        let r = Repos::new(name);
+        for f in files {
+            std::fs::write(r.origin.join(f), "{}").unwrap();
+        }
+        r.run(&r.origin, &["add", "."]);
+        r.run(&r.origin, &["commit", "-q", "-m", "base"]);
+        r.run(&r.clone, &["pull", "-q", "--ff-only"]);
+        for f in files {
+            std::fs::write(r.origin.join(f), "{\"remote\":1}").unwrap();
+            std::fs::write(r.clone.join(f), "{\"local\":1}").unwrap();
+        }
+        r.run(&r.origin, &["commit", "-q", "-am", "remote"]);
+        let err = pull(&r.clone, false).unwrap_err();
+        (r, err)
+    }
+
+    #[test]
+    fn a_pull_stopped_by_tool_files_offers_the_discard_and_then_pulls() {
+        let (r, err) = refused_pull("tools", &["package-lock.json", "tsconfig.json"]);
+        let b = blocked_pull(&r.clone, &err).expect("refused for local changes");
+        assert!(b.tools_only);
+        assert_eq!(b.files, ["package-lock.json", "tsconfig.json"]);
+
+        assert_eq!(discard_tool_changes(&r.clone).unwrap(), b.files);
+        let p = pull(&r.clone, false).unwrap();
+        assert_eq!(p.commits, 1);
+        let lock = std::fs::read_to_string(r.clone.join("package-lock.json")).unwrap();
+        assert_eq!(lock, "{\"remote\":1}");
+    }
+
+    #[test]
+    fn a_pull_stopped_by_a_person_s_edit_discards_nothing() {
+        let (r, err) = refused_pull("person", &["package-lock.json", "server.js"]);
+        let b = blocked_pull(&r.clone, &err).expect("refused for local changes");
+        assert!(!b.tools_only);
+        assert_eq!(b.files, ["package-lock.json", "server.js"]);
+
+        let refused = discard_tool_changes(&r.clone).unwrap_err();
+        assert!(refused.contains("server.js"), "{refused}");
+        // Both edits are still there.
+        let lock = std::fs::read_to_string(r.clone.join("package-lock.json")).unwrap();
+        assert_eq!(lock, "{\"local\":1}");
+        assert_eq!(local_changes(&r.clone).unwrap().files.len(), 2);
+    }
+
+    #[test]
+    fn other_pull_errors_are_not_blocked_pulls() {
+        let r = Repos::new("other-error");
+        assert_eq!(
+            blocked_pull(&r.clone, "fatal: Not possible to fast-forward"),
+            None
+        );
     }
 }

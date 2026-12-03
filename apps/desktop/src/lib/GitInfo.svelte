@@ -7,7 +7,8 @@
   // only when background checks are on in Preferences. Nothing changes the working tree except
   // an update the user clicks, or one the app's own settings schedule. States that need the
   // developer (diverged, not pushed, remote branch deleted) offer a fix prompt for a coding
-  // agent instead of acting.
+  // agent instead of acting. What the row shows about pulling and building comes from the one
+  // code state the Overview derives, so it never disagrees with the notices above it.
   import {
     CircleAlert,
     CircleCheck,
@@ -18,24 +19,41 @@
     GitMerge,
     LoaderCircle,
     RefreshCw,
+    Trash2,
   } from "@lucide/svelte";
   import { listen } from "@tauri-apps/api/event";
   import { desktop, formatTime, isActive, samePath, timeAgo, type AppUpdate, type AppView, type GitChecked, type GitStatus } from "./api";
+  import type { CodeState } from "./codeState";
   import { intlLocale, t } from "./i18n/index.svelte";
   import type { Key } from "./i18n/en";
   import { prefs } from "./prefs.svelte";
 
-  let { app }: { app: AppView } = $props();
+  let {
+    app,
+    code,
+    git = $bindable(null),
+    progress = $bindable(null),
+  }: {
+    app: AppView;
+    /** The one state of the app's code. While it is busy, the Overview shows the only label. */
+    code: CodeState;
+    /** Read here, shared with the Overview. */
+    git?: GitStatus | null;
+    /** The shell's last update of this app, running or ended. Followed by the Overview. */
+    progress?: AppUpdate | null;
+  } = $props();
 
-  let git = $state<GitStatus | null>(null);
   let fetching = $state(false);
   let fetchedAt = $state<number | null>(null);
   let fetchError = $state("");
   let now = $state(Date.now());
-  /** The last update of this app by the shell, running or ended. */
-  let progress = $state<AppUpdate | null>(null);
   let updateError = $state("");
-  const updating = $derived(!!progress?.running);
+  const busy = $derived(code.kind === "busy");
+
+  /** Replace the state only when it changed, so a poll that finds the same state redraws nothing. */
+  function setGit(s: GitStatus) {
+    if (!git || JSON.stringify(git) !== JSON.stringify(s)) git = s;
+  }
 
   // Each status poll is a new app object: follow the folder only.
   const folder = $derived(app.cwd);
@@ -49,7 +67,7 @@
     if (!c || !samePath(c.cwd, folder)) return;
     fetchedAt = c.at;
     fetchError = c.error?.trim() ?? "";
-    if (c.status && !c.error) git = c.status;
+    if (c.status && !c.error) setGit(c.status);
   }
 
   /** Fetch, then the state. One at a time: a click while one runs does nothing. */
@@ -59,7 +77,7 @@
     fetching = true;
     try {
       const s = await desktop.gitFetch(cwd);
-      if (samePath(cwd, folder)) git = s;
+      if (samePath(cwd, folder)) setGit(s);
     } catch {
       // The shell recorded the error. It shows below.
     } finally {
@@ -80,7 +98,9 @@
     git = null;
     fetchedAt = null;
     fetchError = "";
-    const local = () => desktop.gitStatus(cwd).then((s) => live && (git = s), () => {});
+    // A status that fails while a pull or install holds the repository keeps the last one on
+    // screen. Only a folder that never read as a repository shows no Git row.
+    const local = () => desktop.gitStatus(cwd).then((s) => live && s && setGit(s), () => {});
     desktop
       .gitChecked(cwd)
       .then(apply, () => {})
@@ -182,32 +202,6 @@
     setTimeout(() => (promptCopied = false), 2000);
   }
 
-  // The shell's record of the last update: on open, and after every step while one runs.
-  $effect(() => {
-    const id = app.id;
-    let live = true;
-    progress = null;
-    updateError = "";
-    desktop.appUpdate(id).then((p) => live && (progress = p), () => {});
-    let unlisten: (() => void) | undefined;
-    listen<AppUpdate>("app-update", (e) => live && e.payload.id === id && (progress = e.payload)).then((un) =>
-      live ? (unlisten = un) : un(),
-    );
-    return () => {
-      live = false;
-      unlisten?.();
-    };
-  });
-
-  const stepText: Record<string, Key> = {
-    pull: "git.stepPull",
-    install: "git.stepInstall",
-    stop: "git.stepStop",
-    build: "git.stepBuild",
-    migrate: "git.stepMigrate",
-    start: "git.stepStart",
-    restart: "git.stepRestart",
-  };
   // A stop is reported by the start after it, and a start reads as a restart.
   const doneText: Record<string, Key> = {
     install: "git.installed",
@@ -225,14 +219,19 @@
     for (const d of p.done) if (doneText[d]) parts.push(t(doneText[d]));
     for (const n of p.notes) parts.push(t(n === "no_install_task" ? "git.noInstallTask" : "git.noMigrateTask"));
     if (!p.commits && !p.done.length && !p.notes.length && !p.error) parts.push(t("git.upToDate"));
-    if (p.error) parts.push(p.error, p.failed && p.failed !== "pull" ? t("git.seeTasks") : "");
+    // A refused pull is explained below, with its fix.
+    if (p.error && !p.blocked) parts.push(p.error, p.failed && p.failed !== "pull" ? t("git.seeTasks") : "");
     return parts.filter(Boolean).join(" ");
   }
 
-  async function update() {
+  /** A click waits for the shell. Until its first step arrives, a second click must do nothing. */
+  let starting = $state(false);
+  async function update(discard = false) {
+    if (starting) return;
     updateError = "";
+    starting = true;
     try {
-      const p = await desktop.updateApp(app.id);
+      const p = await (discard ? desktop.discardAndUpdate(app.id) : desktop.updateApp(app.id));
       if (p.id === app.id) progress = p;
       if (!p.error) {
         fetchedAt = Date.now();
@@ -240,6 +239,8 @@
       }
     } catch (e) {
       updateError = String((e as Error)?.message ?? e);
+    } finally {
+      starting = false;
     }
   }
 </script>
@@ -252,7 +253,7 @@
         <GitBranch size={13} class="shrink-0 text-fg-muted" aria-hidden="true" />
         <span class="selectable truncate">{git.branch ?? t("git.detached")}</span>
       </span>
-      {#if label}
+      {#if label && !busy}
         <span
           class="inline-flex items-center gap-1 text-xs tabular-nums {fetchError ? 'text-fg-muted' : toneClass[label.tone]}"
           title={label.hint || undefined}
@@ -276,7 +277,7 @@
           <button
             class="btn !h-7 !w-7 !px-0"
             onclick={() => refresh()}
-            disabled={fetching || updating}
+            disabled={fetching || busy}
             title={t("git.refreshHint", { remote })}
             aria-label={t("git.refresh")}
           >
@@ -286,23 +287,15 @@
               <RefreshCw size={13} aria-hidden="true" />
             {/if}
           </button>
-          {#if git.sync === "behind" || updating}
+          {#if code.kind === "behind"}
             <button
               class="btn !h-7 !px-2 text-xs"
-              onclick={update}
-              disabled={updating || fetching}
+              onclick={() => update()}
+              disabled={fetching || starting}
               title={t("git.updateHint", { upstream: git.upstream ?? "" })}
             >
-              {#if updating}
-                <LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              {:else}
-                <Download size={13} aria-hidden="true" />
-              {/if}
-              {#if updating && progress?.step}
-                {t(stepText[progress.step] ?? "git.stepPull")}
-              {:else}
-                {t(isActive(app.state) ? "git.updateRestart" : "git.update")}
-              {/if}
+              <Download size={13} aria-hidden="true" />
+              {t(isActive(app.state) ? "git.updateRestart" : "git.update")}
             </button>
           {/if}
           {#if fixPrompt}
@@ -331,10 +324,33 @@
       </p>
     {/if}
     {#if progress && !progress.running}
-      {#if progress.error}
-        <p class="selectable mt-1 text-xs text-danger" role="alert">{describe(progress)}</p>
-      {:else}
-        <p class="mt-1 text-xs text-fg-muted" role="status">{describe(progress)}</p>
+      {@const text = describe(progress)}
+      {#if progress.error && text}
+        <p class="selectable mt-1 text-xs text-danger" role="alert">{text}</p>
+      {:else if text}
+        <p class="mt-1 text-xs text-fg-muted" role="status">{text}</p>
+      {/if}
+      {#if progress.blocked}
+        {@const b = progress.blocked}
+        <div class="alert alert-warn mt-2 flex items-start gap-3" role="alert">
+          <CircleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
+          <div class="min-w-0 flex-1 text-xs">
+            <p class="font-medium">{t("git.blocked")}</p>
+            <p class="selectable mt-1 font-mono text-[12px]" dir="ltr">{b.files.join(", ")}</p>
+            <p class="mt-1">{t(b.toolsOnly ? "git.blockedTools" : "git.blockedPerson")}</p>
+          </div>
+          {#if b.toolsOnly}
+            <button
+              class="btn btn-primary shrink-0"
+              onclick={() => update(true)}
+              disabled={busy || fetching || starting}
+              title={t("git.discardHint", { files: b.files.join(" ") })}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              {t("git.discardUpdate")}
+            </button>
+          {/if}
+        </div>
       {/if}
     {/if}
     {#if updateError}<p class="selectable mt-1 text-xs text-danger" role="alert">{updateError}</p>{/if}

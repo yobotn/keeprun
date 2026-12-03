@@ -50,6 +50,9 @@ jobs:
       - name: Translations
         run: node scripts/i18n-check.mjs
 
+      - name: UI state tests
+        run: node --test scripts/code-state.test.mjs
+
       - name: Rust format
         run: cargo fmt --all --check
 
