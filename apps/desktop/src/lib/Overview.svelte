@@ -11,6 +11,9 @@
     formatDuration,
     formatTime,
     isActive,
+    lanUrls,
+    localOnly,
+    mainPort,
     type AppUpdate,
     type AppView,
     type GitStatus,
@@ -37,12 +40,21 @@
 
   const running = $derived(app.state === "running");
   const urls = $derived(
-    running && app.stats?.ports.length
-      ? app.stats.ports.map((p) => `http://localhost:${p}`)
+    running && mainPort(app)
+      ? [`http://localhost:${mainPort(app)}`]
       : appPort(app)
         ? [`http://localhost:${appPort(app)}`]
         : [],
   );
+  const networkUrls = $derived(lanUrls(app));
+  /** The ports besides the app's own: a database it starts, a dev server's internals. Not URLs. */
+  const otherPorts = $derived(running ? (app.stats?.uses ?? []).filter((u) => u.kind !== "app") : []);
+  const portKind: Record<string, Key> = {
+    database: "overview.portDatabase",
+    internal: "overview.portInternal",
+    other: "overview.portOther",
+  };
+  const onlyHere = $derived(localOnly(app));
   let copied = $state("");
   let openError = $state("");
 
@@ -102,6 +114,22 @@
       setTimeout(() => (promptCopied = false), 2000);
     } catch (e) {
       issueError = (e as Error).message;
+    }
+  }
+  // The app ignores the port Keeprun gives it, or listens only on this computer: a prompt
+  // that has a coding agent fix it in the project.
+  let portPromptCopied = $state(false);
+  let portError = $state("");
+  async function copyPortPrompt() {
+    portError = "";
+    try {
+      const r = await api.issue(app.id);
+      if (!r.port_prompt) return;
+      await navigator.clipboard.writeText(r.port_prompt);
+      portPromptCopied = true;
+      setTimeout(() => (portPromptCopied = false), 2000);
+    } catch (e) {
+      portError = (e as Error).message;
     }
   }
   async function dismissIssue() {
@@ -414,6 +442,28 @@
     </div>
   {/if}
 
+  {#if running && app.port_mismatch}
+    {@const pm = app.port_mismatch}
+    <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
+      <TriangleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">{t("overview.portMismatch", { wanted: pm.wanted, listening: pm.listening.join(", ") })}</p>
+        {#if pm.pinned_by}
+          <p class="mt-1 text-xs opacity-80">
+            {pm.pinned_by.script ? t("overview.portScript", { script: pm.pinned_by.script }) : t("overview.portCommand")}
+          </p>
+          <p class="selectable mt-0.5 truncate font-mono text-[12px]" dir="ltr" title={pm.pinned_by.text}>{pm.pinned_by.text}</p>
+        {/if}
+        <p class="mt-1 text-xs opacity-80">{t("overview.portMismatchHint")}</p>
+        {#if portError}<p class="selectable mt-2 text-xs text-danger" role="alert">{portError}</p>{/if}
+      </div>
+      <button class="btn btn-primary shrink-0" onclick={copyPortPrompt} title={t("overview.portPromptHint")}>
+        <Copy size={13} />
+        {portPromptCopied ? t("common.copied") : t("overview.copyPrompt")}
+      </button>
+    </div>
+  {/if}
+
   {#if app.issue && agentWorking}
     <p class="mb-4 flex items-center gap-2 text-xs text-fg-muted" role="status">
       <LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -485,6 +535,44 @@
           </span>
         {/each}
         {#if !running}<span class="text-xs text-fg-muted">{t("overview.notListening")}</span>{/if}
+      </dd>
+    {/if}
+    {#if networkUrls.length}
+      <dt class="text-fg-muted">{t("overview.network")}</dt>
+      <dd class="flex flex-wrap items-center gap-3">
+        {#each networkUrls as url}
+          <span class="inline-flex items-center gap-1" title={t("overview.networkHint")}>
+            <button class="font-medium text-accent hover:underline" dir="ltr" onclick={() => open(() => openUrl(url), url)}>
+              {url}
+            </button>
+            <button class="btn-icon !size-6" onclick={() => copy(url)} title={t("overview.copyUrl")}><Copy size={13} /></button>
+            {#if copied === url}<span class="text-xs text-fg-muted">{t("common.copied")}</span>{/if}
+          </span>
+        {/each}
+      </dd>
+    {:else if onlyHere}
+      <dt class="text-fg-muted">{t("overview.network")}</dt>
+      <dd class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+        <span class="text-fg-muted">{t("overview.localOnly")}</span>
+        {#if !app.port_mismatch}
+          <button class="text-xs text-accent hover:underline" onclick={copyPortPrompt} title={t("overview.portPromptHint")}>
+            {portPromptCopied ? t("common.copied") : t("overview.copyPrompt")}
+          </button>
+          {#if portError}<span class="selectable text-xs text-danger" role="alert">{portError}</span>{/if}
+        {/if}
+      </dd>
+    {/if}
+    {#if otherPorts.length}
+      <dt class="text-fg-muted" title={t("overview.otherPortsHint")}>{t("overview.otherPorts")}</dt>
+      <dd class="flex min-w-0 flex-col gap-0.5 text-[12.5px] text-fg-muted">
+        {#each otherPorts as u (u.port)}
+          <span class="selectable" dir="ltr">
+            <span class="tabular-nums text-fg">{u.port}</span>
+            · {t(portKind[u.kind])}
+            · <span class="font-mono">{u.process || "?"}</span>
+            <span class="tabular-nums">(PID {u.pid})</span>
+          </span>
+        {/each}
       </dd>
     {/if}
     <dt class="text-fg-muted">{t("overview.folder")}</dt>

@@ -19,7 +19,7 @@
     Sun,
     TriangleAlert,
   } from "@lucide/svelte";
-  import { api, appUrl, config, connection, desktop, isActive, samePath, stateText, type AppView, type Connection } from "./lib/api";
+  import { api, appUrl, config, connection, desktop, isActive, mainPort, samePath, stateText, type AppView, type Connection } from "./lib/api";
   import { cycleTheme, applyTheme, theme } from "./lib/theme.svelte";
   import { languages, locale, setLocale, t, type Key } from "./lib/i18n/index.svelte";
   import { prefs, rememberSelection, setTray, syncGitWatch, syncTrayText, toggleSection } from "./lib/prefs.svelte";
@@ -436,8 +436,8 @@
                       <Download size={11} aria-hidden="true" />{behindOf(app)}
                     </span>
                   {/if}
-                  {#if app.state === "running" && app.stats?.ports[0]}
-                    <span class="text-[11px] tabular-nums text-fg-muted" dir="ltr">:{app.stats.ports[0]}</span>
+                  {#if mainPort(app)}
+                    <span class="text-[11px] tabular-nums text-fg-muted" dir="ltr">:{mainPort(app)}</span>
                   {/if}
                 </button>
               {/each}

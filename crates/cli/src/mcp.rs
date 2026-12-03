@@ -159,7 +159,7 @@ impl Server {
             json!({
                 "name": "get_errors",
                 "title": "Get errors",
-                "description": "Errors the app printed while running, with the output around them and the folder and commands to fix and check it. Empty when there are none.",
+                "description": "Errors the app printed while running, with the output around them and the folder and commands to fix and check it. Also a fix prompt when the app ignores the port Keeprun gives it or listens only on this computer. Empty when there is nothing to fix.",
                 "inputSchema": { "type": "object", "properties": { "app": app } },
                 "annotations": read_only,
             }),
@@ -326,13 +326,20 @@ impl Server {
                     .client
                     .get(&format!("/apps/{}/issue", enc(&a.spec.id)))
                     .await?;
-                Ok(r.prompt.unwrap_or_else(|| {
-                    format!(
+                let prompts: Vec<String> = r.prompt.into_iter().chain(r.port_prompt).collect();
+                if prompts.is_empty() {
+                    return Ok(format!(
                         "{} is {} and printed no errors in this run.",
                         a.spec.id,
                         state(&a)
-                    )
-                }))
+                    ));
+                }
+                Ok(prompts.join(
+                    "
+---
+
+",
+                ))
             }
             "list_events" => {
                 let limit = args
@@ -578,10 +585,7 @@ fn state(a: &AppView) -> String {
 }
 
 fn url(a: &AppView) -> Option<String> {
-    a.stats
-        .as_ref()
-        .and_then(|s| s.ports.first())
-        .map(|p| format!("http://localhost:{p}"))
+    keeprun_core::ports::main_port(a).map(|p| format!("http://localhost:{p}"))
 }
 
 /// One app for list_apps. Environment values are left out: they may be secret.
@@ -595,6 +599,12 @@ fn summary(a: &AppView) -> Value {
     });
     if let Some(u) = url(a) {
         v["url"] = json!(u);
+    }
+    if let Some(u) = keeprun_core::ports::lan_urls(a).first() {
+        v["network_url"] = json!(u);
+    }
+    if let Some(p) = keeprun_core::ports::problem_text(a) {
+        v["port_problem"] = json!(format!("{p}. Call get_errors for a fix prompt."));
     }
     if let Some(i) = &a.issue {
         v["errors"] = json!(i.summary);
@@ -645,6 +655,10 @@ fn detail(a: &AppView) -> Value {
     }
     if let Some(s) = &a.stats {
         v["ports"] = json!(s.ports);
+        let others = keeprun_core::ports::other_ports_text(a);
+        if !others.is_empty() {
+            v["other_ports"] = json!(others);
+        }
         v["cpu_percent"] = json!((s.cpu_percent as f64 * 10.0).round() / 10.0);
         v["memory_mb"] = json!(s.memory_bytes / 1024 / 1024);
         v["processes"] = json!(s.processes);

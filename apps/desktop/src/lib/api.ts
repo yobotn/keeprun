@@ -25,6 +25,40 @@ export interface Stats {
   memory_bytes: number;
   processes: number;
   ports: number[];
+  /** Of those, the ports only this computer can open: every socket on them is at 127.0.0.1 or ::1. */
+  local_only?: number[];
+  /** The address other computers on the network reach the app at. Missing without a network. */
+  lan_ip?: string | null;
+  /** The app's own port, the one to open. Missing from agents before 0.7.2. */
+  main_port?: number | null;
+  /** Every listening port, with the process that holds it and what it is for. */
+  uses?: PortUse[];
+}
+
+/** A port the app's process tree listens on, and who holds it. */
+export interface PortUse {
+  port: number;
+  pid: number;
+  /** Executable file name, e.g. "postgres.exe". Empty when Windows does not say. */
+  process: string;
+  kind: "app" | "database" | "internal" | "other";
+  local_only: boolean;
+}
+
+/** The port to open a running app at: its own port, or for an older agent, the first. */
+export function mainPort(app: AppView): number | null {
+  if (app.state !== "running") return null;
+  return app.stats?.main_port ?? app.stats?.ports[0] ?? null;
+}
+
+/** The app runs, but not on the port it is set to: its command or code sets its own. */
+export interface PortMismatch {
+  /** PORT, or the port picked for PORT=auto. */
+  wanted: number;
+  /** The ports it listens on instead. */
+  listening: number[];
+  /** What sets the other port, when Keeprun can tell: the package.json script (null for the command itself) and its text. */
+  pinned_by?: { script: string | null; text: string } | null;
 }
 
 export interface AppSpec {
@@ -150,6 +184,8 @@ export interface IssueReport {
   issue: AppIssue | null;
   /** Text for a coding agent, when there is an issue. */
   prompt: string | null;
+  /** Text for a coding agent, when the app ignores its port or listens only on this computer. */
+  port_prompt?: string | null;
 }
 
 export interface TaskSpec {
@@ -185,6 +221,22 @@ export interface AppView extends AppSpec {
   migration: MigrationStatus | null;
   /** Null without a build task or a Git repository. Absent from older agents. */
   build?: BuildStatus | null;
+  port_mismatch?: PortMismatch | null;
+}
+
+/** The URLs other computers on the network open a running app at. */
+export function lanUrls(app: AppView): string[] {
+  const s = app.stats;
+  const p = mainPort(app);
+  if (p === null || !s?.lan_ip || s.local_only?.includes(p)) return [];
+  const host = s.lan_ip.includes(":") ? `[${s.lan_ip}]` : s.lan_ip;
+  return [`http://${host}:${p}`];
+}
+
+/** The running app listens, but only this computer can open it. */
+export function localOnly(app: AppView): boolean {
+  const p = mainPort(app);
+  return p !== null && !!app.stats?.local_only?.includes(p);
 }
 
 /** Git state of an app folder, read as the signed-in user. */
@@ -556,6 +608,6 @@ export function samePath(a: string, b: string): boolean {
 }
 
 export function appUrl(app: AppView): string | null {
-  const port = app.stats?.ports[0] ?? (appPort(app) ? Number(appPort(app)) : null);
+  const port = mainPort(app) ?? (appPort(app) ? Number(appPort(app)) : null);
   return port ? `http://localhost:${port}` : null;
 }

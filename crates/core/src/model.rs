@@ -249,6 +249,46 @@ pub struct Stats {
     pub processes: u32,
     /// TCP ports the tree is listening on.
     pub ports: Vec<u16>,
+    /// Of those, the ports it listens on only at a loopback address (127.0.0.1, ::1): only
+    /// this computer can open them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_only: Vec<u16>,
+    /// The address other computers on the network reach the app at, for the ports not in
+    /// `local_only`. None when the computer has no network address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_ip: Option<std::net::IpAddr>,
+    /// The app's own port, the one to open: the port it is set to when it listens there,
+    /// else the lowest port that is not a database's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_port: Option<u16>,
+    /// Every port of `ports`, with the process that holds it and what it is for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<PortUse>,
+}
+
+/// A port the app's process tree listens on, and who holds it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PortUse {
+    pub port: u16,
+    pub pid: u32,
+    /// Executable file name, e.g. "postgres.exe". Empty when Windows does not say.
+    pub process: String,
+    pub kind: PortKind,
+    /// Only this computer can open it: every socket on it is at a loopback address.
+    pub local_only: bool,
+}
+
+/// What a port of the app is for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PortKind {
+    /// The app's own port: its URL.
+    App,
+    /// A database the app starts as a child, e.g. an embedded Postgres.
+    Database,
+    /// Another port of the app's server runtime, e.g. a dev server's internal port.
+    Internal,
+    Other,
 }
 
 /// An app plus its live status, as returned by `GET /apps`.
@@ -294,6 +334,40 @@ pub struct AppView {
     /// folder is not in a Git repository.
     #[serde(default)]
     pub build: Option<BuildStatus>,
+    /// The app runs, but not on the port it is set to: its command or code sets its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_mismatch: Option<PortMismatch>,
+}
+
+/// An app set to one port that listens on others. Shown once it has lasted a few seconds,
+/// so a server that opens a helper port first is not reported.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PortMismatch {
+    /// The port the app is set to: PORT, or the free port picked for `PORT=auto`.
+    pub wanted: u16,
+    /// The ports it listens on instead.
+    pub listening: Vec<u16>,
+    /// What sets the other port, when Keeprun can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_by: Option<Pinned>,
+}
+
+/// A command, or an npm script it runs, that sets a port of its own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Pinned {
+    /// The package.json script, e.g. "start". None when the app's command itself sets it.
+    pub script: Option<String>,
+    /// The command line or script body, e.g. "next start -H 0.0.0.0 -p 3000".
+    pub text: String,
+}
+
+impl std::fmt::Display for Pinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.script {
+            Some(name) => write!(f, "the \"{name}\" script in package.json: {}", self.text),
+            None => write!(f, "the command: {}", self.text),
+        }
+    }
 }
 
 /// Where the build stands against the code, for an app with a build task in a Git folder.
@@ -404,6 +478,10 @@ pub struct IssueReport {
     pub issue: Option<AppIssue>,
     /// Text for a coding agent, when there is an issue.
     pub prompt: Option<String>,
+    /// Text for a coding agent, when the app ignores its port or listens only on this
+    /// computer. Missing from agents before 0.7.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

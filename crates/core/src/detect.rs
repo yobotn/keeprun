@@ -165,7 +165,7 @@ fn read_env_files(dir: &Path) -> Vec<EnvFile> {
 }
 
 /// Find `--port N`, `-p N`, `PORT=N` or `:N` style port hints in a string.
-fn port_in(text: &str) -> Option<u16> {
+pub fn port_in(text: &str) -> Option<u16> {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '=')
         .collect();

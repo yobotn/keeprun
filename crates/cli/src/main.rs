@@ -8,7 +8,7 @@ use keeprun_core::model::{
     looks_secret, parse_dotenv, ApiError, AppState, AppView, Event, Health, IssueReport, LogLine,
     NewApp, RestartPolicy, RunTask, Stream, TaskSpec, UpdateApp,
 };
-use keeprun_core::{update, Env, Settings};
+use keeprun_core::{ports, update, Env, Settings};
 use reqwest::{Method, StatusCode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -553,10 +553,7 @@ async fn one(c: &Client, words: &[String]) -> Result<AppView> {
 }
 
 fn url(a: &AppView) -> Option<String> {
-    a.stats
-        .as_ref()
-        .and_then(|s| s.ports.first())
-        .map(|p| format!("http://localhost:{p}"))
+    keeprun_core::ports::main_port(a).map(|p| format!("http://localhost:{p}"))
 }
 
 /// What the migration notice says, in one line.
@@ -587,6 +584,16 @@ async fn report(c: &Client, a: &AppView, since: Option<u64>) -> Result<bool> {
     match url(a) {
         Some(u) if running => println!("{id}: Running on {u}{pid}"),
         _ => println!("{id}: {}{pid}", status_text(a)),
+    }
+    for u in ports::lan_urls(a) {
+        println!("On the network: {u}");
+    }
+    let others = ports::other_ports_text(a);
+    if !others.is_empty() {
+        println!("Also listening: {}", others.join(", "));
+    }
+    if let Some(p) = ports::problem_text(a) {
+        println!("{p}. Fix prompt: kr issue {id}");
     }
     if let Some(i) = &a.issue {
         println!("Errors in this run: {}. Details: kr issue {id}", i.summary);
@@ -679,11 +686,12 @@ fn print_apps(apps: &[AppView]) {
             Some(s) => (
                 format!("{:.0}%", s.cpu_percent),
                 mb(s.memory_bytes),
-                s.ports
-                    .iter()
-                    .map(|p| p.to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
+                // The app's own port, and how many more it holds: `kr status` names them.
+                match (ports::main_port(a), s.ports.len()) {
+                    (Some(p), n) if n > 1 => format!("{p} (+{})", n - 1),
+                    (Some(p), _) => p.to_string(),
+                    (None, _) => String::new(),
+                },
             ),
             None => ("-".into(), "-".into(), String::new()),
         };
@@ -1171,10 +1179,19 @@ async fn run() -> Result<()> {
             let r: IssueReport = c.get(&format!("/apps/{app}/issue")).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
-            } else if let Some(p) = r.prompt {
-                print!("{p}");
-            } else {
+            } else if r.prompt.is_none() && r.port_prompt.is_none() {
                 println!("No errors in the output of {app}.");
+            } else {
+                let prompts: Vec<String> = r.prompt.into_iter().chain(r.port_prompt).collect();
+                print!(
+                    "{}",
+                    prompts.join(
+                        "
+---
+
+"
+                    )
+                );
             }
         }
         Cmd::Events { app, limit } => {

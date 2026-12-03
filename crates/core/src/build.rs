@@ -64,13 +64,28 @@ const DEV: &[&str] = &["dev", "develop", "watch", "nodemon", "hmr", "hot"];
 
 /// The script `npm run X`, `pnpm X`, `yarn X` or `bun run X` runs, from package.json in `cwd`.
 fn npm_script(cwd: &Path, command: &str) -> Option<String> {
-    let mut it = command.split_whitespace().map(|w| {
-        w.trim_end_matches(".cmd")
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(w)
-            .to_ascii_lowercase()
-    });
+    npm_script_named(cwd, command).map(|(_, body)| body)
+}
+
+/// The name and body of the script `npm run X`, `pnpm X`, `yarn X` or `bun run X` runs.
+pub fn npm_script_named(cwd: &Path, command: &str) -> Option<(String, String)> {
+    // The program may be quoted, as Keeprun saves it: "C:\Program Files\nodejs\npm.cmd" run x
+    let (program, rest) = match command.trim_start().strip_prefix('"') {
+        Some(r) => r.split_once('"')?,
+        None => command
+            .trim_start()
+            .split_once(' ')
+            .unwrap_or((command, "")),
+    };
+    let mut it = std::iter::once(program)
+        .chain(rest.split_whitespace())
+        .map(|w| {
+            let w = w.trim_end_matches(".cmd").trim_end_matches(".exe");
+            w.rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(w)
+                .to_ascii_lowercase()
+        });
     let tool = it.next()?;
     if !matches!(tool.as_str(), "npm" | "pnpm" | "yarn" | "bun") {
         return None;
@@ -81,7 +96,8 @@ fn npm_script(cwd: &Path, command: &str) -> Option<String> {
     }
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(cwd.join("package.json")).ok()?).ok()?;
-    json.get("scripts")?.get(&name)?.as_str().map(String::from)
+    let body = json.get("scripts")?.get(&name)?.as_str()?.to_string();
+    Some((name, body))
 }
 
 /// Whether the app runs a development server, which builds as it runs: `npm run dev`,
@@ -221,6 +237,14 @@ mod tests {
         assert!(dev_server(&dir, "npx nodemon server.js"));
         assert!(!dev_server(&dir, "npm start"));
         assert!(!dev_server(&dir, "npm.cmd run start"));
+        // Keeprun saves the program quoted when its path has spaces.
+        let npm = r#""C:\Program Files\nodejs\npm.cmd""#;
+        assert!(dev_server(&dir, &format!("{npm} run serve")));
+        assert!(!dev_server(&dir, &format!("{npm} run start")));
+        assert_eq!(
+            npm_script_named(&dir, &format!("{npm} run start")),
+            Some(("start".into(), "next start -p 3000".into()))
+        );
         assert!(!dev_server(&dir, "node .next\\standalone\\server.js"));
         assert!(!dev_server(&dir, "C:\\dev\\tools\\node.exe server.js"));
         let _ = std::fs::remove_dir_all(&dir);

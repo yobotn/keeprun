@@ -356,6 +356,22 @@ pub fn kill(pids: &[u32]) {
 
 /// Every listening TCP socket on the machine as (owning pid, port), IPv4 and IPv6.
 pub fn listening_ports() -> Vec<(u32, u16)> {
+    let mut out: Vec<(u32, u16)> = listeners().into_iter().map(|l| (l.pid, l.port)).collect();
+    out.dedup();
+    out
+}
+
+/// A listening TCP socket: the process that owns it, its port and the address it is bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Listener {
+    pub pid: u32,
+    pub port: u16,
+    pub addr: std::net::IpAddr,
+}
+
+/// Every listening TCP socket on the machine, IPv4 and IPv6, sorted by pid and port.
+pub fn listeners() -> Vec<Listener> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     let mut out = vec![];
     for family in [AF_INET.0 as u32, AF_INET6.0 as u32] {
         let mut size = 0u32;
@@ -388,11 +404,20 @@ pub fn listening_ports() -> Vec<(u32, u16)> {
             if family == AF_INET.0 as u32 {
                 let t = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
                 let rows = std::slice::from_raw_parts(t.table.as_ptr(), t.dwNumEntries as usize);
-                out.extend(rows.iter().map(|r| (r.dwOwningPid, port(r.dwLocalPort))));
+                // The address is in network byte order, as the bytes lie in memory.
+                out.extend(rows.iter().map(|r| Listener {
+                    pid: r.dwOwningPid,
+                    port: port(r.dwLocalPort),
+                    addr: IpAddr::V4(Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes())),
+                }));
             } else {
                 let t = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
                 let rows = std::slice::from_raw_parts(t.table.as_ptr(), t.dwNumEntries as usize);
-                out.extend(rows.iter().map(|r| (r.dwOwningPid, port(r.dwLocalPort))));
+                out.extend(rows.iter().map(|r| Listener {
+                    pid: r.dwOwningPid,
+                    port: port(r.dwLocalPort),
+                    addr: IpAddr::V6(Ipv6Addr::from(r.ucLocalAddr)),
+                }));
             }
         }
     }

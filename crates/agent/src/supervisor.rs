@@ -13,11 +13,11 @@ use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
     BuildStatus, EnvFileStatus, Event, EventKind, HealthStatus, IssueReport, LogLine,
-    MigrationStatus, NewApp, OutsideCopy, RestartPolicy, RunTask, Stats, Stream, TaskRun, TaskSpec,
-    UpdateApp,
+    MigrationStatus, NewApp, OutsideCopy, PortKind, PortMismatch, PortUse, RestartPolicy, RunTask,
+    Stats, Stream, TaskRun, TaskSpec, UpdateApp,
 };
 use keeprun_core::Settings;
-use keeprun_core::{build, migrate};
+use keeprun_core::{build, migrate, ports};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -119,6 +119,10 @@ struct Built {
 
 type EnvVars = BTreeMap<String, String>;
 
+/// How long an app listens on other ports than its own before Keeprun says so. Dev servers
+/// can open a helper port a moment before the main one.
+const MISMATCH_AFTER_MS: u64 = 30_000;
+
 /// The linked env file, parsed again only when its path, size or modified time changes.
 /// Status polls ask for it every second.
 #[derive(Default)]
@@ -154,6 +158,9 @@ struct Runtime {
     auto_port: Option<u16>,
     cpu_sample: Option<(Instant, u64)>,
     cpu_percent: f32,
+    /// Since when, in Unix milliseconds, the running app listens on ports other than the one
+    /// it is set to. Reported after `MISMATCH_AFTER_MS`, so a helper port opened first is not.
+    mismatch_since: Option<u64>,
     /// Env file variables the current process started with. None without a linked file or
     /// when it could not be read at start.
     env_file_loaded: Option<EnvVars>,
@@ -347,12 +354,67 @@ impl Managed {
         })
     }
 
-    fn view(&self, stats: Option<Stats>) -> AppView {
+    /// The port the app is set to, and whether the running app listens on others instead and
+    /// has for a while. Database ports of the app (an embedded Postgres) do not count.
+    fn port_mismatch(
+        &self,
+        spec: &AppSpec,
+        state: AppState,
+        stats: Option<&Stats>,
+    ) -> (Option<u16>, Option<PortMismatch>) {
+        let listening: Vec<u16> = stats
+            .filter(|_| state == AppState::Running)
+            .map(|s| {
+                s.uses
+                    .iter()
+                    .filter(|u| u.kind != PortKind::Database)
+                    .map(|u| u.port)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let env = self.effective_env(spec).0;
+        let mut rt = self.rt.lock().unwrap();
+        let wanted = if keeprun_core::model::wants_auto_port(&env) {
+            rt.auto_port
+        } else {
+            job::port_of(&env)
+        };
+        let Some(w) = wanted.filter(|_| ports::mismatch(wanted, &listening)) else {
+            rt.mismatch_since = None;
+            return (wanted, None);
+        };
+        let now = now_ms();
+        let since = *rt.mismatch_since.get_or_insert(now);
+        drop(rt);
+        if now.saturating_sub(since) < MISMATCH_AFTER_MS {
+            return (wanted, None);
+        }
+        let mismatch = PortMismatch {
+            wanted: w,
+            listening,
+            pinned_by: ports::pinned_by(&spec.cwd, &spec.command, w),
+        };
+        (wanted, Some(mismatch))
+    }
+
+    fn view(&self, mut stats: Option<Stats>) -> AppView {
         let spec = self.spec.read().unwrap().clone();
         let rt = self.rt.lock().unwrap();
         let state = rt.state.unwrap_or(AppState::Stopped);
         drop(rt);
         let env_file_status = self.env_file_status(&spec, state);
+        let (wanted, port_mismatch) = self.port_mismatch(&spec, state, stats.as_ref());
+        // Set to a port it does not listen on yet: still starting, or about to be reported.
+        // Until then the app has no URL of its own, and its other ports are not taken for one.
+        if let Some(s) = stats.as_mut() {
+            if wanted.is_some() && s.main_port != wanted && port_mismatch.is_none() {
+                s.main_port = None;
+                s.lan_ip = None;
+                for u in s.uses.iter_mut().filter(|u| u.kind == PortKind::App) {
+                    u.kind = ports::kind(u.port, &u.process, None);
+                }
+            }
+        }
         let rt = self.rt.lock().unwrap();
         // A user stop ends the run; its errors are no longer news.
         let spec_has_health = spec.health_check.is_some();
@@ -395,6 +457,7 @@ impl Managed {
             health: (state == AppState::Running && spec_has_health)
                 .then(|| self.health.lock().unwrap().clone())
                 .flatten(),
+            port_mismatch,
         }
     }
 }
@@ -498,7 +561,7 @@ impl Supervisor {
     pub fn list(&self) -> Vec<AppView> {
         let apps: Vec<Arc<Managed>> = self.apps.read().unwrap().values().cloned().collect();
         let ports = if apps.iter().any(|m| m.state() == AppState::Running) {
-            job::listening_ports()
+            job::listeners()
         } else {
             vec![]
         };
@@ -508,14 +571,14 @@ impl Supervisor {
     pub fn view(&self, id: &str) -> Result<AppView, SupError> {
         let m = self.get(id)?;
         let ports = if m.state() == AppState::Running {
-            job::listening_ports()
+            job::listeners()
         } else {
             vec![]
         };
         Ok(m.view(self.stats(&m, &ports)))
     }
 
-    fn stats(&self, m: &Managed, ports: &[(u32, u16)]) -> Option<Stats> {
+    fn stats(&self, m: &Managed, listeners: &[job::Listener]) -> Option<Stats> {
         let mut rt = m.rt.lock().unwrap();
         let job = rt.job.clone()?;
         let pids = job.process_ids();
@@ -535,18 +598,67 @@ impl Supervisor {
         let cpu_percent = rt.cpu_percent;
         drop(rt);
         let set: HashSet<u32> = pids.iter().copied().collect();
-        let mut app_ports: Vec<u16> = ports
-            .iter()
-            .filter(|(p, _)| set.contains(p))
-            .map(|(_, port)| *port)
-            .collect();
+        let mine: Vec<&job::Listener> = listeners.iter().filter(|l| set.contains(&l.pid)).collect();
+        let mut app_ports: Vec<u16> = mine.iter().map(|l| l.port).collect();
         app_ports.sort();
         app_ports.dedup();
+        // A port is out of reach of the network when every socket on it is at a loopback address.
+        let local_only: Vec<u16> = app_ports
+            .iter()
+            .copied()
+            .filter(|p| {
+                !mine
+                    .iter()
+                    .any(|l| l.port == *p && ports::reachable(l.addr))
+            })
+            .collect();
+        // Who holds each port, and which one is the app's own: the port it is set to.
+        let owners: Vec<(u16, u32, String)> = app_ports
+            .iter()
+            .filter_map(|p| {
+                let pid = mine.iter().find(|l| l.port == *p)?.pid;
+                Some((*p, pid, job::process_name(pid).unwrap_or_default()))
+            })
+            .collect();
+        let wanted = {
+            let spec = m.spec.read().unwrap().clone();
+            let env = m.effective_env(&spec).0;
+            if keeprun_core::model::wants_auto_port(&env) {
+                m.rt.lock().unwrap().auto_port
+            } else {
+                job::port_of(&env)
+            }
+        };
+        let named: Vec<(u16, &str)> = owners.iter().map(|(p, _, n)| (*p, n.as_str())).collect();
+        let main_port = ports::pick_main(wanted, &named);
+        let main = main_port.and_then(|mp| named.iter().find(|(p, _)| *p == mp).copied());
+        let uses: Vec<PortUse> = owners
+            .iter()
+            .map(|(port, pid, process)| PortUse {
+                port: *port,
+                pid: *pid,
+                process: process.clone(),
+                kind: ports::kind(*port, process, main),
+                local_only: local_only.contains(port),
+            })
+            .collect();
+        // An app bound to one network address is reached there; else at the default route's.
+        let lan_ip = main_port.filter(|p| !local_only.contains(p)).and_then(|p| {
+            mine.iter()
+                .filter(|l| l.port == p)
+                .map(|l| l.addr)
+                .find(|a| ports::usable(*a))
+                .or_else(ports::lan_ip)
+        });
         Some(Stats {
             cpu_percent,
             memory_bytes: pids.iter().map(|&p| job::memory_of(p)).sum(),
             processes: pids.len() as u32,
             ports: app_ports,
+            local_only,
+            lan_ip,
+            main_port,
+            uses,
         })
     }
 
@@ -797,6 +909,7 @@ impl Supervisor {
         };
         Ok(IssueReport {
             prompt: issue::agent_prompt(&view, &events, job::runs_as_local_system()),
+            port_prompt: ports::fix_prompt(&view),
             issue: view.issue,
         })
     }
@@ -937,6 +1050,8 @@ impl Supervisor {
     ) -> Result<(), SupError> {
         let spec = m.spec.read().unwrap().clone();
         let id = spec.id.clone();
+        // A new run is judged on its own ports, not on how long the last one was off.
+        m.rt.lock().unwrap().mismatch_since = None;
 
         let (mut env, file) = m.effective_env(&spec);
         // A missing or broken env file is reported but does not stop the app from starting:
@@ -1856,9 +1971,9 @@ impl Supervisor {
             return;
         }
         let port = {
-            let ports = job::listening_ports();
+            let ports = job::listeners();
             self.stats(m, &ports)
-                .and_then(|s| s.ports.first().copied())
+                .and_then(|s| s.main_port.or_else(|| s.ports.first().copied()))
                 .or_else(|| job::port_of(&Self::spec_env(&spec)))
                 .or(auto_port)
         };

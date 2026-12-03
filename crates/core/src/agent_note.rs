@@ -29,6 +29,10 @@ pub fn note(id: &str) -> String {
          - New commits on the remote: `kr update` pulls (fast-forward only), then runs the\n\
          \x20 install, build and migrate tasks the change needs, and restarts. `kr status` says\n\
          \x20 when the build is behind the code.\n\
+         - Port and address: Keeprun sets PORT. Read it and HOST (defaults 3000 and\n\
+         \x20 0.0.0.0), never fix a port in scripts or code (`next start -p 3000` ignores\n\
+         \x20 PORT), and stop with an error when the port is taken. `kr status` says when\n\
+         \x20 the app listens elsewhere.\n\
          - Errors as a fix prompt: `kr issue`\n\
          - Logs: `kr logs` (add `-f` to follow)\n\
          - Installed as a service, Keeprun runs the app as LocalSystem, not as you. Programs\n\
@@ -151,6 +155,7 @@ mod tests {
         assert_eq!(text.matches(MARK).count(), 1);
         assert!(text.contains("`kr restart`"));
         assert!(text.contains("`kr migrate`"));
+        assert!(text.contains("Keeprun sets PORT. Read it and HOST"));
         assert_eq!(noted(&d), Some("CLAUDE.md"));
         let _ = std::fs::remove_dir_all(&d);
     }
