@@ -53,6 +53,10 @@
       <li class="flex gap-4 py-1.5 text-[13px] {compact ? '' : 'border-b border-border last:border-0'}">
         <time class="w-28 shrink-0 tabular-nums text-fg-muted">{formatTime(e.ts, true)}</time>
         <span class={tone[e.kind] ?? ""} dir="auto">{e.message}</span>
+        {#if e.user}
+          <!-- The account name alone; the domain is in the tooltip. -->
+          <span class="ms-auto shrink-0 text-fg-muted" title={e.user} dir="ltr">{e.user.split("\\").pop()}</span>
+        {/if}
       </li>
     {/each}
   </ol>

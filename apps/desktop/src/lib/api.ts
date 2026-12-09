@@ -338,6 +338,8 @@ export interface AppEvent {
   ts: number;
   kind: EventKind;
   message: string;
+  /** The Windows account whose request caused the event, `DOMAIN\\name`. */
+  user?: string;
 }
 
 export interface Suggestion {

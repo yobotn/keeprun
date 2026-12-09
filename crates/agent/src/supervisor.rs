@@ -140,6 +140,8 @@ struct TaskSlot {
     /// Increments per task, so a late exit never overwrites a newer run.
     seq: u64,
     stop_requested: bool,
+    /// The account that asked to stop the task, for the event when it ends.
+    stopped_by: Option<String>,
 }
 
 #[derive(Default)]
@@ -167,6 +169,8 @@ struct Runtime {
     env_file_loaded: Option<EnvVars>,
     /// Starting, and the before-start task runs. No process yet.
     prestart: bool,
+    /// The account that asked to stop the app, for the event when it ends.
+    stopped_by: Option<String>,
 }
 
 pub struct LogHub {
@@ -574,8 +578,22 @@ impl Supervisor {
         })
     }
 
+    /// Record an event, with the account whose request is being handled, if any.
     fn event(&self, id: &str, kind: EventKind, message: impl Into<String>) {
-        if let Err(e) = self.db.add_event(id, kind, &message.into()) {
+        self.event_by(id, kind, message, crate::api::caller());
+    }
+
+    fn event_by(
+        &self,
+        id: &str,
+        kind: EventKind,
+        message: impl Into<String>,
+        user: Option<String>,
+    ) {
+        if let Err(e) = self
+            .db
+            .add_event(id, kind, &message.into(), user.as_deref())
+        {
             tracing::warn!("cannot write event: {e:#}");
         }
     }
@@ -1239,9 +1257,10 @@ impl Supervisor {
 
         if rt.state == Some(AppState::Stopping) {
             rt.state = Some(AppState::Stopped);
+            let by = rt.stopped_by.take();
             drop(rt);
             m.logs.push(Stream::System, format!("Stopped ({code_s})"));
-            self.event(&spec.id, EventKind::Stopped, "Stopped");
+            self.event_by(&spec.id, EventKind::Stopped, "Stopped", by);
             return;
         }
 
@@ -1367,6 +1386,7 @@ impl Supervisor {
                 _ => return Ok(()),
             }
             rt.state = Some(AppState::Stopping);
+            rt.stopped_by = crate::api::caller();
             (rt.pid, rt.job.clone(), rt.generation)
         };
         let timeout = Duration::from_millis(self.settings.stop_timeout_ms);
@@ -1436,6 +1456,7 @@ impl Supervisor {
             }
             slot.seq += 1;
             slot.stop_requested = false;
+            slot.stopped_by = None;
             slot.run = Some(TaskRun {
                 name: name.clone(),
                 command: command.clone(),
@@ -1492,7 +1513,7 @@ impl Supervisor {
             }
             let flush = futures_util::future::join_all(pumps);
             let _ = tokio::time::timeout(Duration::from_secs(2), flush).await;
-            let stopped = {
+            let (stopped, by) = {
                 let mut slot = m2.task.lock().unwrap();
                 if slot.seq != seq {
                     return;
@@ -1504,7 +1525,7 @@ impl Supervisor {
                     r.finished_at = Some(now_ms());
                     r.exit_code = code;
                 }
-                slot.stop_requested
+                (slot.stop_requested, slot.stopped_by.take())
             };
             let code_s = code.map_or_else(|| "no exit code".into(), |c| format!("exit code {c}"));
             let (kind, msg, line) = if stopped {
@@ -1527,7 +1548,7 @@ impl Supervisor {
                 )
             };
             m2.logs.push_line(Stream::System, line, true);
-            sup.event(&id2, kind, msg);
+            sup.event_by(&id2, kind, msg, if stopped { by } else { None });
             if stopped || code != Some(0) {
                 return;
             }
@@ -1847,6 +1868,7 @@ impl Supervisor {
                 )));
             };
             slot.stop_requested = true;
+            slot.stopped_by = crate::api::caller();
             job.terminate(1);
         }
         self.view(id)

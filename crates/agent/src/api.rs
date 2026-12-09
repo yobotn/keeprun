@@ -78,6 +78,17 @@ struct TokenQuery {
     token: Option<String>,
 }
 
+tokio::task_local! {
+    /// The Windows account of the pipe caller whose request is being handled.
+    static CALLER: String;
+}
+
+/// The account of the pipe caller whose request is being handled, for its events. None while
+/// the agent acts on its own, in tasks it spawned, and for requests made with the token.
+pub fn caller() -> Option<String> {
+    CALLER.try_with(|c| c.clone()).ok()
+}
+
 async fn auth(
     State(st): State<AppState>,
     Query(q): Query<TokenQuery>,
@@ -89,7 +100,8 @@ async fn auth(
         if req.method() != Method::GET {
             tracing::info!(user = %caller.user, "{} {}", req.method(), req.uri().path());
         }
-        return next.run(req).await;
+        let user = caller.user.clone();
+        return CALLER.scope(user, next.run(req)).await;
     }
     // Browsers cannot set headers on WebSocket requests, so `?token=` is accepted too.
     let given = req

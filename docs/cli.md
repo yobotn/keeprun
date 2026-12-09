@@ -63,7 +63,7 @@ keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward
                                        merges. `keeprun pull` is the same command.
 keeprun issue <app>                    Errors the app printed while running, as a prompt for a coding agent
 keeprun issue <app> --clear            Dismiss them
-keeprun events [app] [-n 30]           Started, stopped, crashed, restarted, config changed
+keeprun events [app] [-n 30]           Started, stopped, crashed, restarted, config changed, and by whom
 keeprun mcp [--read-only] [--allow-tasks]  MCP server for coding agents, see mcp.md
 keeprun agent-setup <app> [--no-mcp]   Tell coding agents to use Keeprun: a note in the app's
                                        CLAUDE.md or AGENTS.md, and the MCP server in Claude

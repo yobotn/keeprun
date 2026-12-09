@@ -716,6 +716,7 @@ mod tests {
             ts: 1_762_862_000_000,
             kind: crate::model::EventKind::Started,
             message: "Started (PID 5612)".into(),
+            user: None,
         }];
         let p = agent_prompt(&app, &events, false).unwrap();
         assert!(!p.contains("LocalSystem"));

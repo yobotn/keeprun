@@ -35,6 +35,8 @@ const MIGRATIONS: &[&str] = &[
         message TEXT NOT NULL
      );
      CREATE INDEX events_app ON events (app_id, id DESC);",
+    // 2: who caused an event, for requests over the pipe.
+    "ALTER TABLE events ADD COLUMN user TEXT;",
 ];
 
 impl Db {
@@ -141,12 +143,18 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_event(&self, app_id: &str, kind: EventKind, message: &str) -> Result<Event> {
+    pub fn add_event(
+        &self,
+        app_id: &str,
+        kind: EventKind,
+        message: &str,
+        user: Option<&str>,
+    ) -> Result<Event> {
         let ts = crate::supervisor::now_ms();
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO events (app_id, ts, kind, message) VALUES (?1, ?2, ?3, ?4)",
-            params![app_id, ts as i64, kind.as_str(), message],
+            "INSERT INTO events (app_id, ts, kind, message, user) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![app_id, ts as i64, kind.as_str(), message, user],
         )?;
         let id = conn.last_insert_rowid();
         // Keep the newest events per app. Uses the (app_id, id) index, so it is cheap.
@@ -160,13 +168,14 @@ impl Db {
             ts,
             kind,
             message: message.into(),
+            user: user.map(String::from),
         })
     }
 
     pub fn events(&self, app_id: Option<&str>, limit: u32) -> Result<Vec<Event>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, app_id, ts, kind, message FROM events WHERE (?1 IS NULL OR app_id = ?1) ORDER BY id DESC LIMIT ?2",
+            "SELECT id, app_id, ts, kind, message, user FROM events WHERE (?1 IS NULL OR app_id = ?1) ORDER BY id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![app_id, limit], |r| {
             Ok(Event {
@@ -175,6 +184,7 @@ impl Db {
                 ts: r.get::<_, i64>(2)? as u64,
                 kind: EventKind::parse(&r.get::<_, String>(3)?).unwrap_or(EventKind::ConfigChanged),
                 message: r.get(4)?,
+                user: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -241,12 +251,39 @@ mod tests {
     #[test]
     fn events_newest_first() {
         let db = Db::memory();
-        db.add_event("a", EventKind::Started, "one").unwrap();
-        db.add_event("a", EventKind::Stopped, "two").unwrap();
-        db.add_event("b", EventKind::Started, "other").unwrap();
+        db.add_event("a", EventKind::Started, "one", None).unwrap();
+        db.add_event("a", EventKind::Stopped, "two", Some("PC\\jdoe"))
+            .unwrap();
+        db.add_event("b", EventKind::Started, "other", None)
+            .unwrap();
         let ev = db.events(Some("a"), 10).unwrap();
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].message, "two");
+        assert_eq!(ev[0].user.as_deref(), Some("PC\\jdoe"));
+        assert_eq!(ev[1].user, None);
         assert_eq!(db.events(None, 10).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn events_from_before_the_user_column_still_load() {
+        let dir = std::env::temp_dir().join(format!("keeprun-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO events (app_id, ts, kind, message) VALUES ('a', 1, 'started', 'old')",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let ev = db.events(Some("a"), 10).unwrap();
+        assert_eq!((ev[0].message.as_str(), ev[0].user.clone()), ("old", None));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

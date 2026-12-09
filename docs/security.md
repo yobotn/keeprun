@@ -18,6 +18,6 @@
 - **Per-app "Run as" account.** It needs stored passwords or gMSA support and
   `CreateProcessAsUser`, which deserve their own design and review. Until then, run apps that
   need fewer rights through a wrapper they already support, or host them on a dedicated VM.
-- **Per-app audit trail.** `agent.log` names the Windows account behind every change made over
-  the pipe (`user=CONTOSO\jdoe`). Changes made over the port are logged as `token holder`, as
-  every script shares the token. Showing the account in each app's Events tab is planned.
+- **Accounts for token callers.** Each app's events, `keeprun events` and `agent.log` name the
+  Windows account behind every change made over the pipe (`CONTOSO\jdoe`). Changes made over
+  the port show no account (`token holder` in `agent.log`), as every script shares the token.

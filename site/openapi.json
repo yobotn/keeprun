@@ -529,7 +529,8 @@
           "app_id": { "type": "string" },
           "ts": { "type": "integer", "description": "Unix time in milliseconds." },
           "kind": { "type": "string", "enum": ["added", "config-changed", "started", "start-failed", "stopped", "exited", "crashed", "restarted", "failed", "task-started", "task-finished", "task-failed"] },
-          "message": { "type": "string" }
+          "message": { "type": "string" },
+          "user": { "type": "string", "description": "The Windows account (DOMAIN\\name) whose request over the agent's named pipe caused the event. Absent for what the agent did on its own and for requests made with the token." }
         }
       }
     }

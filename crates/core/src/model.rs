@@ -572,6 +572,10 @@ pub struct Event {
     pub ts: u64,
     pub kind: EventKind,
     pub message: String,
+    /// The Windows account whose request caused the event, over the agent's pipe. None for
+    /// what the agent did on its own, and for requests made with the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

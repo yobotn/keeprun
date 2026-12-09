@@ -1316,10 +1316,11 @@ async fn run() -> Result<()> {
             }
             events.reverse();
             for e in events {
+                let by = e.user.map(|u| format!("  ({u})")).unwrap_or_default();
                 if app.is_some() {
-                    println!("{}  {}", time(e.ts), e.message);
+                    println!("{}  {}{by}", time(e.ts), e.message);
                 } else {
-                    println!("{}  {:<16}  {}", time(e.ts), e.app_id, e.message);
+                    println!("{}  {:<16}  {}{by}", time(e.ts), e.app_id, e.message);
                 }
             }
         }
