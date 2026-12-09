@@ -133,7 +133,9 @@ for ($i = 0; $i -lt 20 -and -not $ok; $i++) {
 Check 'API answers on 7272' { $ok }
 Check 'CLI follows the new port' { & "$dir\keeprun.exe" list *> $null; $LASTEXITCODE -eq 0 }
 & "$dir\keeprun-agent.exe" set-port 7171 *> $null
-& "$dir\keeprun.exe" rm smoke-app *> $null
+# The service restarts on the old port: wait for its pipe before removing the app.
+for ($i = 0; $i -lt 20; $i++) { & "$dir\keeprun.exe" list *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 500 }
+Check 'CLI removes app' { & "$dir\keeprun.exe" rm smoke-app *> $null; $LASTEXITCODE -eq 0 }
 
 $r = Start-Process msiexec -ArgumentList "/fa `"$Msi`" /qn /l*v `"$log.repair`"" -Wait -PassThru
 Check 'MSI repair exit code 0' { $r.ExitCode -eq 0 }
@@ -153,3 +155,5 @@ if (-not $KeepInstalled) {
 Remove-Item -Recurse -Force $app -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed." -ForegroundColor Red; exit 1 }
 Write-Host 'All checks passed.'
+# The result is the checks, not the exit code of the last native command.
+exit 0

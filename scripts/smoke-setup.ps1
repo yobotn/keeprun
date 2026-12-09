@@ -45,3 +45,5 @@ Check 'Service removed' { -not (Get-Service KeeprunAgent -ErrorAction SilentlyCo
 
 if ($failed) { Write-Host "$failed check(s) failed." -ForegroundColor Red; exit 1 }
 Write-Host 'All checks passed.'
+# The result is the checks, not the exit code of the last native command.
+exit 0
