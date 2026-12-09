@@ -36,28 +36,7 @@ fn service_main(_args: Vec<OsString>) {
 }
 
 fn run_service(settings: Settings) -> Result<()> {
-    // Before any file in the data folder is opened, the log included.
-    let secured = secure_state(&settings);
-    // A config file another user planted was read with the settings: read them again.
-    let settings = match &secured {
-        Ok(removed) if !removed.is_empty() => Settings::load()?,
-        _ => settings,
-    };
-    crate::init_tracing(&settings, true)?;
-    match secured {
-        Ok(removed) => {
-            for p in &removed {
-                tracing::warn!(path = %p.display(), "removed from the data folder: another user created it, or it is a link");
-            }
-        }
-        // Keep the apps running, as before this check existed, and say why it failed.
-        Err(e) => tracing::error!(
-            "Cannot secure the data folder, so other users may change files in it: {e:#}"
-        ),
-    }
-    crate::job::ensure_hidden_console();
     let name = settings.service_name();
-
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let tx = std::sync::Mutex::new(Some(tx));
     let handle = service_control_handler::register(name, move |control| match control {
@@ -80,6 +59,51 @@ fn run_service(settings: Settings) -> Result<()> {
             checkpoint: 0,
             wait_hint: wait,
             process_id: None,
+        }
+    };
+
+    // Tell the SCM the agent is starting before the data folder is secured, which can take
+    // a few seconds on a large logs folder: installers and `net start` wait for this.
+    handle.set_service_status(status(
+        ServiceState::StartPending,
+        ServiceControlAccept::empty(),
+        0,
+        Duration::from_secs(60),
+    ))?;
+
+    let prepared = (|| -> Result<Settings> {
+        // Before any file in the data folder is opened, the log included.
+        let secured = secure_state(&settings);
+        // A config file another user planted was read with the settings: read them again.
+        let settings = match &secured {
+            Ok(removed) if !removed.is_empty() => Settings::load()?,
+            _ => settings,
+        };
+        crate::init_tracing(&settings, true)?;
+        match secured {
+            Ok(removed) => {
+                for p in &removed {
+                    tracing::warn!(path = %p.display(), "removed from the data folder: another user created it, or it is a link");
+                }
+            }
+            // Keep the apps running, as before this check existed, and say why it failed.
+            Err(e) => tracing::error!(
+                "Cannot secure the data folder, so other users may change files in it: {e:#}"
+            ),
+        }
+        crate::job::ensure_hidden_console();
+        Ok(settings)
+    })();
+    let settings = match prepared {
+        Ok(s) => s,
+        Err(e) => {
+            handle.set_service_status(status(
+                ServiceState::Stopped,
+                ServiceControlAccept::empty(),
+                1,
+                Duration::default(),
+            ))?;
+            return Err(e);
         }
     };
 

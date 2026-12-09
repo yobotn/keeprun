@@ -25,6 +25,8 @@ Check 'setup.exe /S exit code 0' { $p.ExitCode -eq 0 }
 
 $dir = Join-Path $env:ProgramFiles 'Keeprun'
 Check 'Files installed' { (Test-Path "$dir\keeprun-agent.exe") -and (Test-Path "$dir\keeprun.exe") -and (Test-Path "$dir\keeprun-desktop.exe") }
+# The service secures its data folder before it reports Running: allow a few seconds.
+for ($i = 0; $i -lt 30 -and (Get-Service KeeprunAgent -ErrorAction SilentlyContinue).Status -ne 'Running'; $i++) { Start-Sleep -Milliseconds 500 }
 Check 'Service KeeprunAgent running' { (Get-Service KeeprunAgent).Status -eq 'Running' }
 
 $ok = $false

@@ -40,6 +40,8 @@ Check "msiexec install exit code 0 (log: $log)" { $p.ExitCode -eq 0 }
 $dir = (Get-ItemProperty 'HKLM:\Software\Keeprun' -ErrorAction SilentlyContinue).InstallDir
 if (-not $dir) { $dir = Join-Path $env:ProgramFiles 'Keeprun' }
 Check 'Files installed' { (Test-Path "$dir\keeprun-agent.exe") -and (Test-Path "$dir\keeprun.exe") -and (Test-Path "$dir\keeprun-desktop.exe") }
+# The service secures its data folder before it reports Running: allow a few seconds.
+for ($i = 0; $i -lt 30 -and (Get-Service KeeprunAgent -ErrorAction SilentlyContinue).Status -ne 'Running'; $i++) { Start-Sleep -Milliseconds 500 }
 Check 'Service KeeprunAgent running' { (Get-Service KeeprunAgent).Status -eq 'Running' }
 Check 'Service start type is Automatic' { (Get-Service KeeprunAgent).StartType -eq 'Automatic' }
 $token = "$env:ProgramData\Keeprun\agent.token"
