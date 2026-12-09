@@ -16,7 +16,7 @@ How a version gets from a git tag to users, and the one-time setup it needs.
    `latest.json` to `https://keeprun.app/latest.json`. If a check fails, nothing is published.
 5. Desktop apps find the update on their next check (within 6 hours, or at the next start).
 
-To build and test installers without releasing, run the **Release** workflow by hand.
+To rebuild and test the installers of a release, run the **Release** workflow by hand on its tag.
 
 To stop a rollout, delete the release or mark it as a pre-release, then run the Website workflow
 by hand. The site falls back to the previous published release.
@@ -42,7 +42,9 @@ The desktop app only installs updates signed with the key whose public half is i
 Windows code signing and costs nothing.
 
 The private key is at `%USERPROFILE%\.tauri\keeprun-updater.key` on the machine where it was
-generated. Add it to the repository secrets:
+generated. Add it as a secret of the `release` environment (**Settings > Environments >
+release**). That environment only accepts `v*` tags, so a branch or a workflow edited on one
+cannot read the key. Do not add it as a repository secret.
 
 | Secret | Value |
 |---|---|

@@ -8,8 +8,7 @@ name: Release
 #                service, API, CLI and version, and uninstalls
 #   publish      creates the GitHub release and redeploys the website, which serves
 #                latest.json to the desktop updater
-# Run by hand (workflow_dispatch) to build and test installers without releasing. Those
-# builds are unsigned.
+# Run by hand (workflow_dispatch) on a v* tag to rebuild and test its installers.
 
 on:
   push:
@@ -25,6 +24,8 @@ jobs:
 
   installers:
     runs-on: windows-latest
+    # The signing key lives in the "release" environment, which only v* tags can use.
+    environment: release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -55,11 +56,9 @@ jobs:
       - name: Build installers (prod)
         shell: pwsh
         env:
-          # A run started by hand on a branch builds unsigned installers. This only keeps the
-          # keys out of test builds: anyone who can push a branch can change this file there,
-          # or add a workflow, and repository secrets reach it. Keep the keys safe by moving
-          # them into a "release" environment that only v* tags may use, with a required
-          # reviewer, and protect v* tags with a ruleset (PLAN.md, open item 6).
+          # The keys are secrets of the "release" environment, which only v* tags can use, so
+          # a branch, or a workflow edited on one, cannot read them. Hand-started runs on a
+          # branch therefore stop at this job: tag a version to build installers.
           # Set these to sign with Azure Trusted Signing. Unsigned otherwise.
           AZURE_CLIENT_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.AZURE_CLIENT_ID || '' }}
           AZURE_CLIENT_SECRET: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.AZURE_CLIENT_SECRET || '' }}
