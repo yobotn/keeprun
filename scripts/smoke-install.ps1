@@ -72,6 +72,19 @@ Check 'Port accepts the token' {
     $t = (Get-Content $token -Raw).Trim()
     Invoke-RestMethod http://127.0.0.1:7171/apps -Headers @{ Authorization = "Bearer $t" } | Out-Null; $true
 }
+
+# Add, start and stop a real app through the installed CLI.
+$app = Join-Path $env:TEMP 'keeprun-smoke-app'
+New-Item -ItemType Directory -Force $app | Out-Null
+Set-Content "$app\run.cmd" "@echo smoke ok`r`n@ping -n 600 127.0.0.1 > nul"
+& "$dir\keeprun.exe" rm smoke-app *> $null
+Check 'CLI add and start app' { & "$dir\keeprun.exe" add smoke-app --cwd $app --start -- run.cmd *> $null; $LASTEXITCODE -eq 0 }
+Start-Sleep -Seconds 2
+Check 'App is running' { (& "$dir\keeprun.exe" --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq 'smoke-app').state -eq 'running' }
+Check 'App logs captured' { (& "$dir\keeprun.exe" logs smoke-app -n 20) -match 'smoke ok' }
+Check 'Task runs and reports exit code' { & "$dir\keeprun.exe" run smoke-app -- exit /b 3 *> $null; $LASTEXITCODE -eq 3 }
+Check 'CLI stop app' { & "$dir\keeprun.exe" stop smoke-app *> $null; $LASTEXITCODE -eq 0 }
+
 # An account outside Keeprun Users is refused by Windows and told why; once in the group, it
 # gets in through the pipe's client access (not the Administrators entry), and agent.log names it.
 $outsider = 'krsmoke' + (Get-Random -Maximum 99999)
@@ -91,10 +104,15 @@ try {
     Check 'Pipe refuses a user outside Keeprun Users' { $code -ne 0 -and (Get-Content $out -Raw) -match 'Keeprun Users' }
     net localgroup 'Keeprun Users' $outsider /add *> $null
     Check 'Pipe admits a member of Keeprun Users' { (Invoke-AsOutsider 'list') -eq 0 }
-    Check 'agent.log names the member who made a change' {
-        Invoke-AsOutsider 'stop smoke-app' | Out-Null
-        (Get-Content "$env:ProgramData\Keeprun\agent.log" -Raw) -match "user=[^ ]*\\$outsider"
+    Check 'Member starts an app over the pipe' { (Invoke-AsOutsider 'start smoke-app') -eq 0 }
+    $named = $false
+    for ($i = 0; $i -lt 10 -and -not $named; $i++) {
+        $named = (Get-Content "$env:ProgramData\Keeprun\agent.log" -Raw) -match "user=[^ ]*\\$outsider"
+        if (-not $named) { Start-Sleep -Milliseconds 500 }
     }
+    Check 'agent.log names the member who made a change' { $named }
+    Check 'App events name the member' { (& "$dir\keeprun.exe" events smoke-app -n 5 | Out-String) -match [regex]::Escape($outsider) }
+    & "$dir\keeprun.exe" stop smoke-app *> $null
 } catch {
     # On CI the check must run: a skip there would hide a broken pipe ACL.
     if ($env:CI) { Check "Pipe checks with a test account ($($_.Exception.Message))" { $false } }
@@ -105,18 +123,6 @@ try {
     Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$outsider" } | Remove-CimInstance -ErrorAction SilentlyContinue
     Remove-Item $out -ErrorAction SilentlyContinue
 }
-
-# Add, start and stop a real app through the installed CLI.
-$app = Join-Path $env:TEMP 'keeprun-smoke-app'
-New-Item -ItemType Directory -Force $app | Out-Null
-Set-Content "$app\run.cmd" "@echo smoke ok`r`n@ping -n 600 127.0.0.1 > nul"
-& "$dir\keeprun.exe" rm smoke-app *> $null
-Check 'CLI add and start app' { & "$dir\keeprun.exe" add smoke-app --cwd $app --start -- run.cmd *> $null; $LASTEXITCODE -eq 0 }
-Start-Sleep -Seconds 2
-Check 'App is running' { (& "$dir\keeprun.exe" --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq 'smoke-app').state -eq 'running' }
-Check 'App logs captured' { (& "$dir\keeprun.exe" logs smoke-app -n 20) -match 'smoke ok' }
-Check 'Task runs and reports exit code' { & "$dir\keeprun.exe" run smoke-app -- exit /b 3 *> $null; $LASTEXITCODE -eq 3 }
-Check 'CLI stop app' { & "$dir\keeprun.exe" stop smoke-app *> $null; $LASTEXITCODE -eq 0 }
 
 # Port change: the service restarts on the new port and the CLI follows the config file.
 Check 'set-port 7272' { & "$dir\keeprun-agent.exe" set-port 7272 *> $null; $LASTEXITCODE -eq 0 }
