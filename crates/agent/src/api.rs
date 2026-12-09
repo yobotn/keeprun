@@ -1,8 +1,10 @@
-//! Local HTTP and WebSocket API. Binds to 127.0.0.1 and requires the agent token.
+//! Local HTTP and WebSocket API, on the named pipe and on 127.0.0.1. On the pipe, Windows has
+//! already checked the caller's account; on the port, the agent token is required.
 
+use crate::pipe::Caller;
 use crate::supervisor::{SupError, Supervisor};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -82,6 +84,13 @@ async fn auth(
     req: Request,
     next: Next,
 ) -> Response {
+    // A pipe caller passed the pipe's access list. Record who changes what.
+    if let Some(ConnectInfo(caller)) = req.extensions().get::<ConnectInfo<Caller>>() {
+        if req.method() != Method::GET {
+            tracing::info!(user = %caller.user, "{} {}", req.method(), req.uri().path());
+        }
+        return next.run(req).await;
+    }
     // Browsers cannot set headers on WebSocket requests, so `?token=` is accepted too.
     let given = req
         .headers()
@@ -91,7 +100,17 @@ async fn auth(
         .map(str::to_string)
         .or(q.token);
     match given {
-        Some(t) if constant_eq(t.as_bytes(), st.token.as_bytes()) => next.run(req).await,
+        Some(t) if constant_eq(t.as_bytes(), st.token.as_bytes()) => {
+            if req.method() != Method::GET {
+                tracing::info!(
+                    user = "token holder",
+                    "{} {}",
+                    req.method(),
+                    req.uri().path()
+                );
+            }
+            next.run(req).await
+        }
         _ => err(
             StatusCode::UNAUTHORIZED,
             "Missing or wrong agent token. Restart the UI or CLI to reload it.",

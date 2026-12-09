@@ -175,8 +175,8 @@ Details in the [deployment guide](docs/deployment.md).
 
 ## Security
 
-<img src="docs/assets/icons/shield-check.svg" width="18" align="left">&nbsp;The API listens on `127.0.0.1` only and requires a token that only SYSTEM, Administrators and
-the **Keeprun Users** group can read. Secrets are encrypted with DPAPI. There is no telemetry and
+<img src="docs/assets/icons/shield-check.svg" width="18" align="left">&nbsp;The desktop app and CLI reach the agent over a named pipe that only SYSTEM, Administrators and
+the **Keeprun Users** group can open. Scripts use `127.0.0.1` with a token only they can read. Secrets are encrypted with DPAPI. There is no telemetry and
 no account. Updates are signed, need administrator approval, and can be turned off by policy.
 Read the [security model](docs/security.md).
 

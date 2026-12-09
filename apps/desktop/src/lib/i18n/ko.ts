@@ -468,6 +468,7 @@ const catalog: Catalog = {
   "agent.title": "에이전트",
   "agent.environment": "환경",
   "agent.address": "주소",
+  "agent.scriptUrl": "스크립트용",
   "agent.dataFolder": "데이터 폴더",
   "agent.version": "버전",
   "agent.updateTo": "{version}(으)로 업데이트",
@@ -497,7 +498,8 @@ const catalog: Catalog = {
   "update.install": "설치 후 다시 시작",
 
   // UI 오류
-  "error.noToken": "에이전트 토큰이 없습니다.",
+  "error.denied": "이 Windows 계정은 Keeprun 에이전트를 사용할 수 없습니다. 관리자에게 Keeprun Users 그룹에 추가해 달라고 요청한 다음 로그아웃했다가 다시 로그인하세요.",
+  "error.notAgent": "다른 프로그램이 Keeprun 에이전트로 가장하고 있어 Keeprun이 연결하지 않았습니다. Keeprun Agent 서비스를 다시 시작하세요.",
   "error.unreachableDev": "{url}의 개발 에이전트에 연결할 수 없습니다. \"npm run dev:agent\"로 시작하세요.",
   "error.unreachableProd": "{url}의 Keeprun 서비스에 연결할 수 없습니다. services.msc에서 \"Keeprun Agent\" 서비스를 시작하세요.",
 };

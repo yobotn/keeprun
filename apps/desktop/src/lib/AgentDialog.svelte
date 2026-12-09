@@ -58,6 +58,8 @@
         <dt class="text-fg-muted">{t("agent.environment")}</dt>
         <dd>{conn.env}</dd>
         <dt class="text-fg-muted">{t("agent.address")}</dt>
+        <dd class="font-mono">{conn.pipe}</dd>
+        <dt class="text-fg-muted">{t("agent.scriptUrl")}</dt>
         <dd class="font-mono">{conn.baseUrl}</dd>
         <dt class="text-fg-muted">{t("agent.dataFolder")}</dt>
         <dd class="truncate font-mono" title={conn.dataDir}>{conn.dataDir}</dd>

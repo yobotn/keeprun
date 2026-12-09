@@ -469,6 +469,7 @@ const catalog: Catalog = {
   "agent.title": "代理",
   "agent.environment": "环境",
   "agent.address": "地址",
+  "agent.scriptUrl": "供脚本使用",
   "agent.dataFolder": "数据文件夹",
   "agent.version": "版本",
   "agent.updateTo": "更新到 {version}",
@@ -498,7 +499,8 @@ const catalog: Catalog = {
   "update.install": "安装并重启",
 
   // 界面中出现的错误
-  "error.noToken": "没有代理令牌。",
+  "error.denied": "你的 Windows 帐户无权使用 Keeprun 代理。请让管理员将你加入 Keeprun Users 组，然后注销并重新登录。",
+  "error.notAgent": "另一个程序冒充了 Keeprun 代理，因此 Keeprun 没有连接。请重启 Keeprun Agent 服务。",
   "error.unreachableDev": "无法连接到位于 {url} 的开发代理。请使用 \"npm run dev:agent\" 启动它。",
   "error.unreachableProd": "无法连接到位于 {url} 的 Keeprun 服务。请在 services.msc 中启动 \"Keeprun Agent\" 服务。",
 };

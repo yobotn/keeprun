@@ -493,6 +493,7 @@ const catalog: Catalog = {
   "agent.title": "Агент",
   "agent.environment": "Середовище",
   "agent.address": "Адреса",
+  "agent.scriptUrl": "Для скриптів",
   "agent.dataFolder": "Папка даних",
   "agent.version": "Версія",
   "agent.updateTo": "Оновити до {version}",
@@ -522,7 +523,8 @@ const catalog: Catalog = {
   "update.install": "Інсталювати й перезапустити",
 
   // Помилки інтерфейсу
-  "error.noToken": "Немає токена агента.",
+  "error.denied": "Вашому обліковому запису Windows не можна користуватися агентом Keeprun. Попросіть адміністратора додати вас до групи Keeprun Users, потім вийдіть із системи й увійдіть знову.",
+  "error.notAgent": "Інша програма видає себе за агент Keeprun, тому Keeprun не підключився. Перезапустіть службу Keeprun Agent.",
   "error.unreachableDev": "Не вдається підключитися до агента розробки за адресою {url}. Запустіть його командою «npm run dev:agent».",
   "error.unreachableProd": "Не вдається підключитися до служби Keeprun за адресою {url}. Запустіть службу «Keeprun Agent» у services.msc.",
 };

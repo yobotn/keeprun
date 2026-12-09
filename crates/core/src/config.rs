@@ -210,6 +210,19 @@ impl Settings {
         format!("http://{}:{}", self.host, self.port)
     }
 
+    /// The named pipe the agent serves its API on, for the desktop app, CLI and MCP.
+    /// `KEEPRUN_PIPE` names another, for a second dev agent.
+    pub fn pipe_name(&self) -> String {
+        let name = var("KEEPRUN_PIPE").unwrap_or_else(|| {
+            match self.env {
+                Env::Prod => "keeprun",
+                Env::Dev => "keeprun-dev",
+            }
+            .to_string()
+        });
+        format!(r"\\.\pipe\{name}")
+    }
+
     pub fn token_path(&self) -> PathBuf {
         self.data_dir.join("agent.token")
     }

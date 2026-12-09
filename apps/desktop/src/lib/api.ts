@@ -1,5 +1,6 @@
-// Client for the local Keeprun agent API, plus desktop-side commands.
-import { invoke } from "@tauri-apps/api/core";
+// Client for the local Keeprun agent API, plus desktop-side commands. Every call goes through
+// the desktop shell, which talks to the agent over its named pipe: the webview holds no token.
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { intlLocale, t } from "./i18n/index.svelte";
 
 export type Env = "dev" | "prod";
@@ -370,10 +371,9 @@ export interface EnvFile {
 
 export interface Connection {
   env: Env;
+  /** The port scripts use, with the token. Keeprun itself talks over the pipe. */
   baseUrl: string;
-  wsUrl: string;
-  token: string | null;
-  error: string | null;
+  pipe: string;
   dataDir: string;
   version: string;
 }
@@ -383,44 +383,108 @@ export class ApiError extends Error {}
 let conn: Connection | null = null;
 
 export async function connection(refresh = false): Promise<Connection> {
-  if (!conn || refresh || !conn.token) {
+  if (!conn || refresh) {
     conn = await invoke<Connection>("agent_connection");
   }
   return conn;
 }
 
+/** The message for an agent that could not be reached. */
+function unreachable(code: string, c: Connection): string {
+  switch (code) {
+    case "not-running":
+      return t(c.env === "dev" ? "error.unreachableDev" : "error.unreachableProd", { url: c.pipe });
+    case "denied":
+      return t("error.denied");
+    case "not-agent":
+      return t("error.notAgent");
+    default:
+      return code;
+  }
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const c = await connection();
-  if (!c.token) throw new ApiError(c.error ?? t("error.noToken"));
-  let res: Response;
+  let res: { status: number; body: string };
   try {
-    res = await fetch(c.baseUrl + path, {
-      method,
-      headers: {
-        Authorization: `Bearer ${c.token}`,
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    // Settings may have changed, e.g. a new port. Read them again on the next call.
+    res = await invoke("agent_request", { method, path, body: body ?? null });
+  } catch (e) {
+    // Settings may have changed, e.g. the environment. Read them again on the next call.
     conn = null;
-    throw new ApiError(
-      t(c.env === "dev" ? "error.unreachableDev" : "error.unreachableProd", { url: c.baseUrl }),
-    );
+    throw new ApiError(unreachable(String(e), c));
   }
-  if (res.status === 401) {
-    // The agent may have been reinstalled with a new token.
-    await connection(true);
-  }
-  if (!res.ok) {
-    const msg = await res
-      .json()
-      .then((j) => j.error as string)
-      .catch(() => res.statusText);
+  if (res.status < 200 || res.status >= 300) {
+    let msg = `${res.status}`;
+    try {
+      msg = JSON.parse(res.body).error ?? msg;
+    } catch {
+      // Not JSON: keep the status.
+    }
     throw new ApiError(msg);
   }
-  return res.status === 204 ? (undefined as T) : res.json();
+  return res.status === 204 || !res.body ? (undefined as T) : JSON.parse(res.body);
+}
+
+type LogEvent = { kind: "open" } | { kind: "line"; data: string } | { kind: "close" };
+
+/**
+ * An app's live log lines, carried over the pipe by the desktop shell. Shaped like the
+ * WebSocket it replaces: `onopen`, `onmessage` with `data`, `onclose`, `close()`. Events that
+ * arrive before a handler is set wait for it.
+ */
+export class LogFeed {
+  #id: Promise<number>;
+  #waiting: LogEvent[] = [];
+  #handlers: {
+    open?: () => void;
+    message?: (e: { data: string }) => void;
+    close?: () => void;
+  } = {};
+  #closed = false;
+
+  constructor(app: string) {
+    const channel = new Channel<LogEvent>();
+    channel.onmessage = (e) => this.#dispatch(e);
+    this.#id = invoke<number>("agent_logs", { app, channel });
+  }
+
+  #dispatch(e: LogEvent) {
+    if (this.#closed) return;
+    const h = e.kind === "open" ? this.#handlers.open : e.kind === "line" ? this.#handlers.message : this.#handlers.close;
+    if (!h) {
+      this.#waiting.push(e);
+      return;
+    }
+    if (e.kind === "line") this.#handlers.message!({ data: e.data });
+    else (h as () => void)();
+  }
+
+  #flush() {
+    const w = this.#waiting;
+    this.#waiting = [];
+    w.forEach((e) => this.#dispatch(e));
+  }
+
+  set onopen(f: () => void) {
+    this.#handlers.open = f;
+    this.#flush();
+  }
+  set onmessage(f: (e: { data: string }) => void) {
+    this.#handlers.message = f;
+    this.#flush();
+  }
+  set onclose(f: () => void) {
+    this.#handlers.close = f;
+    this.#flush();
+  }
+
+  close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#handlers = {};
+    this.#waiting = [];
+    this.#id.then((id) => invoke("agent_logs_close", { id })).catch(() => {});
+  }
 }
 
 const enc = encodeURIComponent;
@@ -446,9 +510,8 @@ export const api = {
   dismissBuild: (id: string) => call<AppView>("DELETE", `/apps/${enc(id)}/build`),
   endOutside: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/outside/end`),
   events: (id: string, limit = 100) => call<AppEvent[]>("GET", `/apps/${enc(id)}/events?limit=${limit}`),
-  async logSocket(id: string): Promise<WebSocket> {
-    const c = await connection();
-    return new WebSocket(`${c.wsUrl}/apps/${enc(id)}/logs?token=${c.token}`);
+  async logSocket(id: string): Promise<LogFeed> {
+    return new LogFeed(id);
   },
 };
 

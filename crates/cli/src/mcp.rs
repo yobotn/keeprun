@@ -8,10 +8,10 @@
 
 use crate::{enc, owner, Client};
 use anyhow::{anyhow, bail, Context, Result};
+use keeprun_core::client::Method;
 use keeprun_core::model::{
     AppState, AppView, Event, IssueReport, LogLevel, LogLine, RunTask, Stream,
 };
-use reqwest::Method;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;

@@ -350,12 +350,8 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .build()
-            .unwrap_or_default();
         loop {
-            let apps = list_apps(&http).await;
+            let apps = list_apps().await;
             refresh(&handle, apps.as_deref());
             tokio::time::sleep(POLL).await;
         }
@@ -363,34 +359,23 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-async fn get<T: serde::de::DeserializeOwned>(http: &reqwest::Client, path: &str) -> Option<T> {
+async fn get<T: serde::de::DeserializeOwned>(path: &str) -> Option<T> {
     let s = Settings::load().ok()?;
-    let token = keeprun_core::token::read(&s.token_path()).ok()?;
-    let res = http
-        .get(format!("{}{path}", s.base_url()))
-        .bearer_auth(token)
-        .send()
+    tokio::time::timeout(Duration::from_secs(3), keeprun_core::client::get(&s, path))
         .await
-        .ok()?;
-    if !res.status().is_success() {
-        return None;
-    }
-    res.json().await.ok()
+        .ok()?
+        .ok()
 }
 
 /// All apps, or None when the agent cannot be reached.
-pub(crate) async fn list_apps(http: &reqwest::Client) -> Option<Vec<AppView>> {
-    get(http, "/apps").await
+pub(crate) async fn list_apps() -> Option<Vec<AppView>> {
+    get("/apps").await
 }
 
 /// Copy an app's fix prompt from the menu, and confirm with a notification.
 fn copy_prompt<R: Runtime>(app: AppHandle<R>, id: String) {
     tauri::async_runtime::spawn(async move {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .build()
-            .unwrap_or_default();
-        let report: Option<IssueReport> = get(&http, &format!("/apps/{id}/issue")).await;
+        let report: Option<IssueReport> = get(&format!("/apps/{id}/issue")).await;
         // None: the issue cleared since the menu was built. The next poll removes the item.
         let Some(prompt) = report.and_then(|r| r.prompt) else {
             return;

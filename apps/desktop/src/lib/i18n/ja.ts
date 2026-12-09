@@ -469,6 +469,7 @@ const catalog: Catalog = {
   "agent.title": "エージェント",
   "agent.environment": "環境",
   "agent.address": "アドレス",
+  "agent.scriptUrl": "スクリプト用",
   "agent.dataFolder": "データ フォルダー",
   "agent.version": "バージョン",
   "agent.updateTo": "{version} に更新",
@@ -498,7 +499,8 @@ const catalog: Catalog = {
   "update.install": "インストールして再起動",
 
   // UI で発生するエラー
-  "error.noToken": "エージェントのトークンがありません。",
+  "error.denied": "この Windows アカウントは Keeprun エージェントを使用できません。管理者に Keeprun Users グループへの追加を依頼し、サインアウトしてからもう一度サインインしてください。",
+  "error.notAgent": "別のプログラムが Keeprun エージェントを装っているため、Keeprun は接続しませんでした。Keeprun Agent サービスを再起動してください。",
   "error.unreachableDev": "{url} の開発用エージェントに接続できません。「npm run dev:agent」で起動してください。",
   "error.unreachableProd": "{url} の Keeprun サービスに接続できません。services.msc で “Keeprun Agent” サービスを開始してください。",
 };

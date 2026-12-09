@@ -1,26 +1,18 @@
-//! The agent's HTTP API from the desktop shell, for work that runs with no window open: the
-//! notification area, background Git checks and automatic updates. The UI itself talks to the
-//! agent from the webview.
+//! The agent's API from the desktop shell, over its named pipe: for the webview, which holds
+//! no token and calls through `agent_request`, and for work that runs with no window open:
+//! the notification area, background Git checks and automatic updates.
 
+use keeprun_core::client::Method;
 use keeprun_core::model::{AppView, RunTask};
 use keeprun_core::Settings;
-use reqwest::Method;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
-pub struct Agent {
-    http: reqwest::Client,
-}
+pub struct Agent;
 
 impl Agent {
     pub fn new() -> Self {
-        Self {
-            // A stop or restart waits for the app to end, which can take a while.
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
-                .build()
-                .unwrap_or_default(),
-        }
+        Self
     }
 
     async fn call<T: DeserializeOwned>(
@@ -30,30 +22,19 @@ impl Agent {
         body: Option<&RunTask>,
     ) -> Result<T, String> {
         let s = Settings::load().map_err(|e| e.to_string())?;
-        let token = keeprun_core::token::read(&s.token_path())
-            .map_err(|_| "The agent token could not be read.".to_string())?;
-        let mut req = self
-            .http
-            .request(method, format!("{}{path}", s.base_url()))
-            .bearer_auth(token);
-        if let Some(b) = body {
-            req = req.json(b);
-        }
-        let res = req
-            .send()
-            .await
-            .map_err(|_| "The Keeprun agent is not reachable.".to_string())?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let msg = res
-                .json::<serde_json::Value>()
-                .await
-                .ok()
-                .and_then(|v| v.get("error")?.as_str().map(String::from))
-                .unwrap_or_else(|| format!("The agent answered {status}."));
-            return Err(msg);
-        }
-        res.json().await.map_err(|e| e.to_string())
+        let body = body
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        // A stop or restart waits for the app to end, which can take a while.
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            keeprun_core::client::request(&s, method, path, body),
+        )
+        .await
+        .map_err(|_| "The Keeprun agent did not answer.".to_string())?
+        .map_err(|e| e.to_string())?
+        .json()
     }
 
     pub async fn app(&self, id: &str) -> Result<AppView, String> {

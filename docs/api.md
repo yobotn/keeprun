@@ -1,6 +1,8 @@
 # Keeprun Agent API
 
-Local HTTP and WebSocket API on `127.0.0.1:7171` (prod) or `:7181` (dev). Every route except
+Local HTTP and WebSocket API. The desktop app, CLI and MCP server use the named pipe
+`\\.\pipe\keeprun` (dev: `keeprun-dev`), where Windows checks the caller's account and no token
+is needed. Scripts use `127.0.0.1:7171` (prod) or `:7181` (dev), where every route except
 `/health` needs the token from `<data>\agent.token`:
 
 - HTTP: `Authorization: Bearer <token>`

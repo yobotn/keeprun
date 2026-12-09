@@ -509,6 +509,7 @@ const ar: Catalog = {
   "agent.title": "العامل",
   "agent.environment": "البيئة",
   "agent.address": "العنوان",
+  "agent.scriptUrl": "للنصوص البرمجية",
   "agent.dataFolder": "مجلد البيانات",
   "agent.version": "الإصدار",
   "agent.updateTo": "التحديث إلى {version}",
@@ -538,7 +539,8 @@ const ar: Catalog = {
   "update.install": "تثبيت وإعادة التشغيل",
 
   // Errors raised in the UI
-  "error.noToken": "لا يوجد رمز مميز للعامل.",
+  "error.denied": "لا يمكن لحساب Windows الخاص بك استخدام وكيل Keeprun. اطلب من مسؤول إضافتك إلى مجموعة Keeprun Users، ثم سجّل الخروج وسجّل الدخول مرة أخرى.",
+  "error.notAgent": "برنامج آخر ينتحل صفة وكيل Keeprun، لذلك لم يتصل Keeprun. أعد تشغيل خدمة Keeprun Agent.",
   "error.unreachableDev": "تعذّر الوصول إلى عامل التطوير على {url}. يمكنك تشغيله باستخدام \"npm run dev:agent\".",
   "error.unreachableProd": "تعذّر الوصول إلى خدمة Keeprun على {url}. يُرجى تشغيل خدمة \"Keeprun Agent\" من services.msc.",
 };

@@ -471,6 +471,7 @@ export const en = {
   "agent.title": "Agent",
   "agent.environment": "Environment",
   "agent.address": "Address",
+  "agent.scriptUrl": "For scripts",
   "agent.dataFolder": "Data folder",
   "agent.version": "Version",
   "agent.updateTo": "Update to {version}",
@@ -500,7 +501,8 @@ export const en = {
   "update.install": "Install and restart",
 
   // Errors raised in the UI
-  "error.noToken": "No agent token.",
+  "error.denied": "Your Windows account may not use the Keeprun agent. Ask an administrator to add you to the Keeprun Users group, then sign out and back in.",
+  "error.notAgent": "Another program is posing as the Keeprun agent, so Keeprun did not connect. Restart the Keeprun Agent service.",
   "error.unreachableDev": "Cannot reach the dev agent at {url}. Start it with \"npm run dev:agent\".",
   "error.unreachableProd": "Cannot reach the Keeprun service at {url}. Start the \"Keeprun Agent\" service in services.msc.",
 } as const;

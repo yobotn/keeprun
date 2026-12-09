@@ -497,6 +497,7 @@ const catalog: Catalog = {
   "agent.title": "Agent",
   "agent.environment": "Environnement",
   "agent.address": "Adresse",
+  "agent.scriptUrl": "Pour les scripts",
   "agent.dataFolder": "Dossier de données",
   "agent.version": "Version",
   "agent.updateTo": "Mettre à jour vers {version}",
@@ -527,7 +528,8 @@ const catalog: Catalog = {
   "update.install": "Installer et redémarrer",
 
   // Errors raised in the UI
-  "error.noToken": "Aucun jeton d'agent.",
+  "error.denied": "Votre compte Windows ne peut pas utiliser l'agent Keeprun. Demandez à un administrateur de vous ajouter au groupe Keeprun Users, puis déconnectez-vous et reconnectez-vous.",
+  "error.notAgent": "Un autre programme se fait passer pour l'agent Keeprun : Keeprun ne s'y est pas connecté. Redémarrez le service Keeprun Agent.",
   "error.unreachableDev":
     "Impossible de joindre l'agent de développement à l'adresse {url}. Démarrez-le avec « npm run dev:agent ».",
   "error.unreachableProd":

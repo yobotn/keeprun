@@ -14,6 +14,7 @@ mod db;
 mod dpapi;
 mod health;
 mod job;
+mod pipe;
 mod port;
 mod service;
 mod supervisor;
@@ -156,7 +157,8 @@ pub fn init_tracing(settings: &Settings, to_file: bool) -> Result<()> {
     Ok(())
 }
 
-/// Start the API and supervisor, run until `shutdown` resolves, then stop every app.
+/// Start the API (on the pipe and the port) and the supervisor, run until `shutdown`
+/// resolves, then stop every app.
 pub async fn serve(
     settings: Arc<Settings>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
@@ -179,25 +181,108 @@ pub async fn serve(
         settings: settings.clone(),
         token: token.into(),
     };
+    // One agent per environment: a second one stops here, before it starts any app.
+    let pipe_name = settings.pipe_name();
+    let _instance = pipe::Instance::claim(&pipe_name, settings.env == Env::Prod)
+        .context("Cannot check for another agent")?
+        .with_context(|| {
+            format!(
+                "Another {} agent is already running. Stop it first.",
+                settings.env
+            )
+        })?;
+    // The pipe is how Keeprun's own clients connect. In prod it admits the accounts that may
+    // read the token file; a dev agent admits the developer.
+    let me = pipe::own_sid().context("Cannot read the agent's own account")?;
+    let sddl = if settings.env == Env::Prod {
+        let clients = acl::allowed_sids(&token_path)
+            .map(pipe::clients)
+            .unwrap_or_else(|e| {
+                tracing::error!("only administrators can use the pipe: {e:#}");
+                vec![]
+            });
+        pipe::sddl(&me, &clients)
+    } else {
+        pipe::sddl(&me, &[])
+    };
+    // The port, with the token, is for scripts. Keeprun's clients never use it, so a port
+    // another program holds only takes that away: the agent and its apps keep running.
     let addr = format!("{}:{}", settings.host, settings.port);
-    let listener = TcpListener::bind(&addr).await.with_context(|| {
-        format!(
-            "Cannot listen on {addr}. Another agent may be running. Stop it or set KEEPRUN_PORT."
-        )
-    })?;
+    let tcp = match TcpListener::bind(&addr).await {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::warn!(%addr, "cannot listen on the API port, so scripts cannot reach the agent there: {e}");
+            None
+        }
+    };
 
-    tracing::info!(env = %settings.env, %addr, data_dir = %settings.data_dir.display(), "Keeprun agent listening");
+    tracing::info!(env = %settings.env, pipe = %pipe_name, %addr, data_dir = %settings.data_dir.display(), "Keeprun agent listening");
     for src in &settings.sources {
         tracing::debug!(file = %src.display(), "config loaded");
     }
-    // Only after the port is bound, so a second agent instance never starts apps.
+    // Only after the instance is claimed, so a second agent never starts apps.
     sup.autostart()?;
     sup.watch_copies();
     sup.watch_health();
 
-    axum::serve(listener, api::router(state))
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown.await;
+        let _ = stop.send(true);
+    });
+    let until_stop = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
+        let _ = rx.wait_for(|s| *s).await;
+    };
+    let router = api::router(state);
+    // Another program may hold the pipe's name, e.g. one started while the service was
+    // stopped. The apps keep running and the agent takes the name once it is free.
+    let on_pipe = {
+        let router = router.clone();
+        let stopped = stopped.clone();
+        async move {
+            let mut warned = false;
+            let listener = loop {
+                match pipe::PipeListener::bind(&pipe_name, &sddl) {
+                    Ok(l) => break l,
+                    Err(e) => {
+                        if !warned {
+                            tracing::error!(pipe = %pipe_name, "another program holds the pipe, so Keeprun's clients cannot connect; retrying: {e}");
+                            warned = true;
+                        }
+                        tokio::select! {
+                            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                            _ = until_stop(stopped.clone()) => return Ok(()),
+                        }
+                    }
+                }
+            };
+            if warned {
+                tracing::info!(pipe = %pipe_name, "the pipe is Keeprun's again");
+            }
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<pipe::Caller>(),
+            )
+            .with_graceful_shutdown(until_stop(stopped))
+            .await
+        }
+    };
+    let on_tcp = async {
+        match tcp {
+            Some(l) => {
+                axum::serve(l, router)
+                    .with_graceful_shutdown(until_stop(stopped.clone()))
+                    .await
+            }
+            None => {
+                until_stop(stopped.clone()).await;
+                Ok(())
+            }
+        }
+    };
+    let (a, b) = tokio::join!(on_pipe, on_tcp);
+    a?;
+    b?;
     tracing::info!("shutting down, stopping apps");
     sup.stop_all().await;
     Ok(())

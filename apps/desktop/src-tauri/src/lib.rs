@@ -1,5 +1,6 @@
 //! Keeprun desktop shell. The UI is a pure client of the agent API. Rust resolves which agent
-//! to talk to (from the active environment), hands the token to the webview, and runs the
+//! to talk to (from the active environment), carries the webview's requests and log streams
+//! over the agent's named pipe, so the webview never holds the agent token, and runs the
 //! detector in the user's context so per-user tool installs are found.
 
 use keeprun_core::detect::Detection;
@@ -24,32 +25,145 @@ mod update;
 #[serde(rename_all = "camelCase")]
 struct Connection {
     env: Env,
+    /// The port scripts use, with the token. Keeprun itself talks over the pipe.
     base_url: String,
-    ws_url: String,
-    token: Option<String>,
-    /// Set when the token cannot be read, with a message for the user.
-    error: Option<String>,
+    pipe: String,
     data_dir: String,
     version: String,
 }
 
-/// Re-read on every call so the UI picks up a token created after it started.
+/// Re-read on every call so the UI picks up a changed environment or port.
 #[tauri::command(async)]
 fn agent_connection() -> Result<Connection, String> {
     let s = Settings::load().map_err(|e| format!("{e:#}"))?;
-    let (token, error) = match keeprun_core::token::read(&s.token_path()) {
-        Ok(t) => (Some(t), None),
-        Err(e) => (None, Some(format!("{e:#}"))),
-    };
     Ok(Connection {
         env: s.env,
         base_url: s.base_url(),
-        ws_url: format!("ws://{}:{}", s.host, s.port),
-        token,
-        error,
+        pipe: s.pipe_name(),
         data_dir: s.data_dir.display().to_string(),
         version: env!("CARGO_PKG_VERSION").into(),
     })
+}
+
+#[derive(Serialize)]
+struct AgentReply {
+    status: u16,
+    body: String,
+}
+
+/// One API call from the webview, over the pipe. `Err` means the agent was not reached:
+/// `not-running`, `denied`, `not-agent` or a message. An error answer from the agent comes
+/// back as a reply with its status.
+#[tauri::command]
+async fn agent_request(
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<AgentReply, String> {
+    if !path.starts_with('/') {
+        return Err("Bad agent path.".into());
+    }
+    let method = keeprun_core::client::Method::from_bytes(method.as_bytes())
+        .map_err(|_| "Bad method.".to_string())?;
+    let s = Settings::load().map_err(|e| format!("{e:#}"))?;
+    let body = body
+        .map(|b| serde_json::to_vec(&b))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    use keeprun_core::client::AgentError;
+    let r = keeprun_core::client::request(&s, method, &path, body)
+        .await
+        .map_err(|e| match e {
+            AgentError::NotRunning => "not-running".to_string(),
+            AgentError::Denied => "denied".to_string(),
+            AgentError::NotAgent => "not-agent".to_string(),
+            e => e.to_string(),
+        })?;
+    Ok(AgentReply {
+        status: r.status.as_u16(),
+        body: String::from_utf8_lossy(&r.body).into_owned(),
+    })
+}
+
+/// What a log stream tells the webview.
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum LogEvent {
+    Open,
+    Line { data: String },
+    Close,
+}
+
+/// Open log streams, by the id `agent_logs` returned.
+#[derive(Default)]
+struct LogStreams {
+    next: std::sync::atomic::AtomicU32,
+    tasks: Mutex<std::collections::HashMap<u32, tauri::async_runtime::JoinHandle<()>>>,
+}
+
+/// Stream an app's log lines to `channel` over the pipe until `agent_logs_close`. Ends with
+/// `close` when the stream cannot open or the agent goes away, as a WebSocket would.
+#[tauri::command]
+fn agent_logs(
+    app: String,
+    channel: tauri::ipc::Channel<LogEvent>,
+    streams: tauri::State<LogStreams>,
+    handle: tauri::AppHandle,
+) -> u32 {
+    let id = streams
+        .next
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Held until the task is recorded, so a stream that ends at once is removed after it.
+    let mut tasks = streams.tasks.lock().unwrap();
+    let task = tauri::async_runtime::spawn(async move {
+        use futures_util::StreamExt;
+        use keeprun_core::client::Message;
+        let path = format!("/apps/{}/logs", enc(&app));
+        if let Ok(s) = Settings::load() {
+            if let Ok(mut ws) = keeprun_core::client::websocket(&s, &path).await {
+                if channel.send(LogEvent::Open).is_ok() {
+                    while let Some(Ok(m)) = ws.next().await {
+                        if let Message::Text(t) = m {
+                            if channel
+                                .send(LogEvent::Line {
+                                    data: t.to_string(),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = channel.send(LogEvent::Close);
+        handle
+            .state::<LogStreams>()
+            .tasks
+            .lock()
+            .unwrap()
+            .remove(&id);
+    });
+    tasks.insert(id, task);
+    id
+}
+
+#[tauri::command]
+fn agent_logs_close(id: u32, streams: tauri::State<LogStreams>) {
+    if let Some(t) = streams.tasks.lock().unwrap().remove(&id) {
+        t.abort();
+    }
+}
+
+/// Percent-encode an app id for a URL path.
+fn enc(id: &str) -> String {
+    id.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[tauri::command(async)]
@@ -218,6 +332,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Pending::default())
+        .manage(LogStreams::default())
         .manage(tray::Tray::default())
         .manage(remotes::Remotes::default())
         .manage(app_update::Updates::default())
@@ -245,6 +360,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             agent_connection,
+            agent_request,
+            agent_logs,
+            agent_logs_close,
             detect,
             is_git_url,
             clone_dir,

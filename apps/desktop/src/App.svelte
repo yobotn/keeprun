@@ -332,7 +332,7 @@
     {#if conn?.env === "dev"}
       <span
         class="rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-warn"
-        title={t("header.devBadgeHint", { url: conn.baseUrl, dir: conn.dataDir })}>dev</span
+        title={t("header.devBadgeHint", { url: conn.pipe, dir: conn.dataDir })}>dev</span
       >
     {/if}
     <button

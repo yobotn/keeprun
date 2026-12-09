@@ -4,7 +4,8 @@
 Coding agents and MCP clients such as Claude Code, Claude Desktop, Cursor and VS Code check app
 status, read logs and errors, and restart apps with typed tools instead of a shell.
 
-It talks to the local agent with your token, like the CLI, so there is no new port or service.
+It talks to the local agent over its named pipe as your Windows account, like the CLI, so there
+is no token to hand it and no new port or service.
 Environment variable values are never returned, only their names.
 
 ## Add it to a client

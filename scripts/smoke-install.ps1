@@ -62,6 +62,50 @@ Check 'API /health on 7171 reports prod' { $ok -and $h.env -eq 'prod' }
 if ($Version) { Check "Agent reports version $Version" { $ok -and $h.version -eq $Version } }
 Check 'CLI status' { & "$dir\keeprun.exe" status *> $null; $LASTEXITCODE -eq 0 }
 
+# Keeprun's clients use the pipe; the port takes the token, for scripts.
+Check 'Pipe \\.\pipe\keeprun exists' { [System.IO.Directory]::GetFiles('\\.\pipe\') -contains '\\.\pipe\keeprun' }
+Check 'CLI reaches the agent over the pipe' { (& "$dir\keeprun.exe" status | Out-String) -match 'Agent\s+running' }
+Check 'Port refuses a request without the token' {
+    try { Invoke-RestMethod http://127.0.0.1:7171/apps | Out-Null; $false } catch { $_.Exception.Response.StatusCode.value__ -eq 401 }
+}
+Check 'Port accepts the token' {
+    $t = (Get-Content $token -Raw).Trim()
+    Invoke-RestMethod http://127.0.0.1:7171/apps -Headers @{ Authorization = "Bearer $t" } | Out-Null; $true
+}
+# An account outside Keeprun Users is refused by Windows and told why; once in the group, it
+# gets in through the pipe's client access (not the Administrators entry), and agent.log names it.
+$outsider = 'krsmoke' + (Get-Random -Maximum 99999)
+$chars = [char[]]'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+$pass = -join (1..20 | ForEach-Object { $chars | Get-Random }) + '!a1'
+$secure = ConvertTo-SecureString $pass -AsPlainText -Force
+$out = Join-Path $env:TEMP "$outsider.txt"
+function Invoke-AsOutsider([string]$command) {
+    $cred = New-Object Management.Automation.PSCredential ".\$outsider", $secure
+    $p = Start-Process "$dir\keeprun.exe" -ArgumentList $command -Credential $cred -LoadUserProfile `
+        -WorkingDirectory $env:SystemRoot -RedirectStandardError $out -NoNewWindow -Wait -PassThru
+    $p.ExitCode
+}
+try {
+    New-LocalUser $outsider -Password $secure -NoPasswordExpiry -ErrorAction Stop | Out-Null
+    $code = Invoke-AsOutsider 'list'
+    Check 'Pipe refuses a user outside Keeprun Users' { $code -ne 0 -and (Get-Content $out -Raw) -match 'Keeprun Users' }
+    net localgroup 'Keeprun Users' $outsider /add *> $null
+    Check 'Pipe admits a member of Keeprun Users' { (Invoke-AsOutsider 'list') -eq 0 }
+    Check 'agent.log names the member who made a change' {
+        Invoke-AsOutsider 'stop smoke-app' | Out-Null
+        (Get-Content "$env:ProgramData\Keeprun\agent.log" -Raw) -match "user=[^ ]*\\$outsider"
+    }
+} catch {
+    # On CI the check must run: a skip there would hide a broken pipe ACL.
+    if ($env:CI) { Check "Pipe checks with a test account ($($_.Exception.Message))" { $false } }
+    else { Write-Host "SKIP  Pipe checks with a test account ($($_.Exception.Message))" }
+} finally {
+    net localgroup 'Keeprun Users' $outsider /delete *> $null
+    Remove-LocalUser $outsider -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$outsider" } | Remove-CimInstance -ErrorAction SilentlyContinue
+    Remove-Item $out -ErrorAction SilentlyContinue
+}
+
 # Add, start and stop a real app through the installed CLI.
 $app = Join-Path $env:TEMP 'keeprun-smoke-app'
 New-Item -ItemType Directory -Force $app | Out-Null

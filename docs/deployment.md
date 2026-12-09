@@ -45,7 +45,7 @@ On a test machine or VM, from an Administrator terminal:
 npm run smoke:install
 ```
 
-The script installs the MSI silently, checks the service, token permissions, PATH, the API on port 7171 and the CLI, runs a sample app, then uninstalls and checks cleanup. Pass `-KeepInstalled` to skip the uninstall.
+The script installs the MSI silently, checks the service, token permissions, PATH, the pipe (and that an account outside Keeprun Users is refused), the API on port 7171 and the CLI, runs a sample app, then uninstalls and checks cleanup. Pass `-KeepInstalled` to skip the uninstall.
 
 ## Upgrades
 
@@ -55,11 +55,15 @@ database is migrated automatically on first start.
 
 ## Who can use the desktop app and CLI
 
-The agent API needs the token in `C:\ProgramData\Keeprun\agent.token`. Readable by:
+The desktop app, CLI and MCP server reach the agent over the named pipe `\\.\pipe\keeprun`.
+Windows lets these accounts open it:
 
 - SYSTEM and Administrators,
 - the local group **Keeprun Users** (created by the installer),
 - the user who ran the installer.
+
+They are the accounts that can read the token in `C:\ProgramData\Keeprun\agent.token`, which
+scripts need to call the API on port 7171. The agent reads that list when it starts.
 
 Give someone access:
 
@@ -69,16 +73,17 @@ net localgroup "Keeprun Users" CONTOSO\jdoe /add
 
 Group membership applies at their next sign-in.
 
-To take access away, remove them from the group and then replace the token. Removing someone from
-the group alone is not enough: they may have read the token already, and it does not change on its
-own. From an Administrator terminal:
+To take access away, remove them from the group and then replace the token. The pipe refuses them
+from their next sign-in. The token is for the port: they may have read it already, and it does not
+change on its own. From an Administrator terminal:
 
 ```powershell
 net localgroup "Keeprun Users" CONTOSO\jdoe /delete
 & "C:\Program Files\Keeprun\keeprun-agent.exe" rotate-token
 ```
 
-`rotate-token` restarts the agent. Other users then restart the desktop app to read the new token.
+`rotate-token` restarts the agent. The desktop app and CLI reconnect on their own. Scripts that use
+the port read the new token.
 
 ## The data folder
 

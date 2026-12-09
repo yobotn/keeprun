@@ -2,6 +2,8 @@
 
 pub mod agent_note;
 pub mod build;
+#[cfg(windows)]
+pub mod client;
 pub mod config;
 pub mod detect;
 pub mod git;

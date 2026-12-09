@@ -3,13 +3,13 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
+use keeprun_core::client::{AgentError, Method, StatusCode};
 use keeprun_core::detect;
 use keeprun_core::model::{
-    looks_secret, parse_dotenv, ApiError, AppState, AppView, Event, Health, IssueReport, LogLine,
-    NewApp, RestartPolicy, RunPhase, RunTask, Stream, TaskSpec, UpdateApp,
+    looks_secret, parse_dotenv, AppState, AppView, Event, Health, IssueReport, LogLine, NewApp,
+    RestartPolicy, RunPhase, RunTask, Stream, TaskSpec, UpdateApp,
 };
 use keeprun_core::{ports, update, Env, Settings};
-use reqwest::{Method, StatusCode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use tokio_tungstenite::tungstenite::Message;
@@ -402,20 +402,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The agent, over its named pipe. Windows checks the account; no token is read or sent.
 struct Client {
-    http: reqwest::Client,
     settings: Settings,
-    token: String,
 }
 
 impl Client {
     fn new(settings: Settings) -> Result<Self> {
-        let token = keeprun_core::token::read(&settings.token_path())?;
-        Ok(Client {
-            http: reqwest::Client::new(),
-            settings,
-            token,
-        })
+        Ok(Client { settings })
     }
 
     async fn call<T: serde::de::DeserializeOwned>(
@@ -424,28 +418,18 @@ impl Client {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<Option<T>> {
-        let url = format!("{}{}", self.settings.base_url(), path);
-        let mut req = self.http.request(method, &url).bearer_auth(&self.token);
-        if let Some(b) = body {
-            req = req.json(b);
-        }
-        let res = req.send().await.map_err(|_| self.unreachable())?;
-        let status = res.status();
-        if status == StatusCode::NO_CONTENT {
+        let body = body.map(serde_json::to_vec).transpose()?;
+        let res = keeprun_core::client::request(&self.settings, method, path, body)
+            .await
+            .map_err(|e| self.agent_error(e))?;
+        if res.status == StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        if !status.is_success() {
-            let msg = res
-                .json::<ApiError>()
-                .await
-                .map(|e| e.error)
-                .unwrap_or_else(|_| status.to_string());
-            bail!("{msg}");
+        if !res.status.is_success() {
+            bail!("{}", res.error());
         }
         Ok(Some(
-            res.json()
-                .await
-                .context("Unexpected response from the agent")?,
+            serde_json::from_slice(&res.body).context("Unexpected response from the agent")?,
         ))
     }
 
@@ -500,11 +484,34 @@ impl Client {
     }
 
     fn unreachable(&self) -> anyhow::Error {
-        anyhow::anyhow!(
-            "Cannot reach the {} agent at {}. Start it with `keeprun-agent run` or start the service.",
-            self.settings.env,
-            self.settings.base_url()
-        )
+        self.agent_error(AgentError::NotRunning)
+    }
+
+    fn agent_error(&self, e: AgentError) -> anyhow::Error {
+        match e {
+            AgentError::NotRunning => anyhow::anyhow!(
+                "Cannot reach the {} agent. Start it with `keeprun-agent run` or start the service.",
+                self.settings.env
+            ),
+            e => anyhow::anyhow!("{e}"),
+        }
+    }
+
+    /// The live log stream of an app.
+    async fn logs(
+        &self,
+        app: &str,
+    ) -> Result<tokio_tungstenite::WebSocketStream<tokio::net::windows::named_pipe::NamedPipeClient>>
+    {
+        keeprun_core::client::websocket(&self.settings, &format!("/apps/{}/logs", enc(app)))
+            .await
+            .map_err(|e| match e {
+                Ok(s) if s == StatusCode::NOT_FOUND => {
+                    anyhow::anyhow!("No app with id \"{app}\". Run `keeprun list` to see app ids.")
+                }
+                Ok(s) => anyhow::anyhow!("The agent refused the log stream: {s}"),
+                Err(e) => self.agent_error(e),
+            })
     }
 }
 
@@ -829,16 +836,13 @@ async fn run() -> Result<()> {
                     Err(_) => {}
                 }
             }
-            let url = format!("{}/health", settings.base_url());
             println!("Environment  {}", settings.env);
-            println!("Agent URL    {}", settings.base_url());
+            println!("Agent pipe   {}", settings.pipe_name());
+            println!("Script URL   {}", settings.base_url());
             println!("Data folder  {}", settings.data_dir.display());
-            match reqwest::get(&url).await {
-                Ok(r) => {
-                    let h: Health = r.json().await?;
-                    println!("Agent        running (v{}, env {})", h.version, h.env);
-                }
-                Err(_) => println!("Agent        not reachable"),
+            match keeprun_core::client::get::<Health>(&settings, "/health").await {
+                Ok(h) => println!("Agent        running (v{}, env {})", h.version, h.env),
+                Err(e) => println!("Agent        not reachable: {e}"),
             }
             return Ok(());
         }
@@ -1494,21 +1498,7 @@ async fn run() -> Result<()> {
                 lines.iter().for_each(print_line);
                 return Ok(());
             }
-            let url = format!(
-                "ws://{}:{}/apps/{}/logs?token={}",
-                c.settings.host, c.settings.port, app, c.token
-            );
-            let (mut ws, _) =
-                tokio_tungstenite::connect_async(&url)
-                    .await
-                    .map_err(|e| match e {
-                        tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 404 => {
-                            anyhow::anyhow!(
-                                "No app with id \"{app}\". Run `keeprun list` to see app ids."
-                            )
-                        }
-                        _ => c.unreachable(),
-                    })?;
+            let mut ws = c.logs(&app).await?;
             // The agent sends its buffer first. Show only the last `tail` lines of it.
             let mut history = Vec::new();
             loop {
@@ -1637,18 +1627,7 @@ async fn run_task(c: &Client, app: &str, body: &RunTask, no_wait: bool) -> Resul
         return Ok(0);
     }
     // Connect first so no output is missed, then skip the history the agent sends.
-    let url = format!(
-        "ws://{}:{}/apps/{}/logs?token={}",
-        c.settings.host, c.settings.port, app, c.token
-    );
-    let (mut ws, _) = tokio_tungstenite::connect_async(&url)
-        .await
-        .map_err(|e| match e {
-            tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 404 => {
-                anyhow::anyhow!("No app with id \"{app}\". Run `keeprun list` to see app ids.")
-            }
-            _ => c.unreachable(),
-        })?;
+    let mut ws = c.logs(app).await?;
     loop {
         tokio::select! {
             msg = ws.next() => if msg.is_none() { return Err(c.unreachable()) },

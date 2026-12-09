@@ -484,6 +484,7 @@ const he: Catalog = {
   "agent.title": "סוכן",
   "agent.environment": "סביבה",
   "agent.address": "כתובת",
+  "agent.scriptUrl": "עבור סקריפטים",
   "agent.dataFolder": "תיקיית נתונים",
   "agent.version": "גרסה",
   "agent.updateTo": "עדכון לגרסה {version}",
@@ -513,7 +514,8 @@ const he: Catalog = {
   "update.install": "התקנה והפעלה מחדש",
 
   // Errors raised in the UI
-  "error.noToken": "אין אסימון לסוכן.",
+  "error.denied": "לחשבון Windows שלך אין הרשאה להשתמש בסוכן Keeprun. בקש ממנהל להוסיף אותך לקבוצה Keeprun Users, ואז התנתק והתחבר מחדש.",
+  "error.notAgent": "תוכנה אחרת מתחזה לסוכן Keeprun, ולכן Keeprun לא התחבר. הפעל מחדש את השירות Keeprun Agent.",
   "error.unreachableDev": "אין גישה לסוכן הפיתוח בכתובת {url}. הפעילו אותו עם \"npm run dev:agent\".",
   "error.unreachableProd": "אין גישה לשירות Keeprun בכתובת {url}. הפעילו את השירות \"Keeprun Agent\" ב-services.msc.",
 };

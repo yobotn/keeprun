@@ -63,7 +63,7 @@ pub fn owner(path: &Path) -> Result<String> {
     text.with_context(|| format!("Cannot read the owner of {}", path.display()))
 }
 
-fn sid_string(sid: PSID) -> Result<String> {
+pub fn sid_string(sid: PSID) -> Result<String> {
     let mut text = PWSTR::null();
     // SAFETY: sid is valid for the lifetime of its descriptor; text is freed with LocalFree.
     unsafe {
@@ -317,6 +317,50 @@ pub fn secure_data_dir(dir: &Path, readers: &[&str], own_folder: bool) -> Result
         grant_read(dir, who)?;
     }
     Ok(removed)
+}
+
+/// The SIDs that `path`'s access list allows anything: who may read the token file.
+pub fn allowed_sids(path: &Path) -> Result<Vec<String>> {
+    use windows::Win32::Security::{GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER};
+    let name = HSTRING::from(path.as_os_str());
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: as in writable_by_everyone: ACEs are read within AceCount, sd freed at the end.
+    unsafe {
+        let err = GetNamedSecurityInfoW(
+            PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            &mut sd,
+        );
+        if err.is_err() || dacl.is_null() {
+            let _ = LocalFree(Some(HLOCAL(sd.0)));
+            bail!("Cannot read who may open {}: {err:?}", path.display());
+        }
+        let mut out = vec![];
+        for i in 0..(*dacl).AceCount as u32 {
+            let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+            if GetAce(dacl, i, &mut ace).is_err() {
+                continue;
+            }
+            if (*(ace as *const ACE_HEADER)).AceType != 0 {
+                continue;
+            }
+            let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
+            let sid = PSID(&allowed.SidStart as *const u32 as *mut _);
+            if let Ok(s) = sid_string(sid) {
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        Ok(out)
+    }
 }
 
 /// Groups that hold every signed-in user: Everyone, Authenticated Users, Users, Interactive.

@@ -2,8 +2,10 @@
 
 | Topic | Design |
 |---|---|
-| Network exposure | The API binds to 127.0.0.1 only. Remote management is planned for v2 with TLS and AD / Entra ID. |
-| Authentication | 256-bit random token in `agent.token`. Compared in constant time. |
+| Network exposure | The API is served on the named pipe `\\.\pipe\keeprun`, which refuses remote clients, and on 127.0.0.1. Remote management is planned for v2 with TLS and AD / Entra ID. |
+| Desktop app, CLI and MCP | They use the pipe and never read the token. Windows checks the caller's account against the pipe's access list: SYSTEM, Administrators, **Keeprun Users** and the installing user, the same accounts that can read the token. Groups of all users are never admitted. Clients only get read and write access, not the right to create pipe instances. |
+| Impostor agents | The agent creates the first pipe instance, so it never shares the name. Clients check that the pipe is owned by SYSTEM or Administrators before sending anything, so a program a user starts while the service is stopped cannot pose as the agent. A program holding the name does not stop the agent: apps keep running and the agent takes the pipe once it is free. A `Global\` mutex, which standard users cannot create, keeps a second agent from starting. |
+| Authentication on the port | 256-bit random token in `agent.token`, for scripts. Compared in constant time. |
 | Token access | File ACL: SYSTEM, Administrators, the **Keeprun Users** group and the installing user. Inheritance is removed. `keeprun-agent rotate-token` replaces it. |
 | Data folder | `C:\ProgramData\Keeprun` is owned by Administrators, with no access inherited from ProgramData. At every start, the agent removes links and anything another user owns. |
 | Browser access | CORS allows only the Tauri app origins (plus the Vite dev server in dev). A web page cannot call the API, and it cannot read the token anyway. |
@@ -16,5 +18,6 @@
 - **Per-app "Run as" account.** It needs stored passwords or gMSA support and
   `CreateProcessAsUser`, which deserve their own design and review. Until then, run apps that
   need fewer rights through a wrapper they already support, or host them on a dedicated VM.
-- **Audit log of who did what.** Events record what happened to an app, not which user caused
-  it, because all local clients share one token. Planned with per-user auth in v2.
+- **Per-app audit trail.** `agent.log` names the Windows account behind every change made over
+  the pipe (`user=CONTOSO\jdoe`). Changes made over the port are logged as `token holder`, as
+  every script shares the token. Showing the account in each app's Events tab is planned.

@@ -30,7 +30,8 @@ Later wins:
 | `KEEPRUN_ENV` | `dev` or `prod` |
 | `KEEPRUN_CONFIG` | Path to a config file |
 | `KEEPRUN_HOST` | Bind address. Keep `127.0.0.1`: the API is local only. |
-| `KEEPRUN_PORT` | API port |
+| `KEEPRUN_PORT` | API port, for scripts |
+| `KEEPRUN_PIPE` | Pipe name for the desktop app, CLI and MCP, e.g. for a second dev agent (default `keeprun`, dev `keeprun-dev`) |
 | `KEEPRUN_DATA_DIR` | Database, token and logs |
 | `KEEPRUN_LOG` | Agent log filter, e.g. `keeprun=debug` |
 | `KEEPRUN_STOP_TIMEOUT_MS` | Wait after Ctrl+Break before ending the process tree |

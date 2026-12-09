@@ -1,12 +1,20 @@
 # Troubleshooting
 
-**"Cannot reach the Keeprun service at http://127.0.0.1:7171."**
+**"Cannot reach the Keeprun service at \\.\pipe\keeprun."**
 Start **Keeprun Agent** in `services.msc`, or run `net start KeeprunAgent` as Administrator.
 If it stops right away, read `C:\ProgramData\Keeprun\agent.log`.
 
+**"Your Windows account may not use the Keeprun agent."**
+An Administrator runs `net localgroup "Keeprun Users" <you> /add`. Sign out and in again.
+
+**"Another program is posing as the Keeprun agent."**
+A program other than the service created the pipe `\\.\pipe\keeprun`, so Keeprun did not
+connect. Restart **Keeprun Agent**. If the message stays, `agent.log` says the pipe is held:
+find the program with Sysinternals `handle -a \pipe\keeprun` and end it.
+
 **"Cannot read the agent token at C:\ProgramData\Keeprun\agent.token."**
-Your account is not allowed to use Keeprun. An Administrator runs
-`net localgroup "Keeprun Users" <you> /add`. Sign out and in again.
+A script that uses the port needs the token. Run it as a member of Keeprun Users or as
+Administrator.
 
 **"Port 3000 is in use by node.exe (PID 4120)."**
 Another process holds the port set in `PORT`. Stop it (`taskkill /PID 4120`) or change `PORT`

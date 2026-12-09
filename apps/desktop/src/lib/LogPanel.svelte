@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowDown, Copy, Eraser, Pause, Play, Search } from "@lucide/svelte";
-  import { api, config, formatTime, isErrorLine, type LogLine } from "./api";
+  import { api, config, formatTime, isErrorLine, type LogLine, type LogFeed } from "./api";
   import { locale, t } from "./i18n/index.svelte";
   import SourceText from "./SourceText.svelte";
 
@@ -85,7 +85,7 @@
     const id = currentId;
     lines = [];
     pending = [];
-    let ws: WebSocket | null = null;
+    let ws: LogFeed | null = null;
     let closed = false;
     held = 0;
     replay = false;

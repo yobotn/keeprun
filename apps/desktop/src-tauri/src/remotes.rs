@@ -206,10 +206,6 @@ fn folders(apps: &[AppView]) -> Vec<(String, String)> {
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .build()
-            .unwrap_or_default();
         tokio::time::sleep(FIRST).await;
         let mut last: Option<Instant> = None;
         let mut auto_last: Option<Instant> = None;
@@ -219,7 +215,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
             let due = minutes > 0
                 && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(minutes as u64 * 60));
             let auto_due = auto_last.is_none_or(|t| t.elapsed() >= AUTO_CHECK);
-            if let Some(apps) = crate::tray::list_apps(&http).await {
+            if let Some(apps) = crate::tray::list_apps().await {
                 let automatic: Vec<AppView> = apps
                     .iter()
                     .filter(|a| a.spec.auto_update.is_some())

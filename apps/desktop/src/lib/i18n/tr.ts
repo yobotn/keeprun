@@ -473,6 +473,7 @@ const tr: Catalog = {
   "agent.title": "Aracı",
   "agent.environment": "Ortam",
   "agent.address": "Adres",
+  "agent.scriptUrl": "Betikler için",
   "agent.dataFolder": "Veri klasörü",
   "agent.version": "Sürüm",
   "agent.updateTo": "{version} sürümüne güncelle",
@@ -502,7 +503,8 @@ const tr: Catalog = {
   "update.install": "Yükle ve yeniden başlat",
 
   // Errors raised in the UI
-  "error.noToken": "Aracı belirteci yok.",
+  "error.denied": "Windows hesabınız Keeprun aracısını kullanamaz. Bir yöneticiden sizi Keeprun Users grubuna eklemesini isteyin, ardından oturumu kapatıp yeniden açın.",
+  "error.notAgent": "Başka bir program Keeprun aracısı gibi davranıyor, bu yüzden Keeprun bağlanmadı. Keeprun Agent hizmetini yeniden başlatın.",
   "error.unreachableDev": "{url} adresindeki geliştirme aracısına ulaşılamıyor. \"npm run dev:agent\" ile başlatın.",
   "error.unreachableProd":
     "{url} adresindeki Keeprun hizmetine ulaşılamıyor. services.msc içinde \"Keeprun Agent\" hizmetini başlatın.",
