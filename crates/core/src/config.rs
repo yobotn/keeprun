@@ -103,6 +103,13 @@ fn program_data() -> PathBuf {
 }
 
 impl Settings {
+    /// The prod folder that holds `config.toml`, before the config can move `data_dir`.
+    pub fn prod_home() -> PathBuf {
+        var("KEEPRUN_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| program_data().join("Keeprun"))
+    }
+
     pub fn defaults(env: Env) -> Self {
         match env {
             Env::Dev => Settings {
@@ -205,10 +212,6 @@ impl Settings {
 
     pub fn token_path(&self) -> PathBuf {
         self.data_dir.join("agent.token")
-    }
-
-    pub fn apps_path(&self) -> PathBuf {
-        self.data_dir.join("apps.json")
     }
 
     pub fn logs_dir(&self) -> PathBuf {

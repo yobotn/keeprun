@@ -356,6 +356,8 @@ export interface Detection {
   /** `.env` and `.env.*` files in the folder. `.env` first, templates last. */
   env_files: EnvFile[];
   warnings: string[];
+  /** The project file whose settings were used: "keeprun.json" or "package.json". */
+  source: string | null;
 }
 
 export interface EnvFile {
@@ -452,6 +454,16 @@ export const api = {
 
 export const desktop = {
   detect: (path: string) => invoke<Detection>("detect", { path }),
+  /** Whether text is a Git remote URL (https, ssh, git@) rather than a folder. */
+  isGitUrl: (text: string) => invoke<boolean>("is_git_url", { text }),
+  /** The folder new clones go in. Shared with `keeprun clone-dir`. */
+  cloneDir: () => invoke<string>("clone_dir"),
+  /** Save the clone folder, "" for the default. Returns the folder now used. */
+  setCloneDir: (dir: string) => invoke<string>("set_clone_dir", { dir }),
+  /** `<clone folder>\<repo name>` for a URL, or null when no name can be read from it. */
+  cloneDest: (url: string) => invoke<string | null>("clone_dest", { url }),
+  /** Clone a repository. Rejects with Git's own message. Returns the folder. */
+  cloneRepo: (url: string, dest: string, branch: string | null) => invoke<string>("clone_repo", { url, dest, branch }),
   readEnvFile: (path: string) => invoke<Record<string, string>>("read_env_file", { path }),
   looksSecret: (key: string) => invoke<boolean>("looks_secret", { key }),
   /** Change the agent port. In prod, Windows asks for administrator approval. */
@@ -461,7 +473,7 @@ export const desktop = {
   setTrayText: (text: TrayText) => invoke<void>("set_tray_text", { text }),
   /** Ids of apps whose errors wait while a coding agent still works in their folder. */
   agentWaiting: () => invoke<string[]>("agent_waiting"),
-  /** Open a source file from app output at a line. Rejects with `not-found` or `no-editor`. */
+  /** Open a source file from app output at a line. Rejects with `not-found`, `not-local` or `no-editor`. */
   openInEditor: (cwd: string, path: string, line: number, col: number | undefined, editor: string) =>
     invoke<void>("open_in_editor", { cwd, path, line, col: col ?? null, editor }),
   /** CLAUDE.md or AGENTS.md in the app folder when it tells coding agents to use Keeprun. */

@@ -1,16 +1,36 @@
 <script lang="ts">
-  import { X } from "@lucide/svelte";
+  import { FolderOpen, X } from "@lucide/svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { languages, locale, setLocale, systemLang, t } from "./i18n/index.svelte";
   import { applyTheme, theme, type Theme } from "./theme.svelte";
   import { fetchIntervals, prefs, setEditor, setFetchMinutes, setGitNotify, setTray, type Editor } from "./prefs.svelte";
-  import { formatMinutes } from "./api";
+  import { desktop, formatMinutes } from "./api";
 
   let { onclose }: { onclose: () => void } = $props();
   let dialog: HTMLDialogElement;
 
+  /** Parent folder for apps cloned from Git. Saved in a file the CLI reads too. */
+  let cloneDir = $state("");
+  let cloneError = $state("");
+
   $effect(() => {
     dialog.showModal();
+    desktop.cloneDir().then((d) => (cloneDir = d)).catch(() => {});
   });
+
+  async function saveCloneDir(dir: string) {
+    cloneError = "";
+    try {
+      cloneDir = await desktop.setCloneDir(dir);
+    } catch (e) {
+      cloneError = String(e);
+    }
+  }
+
+  async function pickCloneDir() {
+    const dir = await open({ directory: true, multiple: false, defaultPath: cloneDir || undefined, title: t("common.chooseFolder") });
+    if (typeof dir === "string") await saveCloneDir(dir);
+  }
 
   const themes: [Theme, "prefs.themeSystem" | "prefs.themeLight" | "prefs.themeDark"][] = [
     ["system", "prefs.themeSystem"],
@@ -61,6 +81,22 @@
         <option value="default">{t("prefs.editorDefault")}</option>
       </select>
       <p class="hint mt-1">{t("prefs.editorHint")}</p>
+    </div>
+
+    <div>
+      <label class="label" for="p-clone">{t("prefs.cloneDir")}</label>
+      <div class="flex gap-2">
+        <input
+          id="p-clone"
+          class="input font-mono"
+          bind:value={cloneDir}
+          spellcheck="false"
+          onchange={(e) => saveCloneDir(e.currentTarget.value)}
+        />
+        <button type="button" class="btn" onclick={pickCloneDir}><FolderOpen size={14} /> {t("common.browse")}</button>
+      </div>
+      {#if cloneError}<p class="alert mt-1" role="alert">{cloneError}</p>{/if}
+      <p class="hint mt-1">{t("prefs.cloneDirHint")}</p>
     </div>
 
     <div>

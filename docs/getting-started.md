@@ -14,7 +14,11 @@ For silent installs, see [deployment.md](deployment.md).
 ## Add your first app
 
 1. Open Keeprun and click **Add app** (Ctrl+N).
-2. Pick the app folder. Keeprun detects the stack:
+2. Pick the app folder, or paste a Git URL (https or `git@`). For a URL, Keeprun shows where it
+   will clone to (`<clone folder>\<repo name>`, the clone folder is set in Preferences) and an
+   optional branch, clones with this computer's Git credentials, and then detects the clone. A
+   project with a `keeprun.json` (see [Project settings file](cli.md#project-settings-file)) gets
+   its own run command, tasks and port. Otherwise Keeprun detects the stack:
    - **Node.js**: scripts from `package.json`, package manager from the lock file (npm, pnpm,
      yarn, bun). `start` is suggested before `dev`.
    - **.NET**: a published `.exe` or `.dll` if one exists, otherwise `dotnet run -c Release`.

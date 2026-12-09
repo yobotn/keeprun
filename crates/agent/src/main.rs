@@ -7,6 +7,7 @@
 //! `keeprun-agent set-port`   Change the API port and restart the service.
 //! `keeprun-agent service`    Entry point used by the Service Control Manager.
 
+mod acl;
 mod api;
 mod copies;
 mod db;
@@ -45,8 +46,11 @@ enum Cmd {
         #[arg(long)]
         no_start: bool,
         /// User (DOMAIN\name) who may use the desktop app. Defaults to the current user.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "no_grant")]
         grant_user: Option<String>,
+        /// Grant no user access: used by an MSI repair, which a standard user can start.
+        #[arg(long)]
+        no_grant: bool,
         /// API port. Saved to the config file. Empty keeps the current port.
         #[arg(long)]
         port: Option<String>,
@@ -60,6 +64,9 @@ enum Cmd {
         #[arg(long, hide = true)]
         report: Option<std::path::PathBuf>,
     },
+    /// Replace the API token and restart the service, so anyone who read the old one loses
+    /// access. Run after removing a user from Keeprun Users. Run from an Administrator terminal.
+    RotateToken,
     /// Stop and remove the Windows service.
     Uninstall,
     /// Print the effective settings and where they came from.
@@ -88,6 +95,7 @@ fn main() -> Result<()> {
         Cmd::Install {
             no_start,
             grant_user,
+            no_grant,
             port,
         } => {
             let port = match port.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
@@ -97,7 +105,15 @@ fn main() -> Result<()> {
                 None => None,
             };
             let grant_user = grant_user.filter(|u| !u.trim().is_empty());
-            service::install(&settings, !no_start, grant_user.as_deref(), port)
+            let grant = if no_grant {
+                service::Grant::Nobody
+            } else {
+                match grant_user {
+                    Some(u) => service::Grant::User(u),
+                    None => service::Grant::CurrentUser,
+                }
+            };
+            service::install(&settings, !no_start, grant, port)
         }
         Cmd::SetPort { port, report } => {
             let result = port::set_port(&settings, port);
@@ -110,6 +126,7 @@ fn main() -> Result<()> {
             }
             result
         }
+        Cmd::RotateToken => service::rotate_token(&settings),
         Cmd::Uninstall => service::uninstall(&settings),
         Cmd::Config => {
             println!("{}", serde_json::to_string_pretty(&settings)?);

@@ -132,6 +132,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "Eerste gevonden editor (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "Standaard-app voor het bestandstype",
   "prefs.editorHint": "Bestandspaden in logs en fouten zijn links. Klik erop om het bestand op die regel te openen.",
+  "prefs.cloneDir": "Map voor apps die uit Git zijn gekloond",
+  "prefs.cloneDirHint": "Elke kloon komt in een map met de naam van de repository. keeprun add gebruikt deze ook.",
   "prefs.tray": "Keeprun in het systeemvak houden",
   "prefs.trayHint":
     "Als u het venster sluit, blijft Keeprun in het systeemvak. Het pictogram toont de status van de apps: groen als alles in orde is, geel terwijl apps starten of stoppen, oranje terwijl een app crasht en opnieuw start, rood als een app is mislukt of de agent niet bereikbaar is.",
@@ -328,6 +330,7 @@ const catalog: Catalog = {
   "logs.openFile": "Openen in de editor op regel {line}",
   "logs.fileNotFound": "{path} is niet gevonden. Het bestand is misschien verplaatst of verwijderd sinds het werd getoond.",
   "logs.noEditor": "De editor die in Voorkeuren is gekozen, is niet geïnstalleerd. Kies daar een andere.",
+  "logs.notLocal": "Keeprun opent alleen bestanden op deze computer, niet op een netwerkshare: {path}",
   "logs.cannotOpenFile": "Kan {path} niet openen: {error}",
   "logs.noMatch": "Geen overeenkomende regels.",
   "logs.noOutput": "Nog geen uitvoer.",
@@ -434,7 +437,14 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "App toevoegen",
-  "add.folder": "Map",
+  "add.source": "Map of Git-URL",
+  "add.cloneTo": "Klonen naar",
+  "add.branch": "Branch",
+  "add.branchDefault": "Standaardbranch",
+  "add.clone": "Klonen",
+  "add.cloning": "Bezig met klonen",
+  "add.cloneHint": "Gebruikt de Git-aanmelding van deze computer. Daarna herkent Keeprun de kloon zoals elke map.",
+  "add.fromProjectFile": "Startopdracht en taken komen uit {file}.",
   "add.detected": "{kind} gedetecteerd.",
   "add.detectedPort": "{kind} gedetecteerd, poort {port}.",
   "add.kindCustom": "Aangepast",
@@ -456,7 +466,7 @@ const catalog: Catalog = {
   "add.envTemplate": "Sjabloon",
   "add.envHint": "Wordt bij elke start van de app gelezen. Bewerk het bestand en start opnieuw om toe te passen.",
   "add.startNow": "Nu starten",
-  "add.chooseFolder": "Kies de map met de app.",
+  "add.chooseSource": "Kies een map of plak een Git-URL.",
   "add.saveAndStart": "Opslaan en starten",
 
   // Agent dialog

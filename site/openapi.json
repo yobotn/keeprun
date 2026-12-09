@@ -327,7 +327,7 @@
         "required": ["name", "cwd", "command"],
         "properties": {
           "name": { "type": "string", "examples": ["HR Portal"] },
-          "cwd": { "type": "string", "description": "App folder.", "examples": ["D:\\apps\\hr-portal"] },
+          "cwd": { "type": "string", "description": "App folder.", "examples": ["C:\\Users\\me\\apps\\hr-portal"] },
           "command": { "type": "string", "description": "Command line, run through cmd.exe /d /s /c.", "examples": ["npm run start"] },
           "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables. Set PORT for the port the app listens on." },
           "secrets": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "Keys in env whose values are secret. Encrypted with DPAPI and masked." },

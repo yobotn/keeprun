@@ -6,7 +6,7 @@ machine-readable output.
 `kr` is the short name: installed Keeprun puts `kr.exe` next to `keeprun.exe`. In an app's
 folder, or a folder inside it, commands that take an app need no app name, and words such as
 "the app" are skipped, so `kr restart`, `kr restart the app` and `keeprun restart hr-portal` do
-the same thing from `D:\apps\hr-portal`.
+the same thing from `C:\Users\me\apps\hr-portal`.
 
 ```text
 keeprun status [app]                   The app here: state, URL, errors, and whether its
@@ -23,6 +23,11 @@ keeprun add [name] [--cwd <folder>]    Add an app. Without a command, the best d
     [--port n|auto]                    Sets PORT. auto picks a free port on every start.
                                        Defaults to the detected port.
     [-- <command line>]
+keeprun add <git url> [name]           Clone the repository, then add it as above. Git uses
+    [--dir <folder>] [--branch <b>]    this computer's credentials and may prompt. The clone
+                                       goes to <clone folder>\<repo name> unless --dir is given.
+keeprun clone-dir [folder|default]     Show or set the clone folder (default %USERPROFILE%\apps).
+                                       The desktop app's Preferences set the same folder.
 
 keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [--watch-errors false]
                   [--autostart true|false] [--tags a,b] [--port n|auto, 0 removes it]
@@ -47,6 +52,9 @@ keeprun tasks <app> --add <name> -- <command>
 keeprun tasks <app> --rm <name>
 keeprun run <app> <task>               Run a saved task. Shows output, exits with its exit code.
 keeprun run <app> -- <command line>    Run a command once in the app folder with the app env
+kr <task>                              Run a saved task of the app in the current folder.
+                                       Built-in commands win: a task named update runs only
+                                       with kr run update.
 keeprun logs <app> [-n 200] [-f]       Recent lines, -f to follow
 keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward its Git
     [--no-migrate]                     branch, then run its install task when dependencies
@@ -66,8 +74,10 @@ keeprun rm <app>                       Remove a stopped app
 Examples:
 
 ```powershell
-keeprun add --cwd D:\apps\hr-portal --tag finance --start
-keeprun add reports --cwd D:\apps\reports -e PORT=8080 -- python -m uvicorn main:app --port 8080
+keeprun add --cwd C:\Users\me\apps\hr-portal --tag finance --start
+keeprun add reports --cwd C:\Users\me\apps\reports -e PORT=8080 -- python -m uvicorn main:app --port 8080
+keeprun add https://github.com/acme/hr-portal.git --branch main --start
+keeprun add git@github.com:acme/api.git api --dir C:\Users\me\apps\api
 keeprun env hr-portal -e DB_PASSWORD=... --secret
 keeprun logs hr-portal -f
 keeprun run hr-portal db:migrate
@@ -75,6 +85,27 @@ kr restart                                  # the app in the current folder
 kr migrate                                  # migrate, then restart
 keeprun list --json | ConvertFrom-Json | Where-Object state -eq failed
 ```
+
+## Project settings file
+
+A project can tell Keeprun how to run it, so detection does not guess. Put `keeprun.json` in the
+project root, or a `"keeprun"` key in `package.json`:
+
+```json
+{ "run": "start.cmd", "tasks": { "update": "start.cmd update", "setup": "start.cmd setup" }, "port": 3000 }
+```
+
+| Field | Meaning |
+|---|---|
+| `run` | The command that starts the app. It is offered first. The detected commands stay as alternatives. |
+| `tasks` | Task name to command. When present, these are the app's tasks instead of the detected ones. |
+| `port` | The port the app listens on. Sets PORT, unless the linked env file sets PORT: the file wins, so editing it there takes effect. |
+
+All fields are optional. `keeprun.json` wins over the `package.json` key, and the Add dialog says
+when both exist. A file that does not parse is reported and ignored. A command whose first word is
+a file in the project folder (`start.cmd`) is kept as written, any other is resolved to a full path
+on PATH, as detected commands are. Tasks run only on demand: Keeprun never runs a task named
+`update` on a timer. The file is read when the app is added, from a folder or a fresh clone.
 
 ## Tasks
 

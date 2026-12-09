@@ -133,6 +133,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "처음 찾은 편집기 (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "파일 형식의 기본 앱",
   "prefs.editorHint": "로그와 오류의 파일 경로는 링크입니다. 클릭하면 해당 줄에서 파일이 열립니다.",
+  "prefs.cloneDir": "Git에서 복제한 앱 폴더",
+  "prefs.cloneDirHint": "각 복제본은 저장소 이름의 폴더에 들어갑니다. keeprun add도 이 폴더를 사용합니다.",
   "prefs.tray": "알림 영역에 Keeprun 유지",
   "prefs.trayHint":
     "창을 닫아도 Keeprun이 알림 영역에 남아 있습니다. 아이콘 색으로 앱 상태를 알 수 있습니다. 녹색은 정상, 노란색은 앱 시작 또는 중지 중, 주황색은 앱이 비정상 종료되어 다시 시작하는 중, 빨간색은 앱이 실패했거나 에이전트에 연결할 수 없는 상태입니다.",
@@ -326,6 +328,7 @@ const catalog: Catalog = {
   "logs.openFile": "편집기에서 {line}번째 줄 열기",
   "logs.fileNotFound": "{path}을(를) 찾을 수 없습니다. 출력된 후 이동되었거나 삭제되었을 수 있습니다.",
   "logs.noEditor": "환경설정에서 선택한 편집기가 설치되어 있지 않습니다. 다른 편집기를 선택하세요.",
+  "logs.notLocal": "Keeprun은 이 컴퓨터의 파일만 열며 네트워크 공유의 파일은 열지 않습니다: {path}",
   "logs.cannotOpenFile": "{path}을(를) 열 수 없습니다: {error}",
   "logs.noMatch": "일치하는 줄이 없습니다.",
   "logs.noOutput": "아직 출력이 없습니다.",
@@ -431,7 +434,14 @@ const catalog: Catalog = {
 
   // 앱 추가 대화 상자
   "add.title": "앱 추가",
-  "add.folder": "폴더",
+  "add.source": "폴더 또는 Git URL",
+  "add.cloneTo": "복제 위치",
+  "add.branch": "브랜치",
+  "add.branchDefault": "기본 브랜치",
+  "add.clone": "복제",
+  "add.cloning": "복제 중",
+  "add.cloneHint": "이 컴퓨터의 Git 로그인을 사용합니다. 그런 다음 Keeprun이 복제본을 일반 폴더처럼 감지합니다.",
+  "add.fromProjectFile": "실행 명령과 작업은 {file}에서 가져옵니다.",
   "add.detected": "{kind} 감지됨.",
   "add.detectedPort": "{kind} 감지됨, 포트 {port}.",
   "add.kindCustom": "사용자 지정",
@@ -451,7 +461,7 @@ const catalog: Catalog = {
   "add.envTemplate": "템플릿",
   "add.envHint": "앱이 시작될 때마다 읽습니다. 파일을 수정한 뒤 다시 시작하면 적용됩니다.",
   "add.startNow": "지금 시작",
-  "add.chooseFolder": "앱이 들어 있는 폴더를 선택하세요.",
+  "add.chooseSource": "폴더를 선택하거나 Git URL을 붙여 넣으세요.",
   "add.saveAndStart": "저장 후 시작",
 
   // 에이전트 대화 상자

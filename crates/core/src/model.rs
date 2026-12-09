@@ -669,7 +669,9 @@ pub fn parse_dotenv(text: &str) -> Result<BTreeMap<String, String>, String> {
         }
         let line = line.strip_prefix("export ").unwrap_or(line);
         let Some((k, v)) = line.split_once('=') else {
-            return Err(format!("Line {} is not KEY=VALUE: {line}", i + 1));
+            // Never quote the line: it can hold a secret, and this message is logged and
+            // returned by the API.
+            return Err(format!("Line {} is not KEY=VALUE.", i + 1));
         };
         let k = k.trim();
         if k.is_empty()
@@ -677,7 +679,10 @@ pub fn parse_dotenv(text: &str) -> Result<BTreeMap<String, String>, String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
         {
-            return Err(format!("Line {} has an invalid key: {k}", i + 1));
+            return Err(format!(
+                "Line {} has an invalid key. Use letters, digits, _ . and -.",
+                i + 1
+            ));
         }
         let v = v.trim();
         let v = if v.len() >= 2
@@ -760,6 +765,11 @@ mod tests {
         assert_eq!(env["C"], "1");
         assert_eq!(env["EMPTY"], "");
         assert!(parse_dotenv("nope").is_err());
+        // A malformed line is never quoted back: it may be a pasted secret.
+        let e = parse_dotenv("A=1\nsk_live_SECRET\n").unwrap_err();
+        assert_eq!(e, "Line 2 is not KEY=VALUE.");
+        let e = parse_dotenv("pass word hunter2=x\n").unwrap_err();
+        assert!(!e.contains("hunter2"), "{e}");
     }
 
     #[test]

@@ -4,7 +4,8 @@
 |---|---|
 | Network exposure | The API binds to 127.0.0.1 only. Remote management is planned for v2 with TLS and AD / Entra ID. |
 | Authentication | 256-bit random token in `agent.token`. Compared in constant time. |
-| Token access | File ACL: SYSTEM, Administrators, the **Keeprun Users** group and the installing user. Inheritance is removed. |
+| Token access | File ACL: SYSTEM, Administrators, the **Keeprun Users** group and the installing user. Inheritance is removed. `keeprun-agent rotate-token` replaces it. |
+| Data folder | `C:\ProgramData\Keeprun` is owned by Administrators, with no access inherited from ProgramData. At every start, the agent removes links and anything another user owns. |
 | Browser access | CORS allows only the Tauri app origins (plus the Vite dev server in dev). A web page cannot call the API, and it cannot read the token anyway. |
 | Secrets | Env values marked secret are encrypted with Windows DPAPI under the agent account before they reach the database. The API returns them to authenticated clients so they can be edited. |
 | Process isolation | Each app runs in its own Job Object. Stop or an agent crash ends the whole tree. |

@@ -141,15 +141,6 @@ impl Db {
         Ok(())
     }
 
-    pub fn is_empty(&self) -> Result<bool> {
-        let n: i64 = self
-            .conn
-            .lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM apps", [], |r| r.get(0))?;
-        Ok(n == 0)
-    }
-
     pub fn add_event(&self, app_id: &str, kind: EventKind, message: &str) -> Result<Event> {
         let ts = crate::supervisor::now_ms();
         let conn = self.conn.lock().unwrap();

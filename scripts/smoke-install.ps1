@@ -45,6 +45,9 @@ Check 'Service start type is Automatic' { (Get-Service KeeprunAgent).StartType -
 $token = "$env:ProgramData\Keeprun\agent.token"
 Check 'Token file exists' { Test-Path $token }
 Check 'Token not readable by Everyone or Users' { (Test-Path $token) -and -not ((icacls $token) -match 'Everyone|BUILTIN\\Users') }
+Check 'Data folder closed to other users' { -not ((icacls "$env:ProgramData\Keeprun") -match 'Everyone|BUILTIN\\Users|Authenticated Users|CREATOR OWNER') }
+Check 'Data folder owned by Administrators' { (Get-Acl "$env:ProgramData\Keeprun").Owner -eq 'BUILTIN\Administrators' }
+Check 'Logs not readable by Users' { -not ((icacls "$env:ProgramData\Keeprun\agent.log") -match 'BUILTIN\\Users') }
 Check 'Keeprun Users group exists' { net localgroup 'Keeprun Users' *> $null; $LASTEXITCODE -eq 0 }
 Check 'Update policy written' { (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Keeprun' -ErrorAction Stop).DisableUpdates -eq 1 }
 Check 'Install folder on machine PATH' { ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -contains $dir.TrimEnd('\') }

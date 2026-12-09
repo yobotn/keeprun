@@ -67,7 +67,26 @@ Give someone access:
 net localgroup "Keeprun Users" CONTOSO\jdoe /add
 ```
 
-Group membership applies at their next sign-in. Remove them from the group to revoke access.
+Group membership applies at their next sign-in.
+
+To take access away, remove them from the group and then replace the token. Removing someone from
+the group alone is not enough: they may have read the token already, and it does not change on its
+own. From an Administrator terminal:
+
+```powershell
+net localgroup "Keeprun Users" CONTOSO\jdoe /delete
+& "C:\Program Files\Keeprun\keeprun-agent.exe" rotate-token
+```
+
+`rotate-token` restarts the agent. Other users then restart the desktop app to read the new token.
+
+## The data folder
+
+The agent locks `C:\ProgramData\Keeprun` at install and every time it starts. The folder is owned
+by Administrators. SYSTEM and Administrators have full control. Keeprun Users can read it.
+`config.toml` is readable by every user. Nobody else can create files there. The agent removes any
+link, and any file or folder that another user owns. A `config.toml` set aside this way is renamed
+to `config.toml.untrusted`, and `agent.log` lists what was removed.
 
 ## Configuration
 

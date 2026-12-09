@@ -79,17 +79,31 @@ enum Cmd {
         /// Folder. Defaults to the current folder.
         dir: Option<PathBuf>,
     },
-    /// Add an app. Without a command, the best detected command is used.
+    /// Add an app from a folder, or clone it from a Git URL first. Without a command, the
+    /// project's keeprun.json or the best detected command is used.
     ///
     /// Examples:
-    ///   keeprun add --cwd D:\apps\hr-portal --start
-    ///   keeprun add web --cwd D:\apps\web -e PORT=3001 -- npm run start
+    ///   keeprun add --cwd C:\Users\me\apps\hr-portal --start
+    ///   keeprun add web --cwd C:\Users\me\apps\web -e PORT=3001 -- npm run start
+    ///   keeprun add https://github.com/acme/hr-portal.git --branch main --start
     Add {
-        /// App name. Defaults to the detected name.
+        /// App name, or a Git URL to clone (https or git@). The name defaults to the detected
+        /// name.
+        #[arg(value_name = "NAME | URL")]
         name: Option<String>,
+        /// App name, after a Git URL.
+        #[arg(value_name = "NAME")]
+        url_name: Option<String>,
         /// App folder. Defaults to the current folder.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "dir")]
         cwd: Option<PathBuf>,
+        /// With a Git URL: the folder to clone into. Defaults to <clone folder>\<repo name>.
+        /// Set the clone folder with `keeprun clone-dir` or in the desktop app's Preferences.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// With a Git URL: the branch to check out. Defaults to the remote's default branch.
+        #[arg(long)]
+        branch: Option<String>,
         /// Environment variable as KEY=VALUE. Repeat for more.
         #[arg(short = 'e', long = "set")]
         vars: Vec<String>,
@@ -349,6 +363,19 @@ enum Cmd {
         #[arg(long)]
         no_mcp: bool,
     },
+    /// Show or set the folder where `keeprun add <url>` clones apps. Each clone goes to
+    /// <folder>\<repo name>. Shared with the desktop app's Preferences.
+    ///
+    /// Examples:
+    ///   keeprun clone-dir
+    ///   keeprun clone-dir C:\Users\me\apps
+    CloneDir {
+        /// New folder. "default" goes back to %USERPROFILE%\apps.
+        dir: Option<String>,
+    },
+    /// Run a saved task of the app in the current folder, as `kr run <task>` does.
+    #[command(external_subcommand)]
+    Task(Vec<String>),
     /// Run an MCP server over stdio, so coding agents check status, read logs and restart
     /// apps with typed tools. Tools default to the app in the current folder.
     ///
@@ -358,7 +385,8 @@ enum Cmd {
         /// Only read status, logs, errors and events. No start, stop, restart or migrate.
         #[arg(long)]
         read_only: bool,
-        /// Also allow running saved tasks (build, migrate, test).
+        /// Also allow running saved tasks (build, migrate, test) and adding apps, which runs
+        /// the commands a project's keeprun.json names.
         #[arg(long)]
         allow_tasks: bool,
     },
@@ -756,7 +784,9 @@ fn read_env_file(p: &PathBuf) -> Result<BTreeMap<String, String>> {
 
 #[tokio::main]
 async fn main() {
-    if let Err(e) = run().await {
+    // Boxed: the future of `run` is large, and in debug builds it overflows the main
+    // thread's 1 MB stack.
+    if let Err(e) = Box::pin(run()).await {
         eprintln!("Error: {e:#}");
         std::process::exit(1);
     }
@@ -821,6 +851,9 @@ async fn run() -> Result<()> {
             }
             println!("Type     {:?}", d.kind);
             println!("Name     {}", d.name);
+            if let Some(src) = &d.source {
+                println!("Settings {src}");
+            }
             if let Some(p) = d.port {
                 println!("Port     {p}");
             }
@@ -853,12 +886,54 @@ async fn run() -> Result<()> {
             }
             return Ok(());
         }
+        Cmd::CloneDir { dir } => {
+            let mut user = keeprun_core::user::UserSettings::load();
+            if let Some(dir) = dir {
+                user.clone_dir = if dir.trim().eq_ignore_ascii_case("default") {
+                    None
+                } else {
+                    let p = std::path::absolute(dir.trim())?;
+                    if p.is_file() {
+                        bail!("{} is a file. Give a folder.", p.display());
+                    }
+                    Some(p)
+                };
+                user.save().map_err(anyhow::Error::msg)?;
+            }
+            println!("{}", user.clone_dir().display());
+            return Ok(());
+        }
         _ => {}
     }
 
     let c = Client::new(settings)?;
     match cli.cmd {
-        Cmd::Status { .. } | Cmd::Detect { .. } => unreachable!(),
+        Cmd::Status { .. } | Cmd::Detect { .. } | Cmd::CloneDir { .. } => unreachable!(),
+        Cmd::Task(words) => {
+            let word = words.first().cloned().unwrap_or_default();
+            let not_command = format!("\"{word}\" is not a keeprun command");
+            let Ok(a) = one(&c, &[]).await else {
+                bail!("{not_command}. Run keeprun --help to see the commands.");
+            };
+            let app = a.spec.id;
+            if !a.spec.tasks.iter().any(|t| t.name == word) {
+                bail!(
+                    "{not_command} or a saved task of {app}. Run keeprun --help, or keeprun tasks to list the tasks."
+                );
+            }
+            if words.len() > 1 {
+                bail!("A task takes no arguments. Run it as: kr {word}");
+            }
+            let body = RunTask {
+                name: Some(word),
+                command: None,
+                restart: false,
+            };
+            let code = run_task(&c, &app, &body, false).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Cmd::Mcp {
             read_only,
             allow_tasks,
@@ -879,7 +954,10 @@ async fn run() -> Result<()> {
         }
         Cmd::Add {
             name,
+            url_name,
             cwd,
+            dir,
+            branch,
             vars,
             env_file,
             no_env_file,
@@ -890,12 +968,32 @@ async fn run() -> Result<()> {
             port,
             command,
         } => {
-            let cwd = cwd.map_or_else(std::env::current_dir, Ok)?;
+            let url = name.clone().filter(|n| keeprun_core::git::is_url(n));
+            let name = match (&url, url_name) {
+                (Some(_), n) => n,
+                (None, None) => name,
+                (None, Some(extra)) => bail!(
+                    "Give one app name. \"{extra}\" follows the name, and only a Git URL takes a name after it."
+                ),
+            };
+            if url.is_some() && cwd.is_some() {
+                bail!("--cwd is for a folder. With a Git URL, use --dir for the folder to clone into.");
+            }
+            if url.is_none() && (dir.is_some() || branch.is_some()) {
+                bail!("--dir and --branch go with a Git URL, e.g. keeprun add https://host/team/app.git --dir C:\\Users\\me\\apps\\app");
+            }
+            let cwd = match &url {
+                Some(url) => clone_for_add(url, dir, branch.as_deref())?,
+                None => cwd.map_or_else(std::env::current_dir, Ok)?,
+            };
             let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
             let mut env = BTreeMap::new();
             // Detected one-off commands (install, migrate, build) are saved as tasks, never run.
             let detected = detect::detect(&cwd).ok();
             let detected_port = detected.as_ref().and_then(|d| d.port);
+            if let Some(src) = detected.as_ref().and_then(|d| d.source.as_ref()) {
+                println!("Using the settings in {src}.");
+            }
             let env_file = match (env_file, no_env_file) {
                 (_, true) => None,
                 (Some(f), _) => Some(link_env_file(&cwd, &f)?),
@@ -1444,6 +1542,84 @@ async fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// An app with what was detected in `cwd`: the project file's or the best command, the
+/// default env file, the detected port when the env file sets none, and the tasks. Used by
+/// the MCP server's add_app.
+pub(crate) fn detected_app(cwd: &std::path::Path, name: Option<String>) -> Result<NewApp> {
+    let d = detect::detect(cwd).map_err(anyhow::Error::msg)?;
+    let command = d
+        .suggestions
+        .first()
+        .with_context(|| {
+            format!(
+                "Nothing to run was detected in {}. Add a keeprun.json with a \"run\" command, or add it with `keeprun add --cwd <folder> -- <command>`.",
+                cwd.display()
+            )
+        })?
+        .command
+        .clone();
+    let env_file = d.default_env_file().map(|f| f.name.clone());
+    let mut env = BTreeMap::new();
+    if let Some(p) = d.port.filter(|_| {
+        !d.default_env_file()
+            .is_some_and(|f| f.vars.contains_key("PORT"))
+    }) {
+        env.insert("PORT".to_string(), p.to_string());
+    }
+    Ok(NewApp {
+        name: name.unwrap_or_else(|| d.name.clone()),
+        cwd: cwd.to_path_buf(),
+        command,
+        env,
+        secrets: BTreeSet::new(),
+        tags: vec![],
+        autostart: true,
+        restart: RestartPolicy::OnFailure,
+        max_restarts: 5,
+        tasks: d
+            .tasks
+            .into_iter()
+            .map(|t| TaskSpec {
+                name: if t.name.is_empty() { t.label } else { t.name },
+                command: t.command,
+            })
+            .collect(),
+        watch_errors: true,
+        env_file,
+    })
+}
+
+/// Clone `url` for `keeprun add`, into `dir` or the clone folder setting. Git's progress and
+/// any credential prompt show in this terminal. Returns the new folder.
+fn clone_for_add(url: &str, dir: Option<PathBuf>, branch: Option<&str>) -> Result<PathBuf> {
+    let dest = match dir {
+        Some(d) => std::path::absolute(&d).unwrap_or(d),
+        None => keeprun_core::user::clone_dest(url).with_context(|| {
+            format!("Cannot tell a folder name from {url}. Pass --dir <folder>.")
+        })?,
+    };
+    keeprun_core::git::clone_target(&dest).map_err(anyhow::Error::msg)?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Cannot create {}", parent.display()))?;
+    }
+    println!("Cloning {url} into {}", dest.display());
+    let status = std::process::Command::new("git")
+        .args(keeprun_core::git::SAFE_CONFIG)
+        .args(keeprun_core::git::clone_args(url, &dest, branch))
+        .status()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => anyhow::anyhow!(
+                "Git is not installed or not on PATH. Install Git for Windows, then try again."
+            ),
+            _ => anyhow::anyhow!("Cannot run git: {e}"),
+        })?;
+    if !status.success() {
+        bail!("git clone failed. Git's message is above. Nothing was added.");
+    }
+    Ok(dest)
 }
 
 /// Start a task and stream its output until it ends. Returns the exit code to exit with.

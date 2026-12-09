@@ -132,6 +132,8 @@ export const en = {
   "prefs.editorAuto": "First editor found (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "Default app for the file type",
   "prefs.editorHint": "File paths in logs and errors are links. Click one to open the file at that line.",
+  "prefs.cloneDir": "Folder for apps cloned from Git",
+  "prefs.cloneDirHint": "Each clone goes into a folder named after the repository. keeprun add uses it too.",
   "prefs.tray": "Keep Keeprun in the notification area",
   "prefs.trayHint":
     "Closing the window keeps Keeprun in the notification area. Its icon shows app health: green when all is well, yellow while apps start or stop, orange while an app crashes and restarts, red when an app failed or the agent cannot be reached.",
@@ -327,6 +329,7 @@ export const en = {
   "logs.openFile": "Open in the editor at line {line}",
   "logs.fileNotFound": "Cannot find {path}. It may have moved or been deleted since it was printed.",
   "logs.noEditor": "The editor chosen in Preferences is not installed. Choose another one there.",
+  "logs.notLocal": "Keeprun opens only files on this computer, not on a network share: {path}",
   "logs.cannotOpenFile": "Cannot open {path}: {error}",
   "logs.noMatch": "No lines match.",
   "logs.noOutput": "No output yet.",
@@ -432,7 +435,14 @@ export const en = {
 
   // Add app dialog
   "add.title": "Add app",
-  "add.folder": "Folder",
+  "add.source": "Folder or Git URL",
+  "add.cloneTo": "Clone to",
+  "add.branch": "Branch",
+  "add.branchDefault": "Default branch",
+  "add.clone": "Clone",
+  "add.cloning": "Cloning",
+  "add.cloneHint": "Uses this computer's Git sign-in. Keeprun then detects the clone like any folder.",
+  "add.fromProjectFile": "Run command and tasks come from {file}.",
   "add.detected": "Detected {kind}.",
   "add.detectedPort": "Detected {kind}, port {port}.",
   "add.kindCustom": "Custom",
@@ -454,7 +464,7 @@ export const en = {
   "add.envTemplate": "Template",
   "add.envHint": "Read every time the app starts. Edit the file, then restart to apply.",
   "add.startNow": "Start now",
-  "add.chooseFolder": "Choose the folder that contains the app.",
+  "add.chooseSource": "Pick a folder or paste a Git URL.",
   "add.saveAndStart": "Save and start",
 
   // Agent dialog

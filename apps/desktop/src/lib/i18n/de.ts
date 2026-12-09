@@ -132,6 +132,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "Erster gefundener Editor (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "Standard-App für den Dateityp",
   "prefs.editorHint": "Dateipfade in Logs und Fehlern sind Links. Ein Klick öffnet die Datei in dieser Zeile.",
+  "prefs.cloneDir": "Ordner für aus Git geklonte Apps",
+  "prefs.cloneDirHint": "Jeder Klon kommt in einen Ordner mit dem Namen des Repositorys. keeprun add verwendet ihn auch.",
   "prefs.tray": "Keeprun im Infobereich behalten",
   "prefs.trayHint":
     "Beim Schließen des Fensters bleibt Keeprun im Infobereich. Das Symbol zeigt den Zustand der Apps: grün, wenn alles in Ordnung ist, gelb, während Apps gestartet oder beendet werden, orange, während eine App abstürzt und neu startet, rot, wenn eine App fehlgeschlagen ist oder der Agent nicht erreichbar ist.",
@@ -328,6 +330,7 @@ const catalog: Catalog = {
   "logs.openFile": "Im Editor in Zeile {line} öffnen",
   "logs.fileNotFound": "{path} wurde nicht gefunden. Die Datei wurde vielleicht verschoben oder gelöscht, seit sie ausgegeben wurde.",
   "logs.noEditor": "Der in den Einstellungen gewählte Editor ist nicht installiert. Wählen Sie dort einen anderen.",
+  "logs.notLocal": "Keeprun öffnet nur Dateien auf diesem Computer, nicht auf einer Netzwerkfreigabe: {path}",
   "logs.cannotOpenFile": "{path} kann nicht geöffnet werden: {error}",
   "logs.noMatch": "Keine passenden Zeilen.",
   "logs.noOutput": "Noch keine Ausgabe.",
@@ -434,7 +437,14 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "App hinzufügen",
-  "add.folder": "Ordner",
+  "add.source": "Ordner oder Git-URL",
+  "add.cloneTo": "Klonen nach",
+  "add.branch": "Branch",
+  "add.branchDefault": "Standard-Branch",
+  "add.clone": "Klonen",
+  "add.cloning": "Wird geklont",
+  "add.cloneHint": "Verwendet die Git-Anmeldung dieses Computers. Danach erkennt Keeprun den Klon wie jeden Ordner.",
+  "add.fromProjectFile": "Startbefehl und Aufgaben stammen aus {file}.",
   "add.detected": "{kind} erkannt.",
   "add.detectedPort": "{kind} erkannt, Port {port}.",
   "add.kindCustom": "Benutzerdefiniert",
@@ -457,7 +467,7 @@ const catalog: Catalog = {
   "add.envTemplate": "Vorlage",
   "add.envHint": "Wird bei jedem Start der App gelesen. Datei bearbeiten und neu starten, um Änderungen zu übernehmen.",
   "add.startNow": "Jetzt starten",
-  "add.chooseFolder": "Wählen Sie den Ordner aus, der die App enthält.",
+  "add.chooseSource": "Wählen Sie einen Ordner aus oder fügen Sie eine Git-URL ein.",
   "add.saveAndStart": "Speichern und starten",
 
   // Agent dialog

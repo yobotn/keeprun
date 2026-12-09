@@ -69,10 +69,24 @@ pub struct Pulled {
     pub status: GitStatus,
 }
 
+/// Settings no repository can turn on for the Git that Keeprun runs. A repository's own
+/// config can name a program for `core.fsmonitor`, which `git status` runs, and hooks run on
+/// pull and clone. In a folder another user can write, either would run their program as
+/// the user who opened Keeprun. Ext transports run a command too.
+pub const SAFE_CONFIG: [&str; 6] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=NUL",
+    "-c",
+    "protocol.ext.allow=never",
+];
+
 /// Run git in `cwd`. `interactive` lets Git ask for credentials, for a pull the user clicked.
 fn git(cwd: &Path, args: &[&str], interactive: bool, timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C")
+    cmd.args(SAFE_CONFIG)
+        .arg("-C")
         .arg(cwd)
         .args(args)
         .env("LC_ALL", "C")
@@ -735,5 +749,205 @@ mod tests {
             blocked_pull(&r.clone, "fatal: Not possible to fast-forward"),
             None
         );
+    }
+}
+
+/// Whether `s` is a Git remote URL rather than a folder: `https://`, `http://`, `ssh://`,
+/// `git://`, `file://`, or scp style `user@host:path`. `D:\apps\x` is a folder.
+pub fn is_url(s: &str) -> bool {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    if [
+        "https://",
+        "http://",
+        "ssh://",
+        "git://",
+        "git+ssh://",
+        "file://",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p))
+    {
+        return s.len() > lower.find("://").unwrap() + 3;
+    }
+    // scp style: user@host:path, with no backslash and no drive letter.
+    match s.split_once(':') {
+        Some((host, path)) => {
+            host.contains('@')
+                && !host.contains(['/', '\\', ' '])
+                && !path.is_empty()
+                && !s.contains('\\')
+        }
+        None => false,
+    }
+}
+
+/// The folder name a clone of `url` gets: its last path part without `.git`.
+pub fn repo_name(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches(['/', '\\']);
+    let last = url.rsplit(['/', ':', '\\']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        .collect();
+    (!name.is_empty() && name != "." && name != "..").then_some(name)
+}
+
+/// A clone can download a large repository.
+const CLONE: Duration = Duration::from_secs(30 * 60);
+
+/// Check that `dest` can take a clone: it does not exist, or it is an empty folder.
+pub fn clone_target(dest: &Path) -> Result<(), String> {
+    if dest.is_file() {
+        return Err(format!(
+            "{} is a file. Choose a folder to clone into.",
+            dest.display()
+        ));
+    }
+    if dest.is_dir()
+        && std::fs::read_dir(dest)
+            .map(|mut rd| rd.next().is_some())
+            .unwrap_or(true)
+    {
+        return Err(format!(
+            "{} already exists and is not empty. Choose another folder, or pick that folder to add it as it is.",
+            dest.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The arguments of `git clone`. Only the branch is checked out.
+pub fn clone_args(url: &str, dest: &Path, branch: Option<&str>) -> Vec<String> {
+    let mut args = vec!["clone".to_string()];
+    if let Some(b) = branch.map(str::trim).filter(|b| !b.is_empty()) {
+        args.extend(["--branch".into(), b.to_string()]);
+    }
+    args.extend([
+        "--".into(),
+        url.trim().to_string(),
+        dest.display().to_string(),
+    ]);
+    args
+}
+
+/// Clone `url` into `dest`, on `branch` or the remote's default branch. `interactive` lets
+/// Git ask for credentials (Git Credential Manager), for a clone the user clicked. Git's own
+/// message is returned when it fails.
+pub fn clone(
+    url: &str,
+    dest: &Path,
+    branch: Option<&str>,
+    interactive: bool,
+) -> Result<(), String> {
+    clone_target(dest)?;
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| format!("{} has no parent folder.", dest.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    let args = clone_args(url, dest, branch);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let existed = dest.is_dir();
+    git(parent, &args, interactive, CLONE).map_err(|e| {
+        // Git removes what it created. Leave no empty folder it made behind either.
+        if !existed {
+            let _ = std::fs::remove_dir(dest);
+        }
+        match e.as_str() {
+            "no-git" => {
+                "Git is not installed or not on PATH. Install Git for Windows, then try again."
+                    .into()
+            }
+            _ => e,
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod clone_tests {
+    use super::*;
+
+    #[test]
+    fn tells_urls_from_folders() {
+        for url in [
+            "https://github.com/acme/hr-portal.git",
+            "http://git.local/x",
+            "git@github.com:acme/hr-portal.git",
+            "ssh://git@host:22/acme/x",
+            "file:///C:/repos/x.git",
+        ] {
+            assert!(is_url(url), "{url}");
+        }
+        for dir in [
+            r"D:\apps\x",
+            "D:/apps/x",
+            r"C:\Users\me@corp\x",
+            "apps",
+            "https://",
+            r"\\server\share\x",
+        ] {
+            assert!(!is_url(dir), "{dir}");
+        }
+    }
+
+    #[test]
+    fn names_the_clone_folder() {
+        let n = |u| repo_name(u).unwrap();
+        assert_eq!(n("https://github.com/acme/hr-portal.git"), "hr-portal");
+        assert_eq!(n("https://github.com/acme/hr-portal/"), "hr-portal");
+        assert_eq!(n("git@github.com:acme/api.git"), "api");
+        assert_eq!(n("git@host:api"), "api");
+        assert_eq!(repo_name("https://host/"), Some("host".into()));
+    }
+
+    #[test]
+    fn clones_a_local_repository() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("keeprun-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let run = |args: &[&str]| git(&src, args, false, QUICK).unwrap();
+        run(&["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(src.join("keeprun.json"), r#"{"run":"start.cmd"}"#).unwrap();
+        run(&["add", "."]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "x",
+        ]);
+        run(&["branch", "other"]);
+
+        let url = format!("file:///{}", src.display().to_string().replace('\\', "/"));
+        let dest = base.join("apps").join(repo_name(&url).unwrap());
+        clone(&url, &dest, None, false).unwrap();
+        assert!(dest.join("keeprun.json").is_file());
+        assert_eq!(status(&dest).unwrap().branch.as_deref(), Some("main"));
+
+        // A folder with files in it is refused before Git runs.
+        let err = clone(&url, &dest, None, false).unwrap_err();
+        assert!(err.contains("not empty"), "{err}");
+
+        let other = base.join("apps").join("other");
+        clone(&url, &other, Some("other"), false).unwrap();
+        assert_eq!(status(&other).unwrap().branch.as_deref(), Some("other"));
+
+        // Git's message is passed on, and no empty folder is left.
+        let missing = base.join("apps").join("missing");
+        let err = clone(&url, &missing, Some("no-such-branch"), false).unwrap_err();
+        assert!(err.contains("no-such-branch"), "{err}");
+        assert!(!missing.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

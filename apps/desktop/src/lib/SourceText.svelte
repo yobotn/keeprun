@@ -21,9 +21,11 @@
       onerror(
         code === "not-found"
           ? t("logs.fileNotFound", { path: l.path })
-          : code === "no-editor"
-            ? t("logs.noEditor")
-            : t("logs.cannotOpenFile", { path: l.path, error: code }),
+          : code === "not-local"
+            ? t("logs.notLocal", { path: l.path })
+            : code === "no-editor"
+              ? t("logs.noEditor")
+              : t("logs.cannotOpenFile", { path: l.path, error: code }),
       );
     }
   }

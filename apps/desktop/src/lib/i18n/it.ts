@@ -133,6 +133,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "Primo editor trovato (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "App predefinita per il tipo di file",
   "prefs.editorHint": "I percorsi dei file nei log e negli errori sono link. Fai clic su uno per aprire il file a quella riga.",
+  "prefs.cloneDir": "Cartella per le app clonate da Git",
+  "prefs.cloneDirHint": "Ogni clone va in una cartella con il nome del repository. Anche keeprun add la usa.",
   "prefs.tray": "Mantieni Keeprun nell'area di notifica",
   "prefs.trayHint":
     "Quando chiudi la finestra, Keeprun resta nell'area di notifica. L'icona mostra lo stato delle app: verde se è tutto a posto, giallo mentre le app si avviano o si arrestano, arancione mentre un'app si arresta in modo anomalo e si riavvia, rosso se un'app non è riuscita o l'agente non è raggiungibile.",
@@ -341,6 +343,7 @@ const catalog: Catalog = {
   "logs.openFile": "Apri nell'editor alla riga {line}",
   "logs.fileNotFound": "Impossibile trovare {path}. Potrebbe essere stato spostato o eliminato dopo la stampa.",
   "logs.noEditor": "L'editor scelto nelle Preferenze non è installato. Scegline un altro.",
+  "logs.notLocal": "Keeprun apre solo i file di questo computer, non quelli in una cartella di rete: {path}",
   "logs.cannotOpenFile": "Impossibile aprire {path}: {error}",
   "logs.noMatch": "Nessuna riga corrispondente.",
   "logs.noOutput": "Ancora nessun output.",
@@ -449,7 +452,14 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "Aggiungi app",
-  "add.folder": "Cartella",
+  "add.source": "Cartella o URL Git",
+  "add.cloneTo": "Clona in",
+  "add.branch": "Branch",
+  "add.branchDefault": "Branch predefinito",
+  "add.clone": "Clona",
+  "add.cloning": "Clonazione in corso",
+  "add.cloneHint": "Usa l'accesso Git di questo computer. Poi Keeprun rileva il clone come qualsiasi cartella.",
+  "add.fromProjectFile": "Il comando di avvio e i task vengono da {file}.",
   "add.detected": "Tipo rilevato: {kind}.",
   "add.detectedPort": "Tipo rilevato: {kind}, porta {port}.",
   "add.kindCustom": "Personalizzato",
@@ -474,7 +484,7 @@ const catalog: Catalog = {
   "add.envTemplate": "Modello",
   "add.envHint": "Letto a ogni avvio dell’app. Modifica il file, poi riavvia per applicare.",
   "add.startNow": "Avvia ora",
-  "add.chooseFolder": "Scegli la cartella che contiene l'app.",
+  "add.chooseSource": "Scegli una cartella o incolla un URL Git.",
   "add.saveAndStart": "Salva e avvia",
 
   // Agent dialog

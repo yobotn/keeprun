@@ -132,6 +132,8 @@ const he: Catalog = {
   "prefs.editorAuto": "העורך הראשון שנמצא (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "אפליקציית ברירת המחדל לסוג הקובץ",
   "prefs.editorHint": "נתיבי קבצים ביומנים ובשגיאות הם קישורים. לחצו על נתיב כדי לפתוח את הקובץ בשורה הזו.",
+  "prefs.cloneDir": "תיקייה לאפליקציות ששוכפלו מ-Git",
+  "prefs.cloneDirHint": "כל שכפול נכנס לתיקייה בשם המאגר. גם keeprun add משתמש בה.",
   "prefs.tray": "השארת Keeprun באזור ההודעות",
   "prefs.trayHint":
     "סגירת החלון משאירה את Keeprun באזור ההודעות. הסמל שלו מציג את מצב האפליקציות: ירוק כשהכול תקין, צהוב בזמן שאפליקציות מופעלות או נעצרות, כתום כשאפליקציה קורסת ומופעלת מחדש, ואדום כשאפליקציה נכשלה או שאין גישה לסוכן.",
@@ -337,6 +339,7 @@ const he: Catalog = {
   "logs.openFile": "פתיחה בעורך בשורה {line}",
   "logs.fileNotFound": "לא ניתן למצוא את {path}. ייתכן שהקובץ הועבר או נמחק מאז שהודפס.",
   "logs.noEditor": "העורך שנבחר בהעדפות אינו מותקן. בחרו עורך אחר שם.",
+  "logs.notLocal": "Keeprun פותח רק קבצים במחשב הזה, לא בתיקיית רשת משותפת: {path}",
   "logs.cannotOpenFile": "לא ניתן לפתוח את {path}: {error}",
   "logs.noMatch": "אין שורות תואמות.",
   "logs.noOutput": "אין עדיין פלט.",
@@ -443,7 +446,14 @@ const he: Catalog = {
 
   // Add app dialog
   "add.title": "הוספת אפליקציה",
-  "add.folder": "תיקייה",
+  "add.source": "תיקייה או כתובת Git",
+  "add.cloneTo": "שכפול אל",
+  "add.branch": "ענף",
+  "add.branchDefault": "ענף ברירת המחדל",
+  "add.clone": "שכפול",
+  "add.cloning": "משכפל",
+  "add.cloneHint": "משתמש בכניסה ל-Git של המחשב הזה. לאחר מכן Keeprun מזהה את השכפול כמו כל תיקייה.",
+  "add.fromProjectFile": "פקודת ההפעלה והמשימות נלקחות מ-{file}.",
   "add.detected": "זוהה {kind}.",
   "add.detectedPort": "זוהה {kind}, פורט {port}.",
   "add.kindCustom": "מותאם אישית",
@@ -467,7 +477,7 @@ const he: Catalog = {
   "add.envTemplate": "תבנית",
   "add.envHint": "נקרא בכל הפעלה של האפליקציה. ערכו את הקובץ והפעילו מחדש כדי להחיל.",
   "add.startNow": "הפעלה עכשיו",
-  "add.chooseFolder": "בחרו את התיקייה שמכילה את האפליקציה.",
+  "add.chooseSource": "בחרו תיקייה או הדביקו כתובת Git.",
   "add.saveAndStart": "שמירה והפעלה",
 
   // Agent dialog

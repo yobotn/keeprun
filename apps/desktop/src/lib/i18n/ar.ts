@@ -132,6 +132,8 @@ const ar: Catalog = {
   "prefs.editorAuto": "أول محرر يُعثر عليه (VS Code وCursor وWindsurf)",
   "prefs.editorDefault": "التطبيق الافتراضي لنوع الملف",
   "prefs.editorHint": "مسارات الملفات في السجلات والأخطاء روابط. انقر على أحدها لفتح الملف عند ذلك السطر.",
+  "prefs.cloneDir": "مجلد التطبيقات المنسوخة من Git",
+  "prefs.cloneDirHint": "توضع كل نسخة في مجلد باسم المستودع. يستخدمه keeprun add أيضًا.",
   "prefs.tray": "إبقاء Keeprun في منطقة الإعلام",
   "prefs.trayHint":
     "إغلاق النافذة يُبقي Keeprun في منطقة الإعلام. تعرض أيقونته حالة التطبيقات: أخضر عندما يكون كل شيء على ما يرام، وأصفر أثناء بدء التطبيقات أو إيقافها، وبرتقالي أثناء تعطّل تطبيق وإعادة تشغيله، وأحمر عند فشل تطبيق أو تعذّر الوصول إلى العامل.",
@@ -356,6 +358,7 @@ const ar: Catalog = {
   "logs.openFile": "فتح في المحرر عند السطر {line}",
   "logs.fileNotFound": "تعذر العثور على {path}. ربما نُقل أو حُذف بعد طباعته.",
   "logs.noEditor": "المحرر المحدد في التفضيلات غير مثبت. اختر محررًا آخر هناك.",
+  "logs.notLocal": "يفتح Keeprun الملفات الموجودة على هذا الكمبيوتر فقط، وليس على مجلد شبكة مشترك: {path}",
   "logs.cannotOpenFile": "تعذر فتح {path}: {error}",
   "logs.noMatch": "لا توجد أسطر مطابقة.",
   "logs.noOutput": "لا توجد مخرجات بعد.",
@@ -462,7 +465,14 @@ const ar: Catalog = {
 
   // Add app dialog
   "add.title": "إضافة تطبيق",
-  "add.folder": "المجلد",
+  "add.source": "مجلد أو عنوان URL لـ Git",
+  "add.cloneTo": "النسخ إلى",
+  "add.branch": "الفرع",
+  "add.branchDefault": "الفرع الافتراضي",
+  "add.clone": "نسخ",
+  "add.cloning": "جارٍ النسخ",
+  "add.cloneHint": "يستخدم تسجيل دخول Git على هذا الكمبيوتر. بعدها يكتشف Keeprun النسخة مثل أي مجلد.",
+  "add.fromProjectFile": "أمر التشغيل والمهام مأخوذة من {file}.",
   "add.detected": "تم اكتشاف {kind}.",
   "add.detectedPort": "تم اكتشاف {kind}، المنفذ {port}.",
   "add.kindCustom": "مخصص",
@@ -492,7 +502,7 @@ const ar: Catalog = {
   "add.envTemplate": "قالب",
   "add.envHint": "يُقرأ في كل مرة يبدأ فيها التطبيق. عدّل الملف ثم أعد التشغيل لتطبيق التغييرات.",
   "add.startNow": "البدء الآن",
-  "add.chooseFolder": "يُرجى اختيار المجلد الذي يحتوي على التطبيق.",
+  "add.chooseSource": "يُرجى اختيار مجلد أو لصق عنوان URL لـ Git.",
   "add.saveAndStart": "حفظ وبدء",
 
   // Agent dialog

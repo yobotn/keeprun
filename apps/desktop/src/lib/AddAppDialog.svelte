@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { FolderOpen, TriangleAlert, X } from "@lucide/svelte";
+  import { FileCog, FolderOpen, GitBranch, TriangleAlert, X } from "@lucide/svelte";
   import { api, desktop, type AppView, type Detection } from "./api";
   import { t } from "./i18n/index.svelte";
 
@@ -20,6 +20,11 @@
   let startNow = $state(true);
   let error = $state("");
   let busy = $state(false);
+  /** The folder field holds a Git URL: clone it first, then detect the clone. */
+  let url = $state(false);
+  let cloneTo = $state("");
+  let branch = $state("");
+  let cloning = $state(false);
 
   $effect(() => {
     dialog.showModal();
@@ -33,7 +38,35 @@
     if (typeof dir === "string") await useFolder(dir);
   }
 
+  /** Typed or pasted text: a Git URL switches to cloning, a folder is detected on change. */
+  async function sourceInput() {
+    const text = cwd.trim();
+    const isUrl = text !== "" && (await desktop.isGitUrl(text));
+    if (text !== cwd.trim()) return; // The field changed while this ran.
+    if (isUrl && !url) {
+      detection = null;
+      error = "";
+    }
+    url = isUrl;
+    if (isUrl) cloneTo = (await desktop.cloneDest(text)) ?? cloneTo;
+  }
+
+  async function clone() {
+    error = "";
+    cloning = true;
+    try {
+      const dir = await desktop.cloneRepo(cwd.trim(), cloneTo.trim(), branch.trim() || null);
+      url = false;
+      await useFolder(dir);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      cloning = false;
+    }
+  }
+
   async function useFolder(dir: string) {
+    url = false;
     cwd = dir;
     error = "";
     detection = null;
@@ -62,6 +95,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (url) return clone();
     if (!cwd) return pickFolder();
     error = "";
     busy = true;
@@ -112,25 +146,53 @@
     </div>
 
     <div>
-      <label class="label" for="a-cwd">{t("add.folder")}</label>
+      <label class="label" for="a-cwd">{t("add.source")}</label>
       <div class="flex gap-2">
         <input
           id="a-cwd"
           class="input font-mono"
           bind:value={cwd}
-          placeholder="D:\apps\hr-portal"
-          onchange={() => cwd && useFolder(cwd)}
+          placeholder="C:\Users\me\apps\hr-portal"
+          spellcheck="false"
+          disabled={cloning}
+          oninput={sourceInput}
+          onchange={() => cwd && !url && useFolder(cwd)}
         />
         <button type="button" class="btn" onclick={pickFolder}><FolderOpen size={14} /> {t("common.browse")}</button>
       </div>
     </div>
 
-    {#if detection}
+    {#if url}
+      <div class="flex gap-3">
+        <div class="min-w-0 flex-1">
+          <label class="label" for="a-clone-to">{t("add.cloneTo")}</label>
+          <input id="a-clone-to" class="input font-mono" bind:value={cloneTo} required spellcheck="false" disabled={cloning} />
+        </div>
+        <div class="w-40">
+          <label class="label" for="a-branch">{t("add.branch")}</label>
+          <input
+            id="a-branch"
+            class="input font-mono"
+            bind:value={branch}
+            placeholder={t("add.branchDefault")}
+            spellcheck="false"
+            disabled={cloning}
+          />
+        </div>
+      </div>
+      <p class="hint -mt-2 flex items-start gap-1.5"><GitBranch size={13} class="mt-0.5 shrink-0" />{t("add.cloneHint")}</p>
+    {:else if detection}
       <p class="-mt-1 text-xs text-fg-muted">
         {detection.port
           ? t("add.detectedPort", { kind: kindLabel[detection.kind], port: detection.port })
           : t("add.detected", { kind: kindLabel[detection.kind] })}
       </p>
+
+      {#if detection.source}
+        <p class="hint !mt-0 flex items-start gap-1.5">
+          <FileCog size={13} class="mt-0.5 shrink-0" />{t("add.fromProjectFile", { file: detection.source })}
+        </p>
+      {/if}
 
       {#each detection.warnings as w}
         <p class="alert alert-warn flex items-start gap-2"><TriangleAlert size={14} class="mt-0.5 shrink-0" />{w}</p>
@@ -237,16 +299,22 @@
         {t("add.startNow")}
       </label>
     {:else if !error}
-      <p class="py-4 text-center text-sm text-fg-muted">{t("add.chooseFolder")}</p>
+      <p class="py-4 text-center text-sm text-fg-muted">{t("add.chooseSource")}</p>
     {/if}
 
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
     <div class="flex justify-end gap-2">
       <button type="button" class="btn" onclick={() => dialog.close()}>{t("common.cancel")}</button>
-      <button type="submit" class="btn btn-primary" disabled={busy || !detection || !command.trim()}>
-        {t(busy ? "common.saving" : startNow ? "add.saveAndStart" : "common.save")}
-      </button>
+      {#if url}
+        <button type="submit" class="btn btn-primary" disabled={cloning || !cloneTo.trim()}>
+          {t(cloning ? "add.cloning" : "add.clone")}
+        </button>
+      {:else}
+        <button type="submit" class="btn btn-primary" disabled={busy || !detection || !command.trim()}>
+          {t(busy ? "common.saving" : startNow ? "add.saveAndStart" : "common.save")}
+        </button>
+      {/if}
     </div>
   </form>
 </dialog>

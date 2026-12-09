@@ -120,10 +120,15 @@ pub fn task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
         .or_else(|| tasks.iter().find(|t| builds(t)))
 }
 
-/// The `.git` folder of the repository that holds `dir`: in `dir` or a parent. A `.git` file
-/// (a worktree or submodule) points at the folder.
+/// The `.git` folder of the repository that holds `dir`: in `dir` or a parent below the drive
+/// root. A `.git` file (a worktree or submodule) points at the folder. The agent reads these
+/// files as LocalSystem, so a `.git` at a drive root, where any local user can create one, is
+/// ignored, and pointers to network or device paths are refused.
 fn git_dir(dir: &Path) -> Option<PathBuf> {
     for d in dir.ancestors() {
+        if d.parent().is_none() {
+            break;
+        }
         let dot = d.join(".git");
         if dot.is_dir() {
             return Some(dot);
@@ -131,41 +136,70 @@ fn git_dir(dir: &Path) -> Option<PathBuf> {
         if dot.is_file() {
             let text = std::fs::read_to_string(&dot).ok()?;
             let target = text.trim().strip_prefix("gitdir:")?.trim();
-            let target = Path::new(target);
-            return Some(if target.is_absolute() {
-                target.to_path_buf()
-            } else {
-                d.join(target)
-            });
+            return local_path(d, target);
         }
     }
     None
 }
 
-/// The folder that holds the shared refs of a worktree: its `commondir`, or the dir itself.
-fn common_dir(git: &Path) -> PathBuf {
-    std::fs::read_to_string(git.join("commondir"))
-        .ok()
-        .map(|t| git.join(t.trim()))
-        .unwrap_or_else(|| git.to_path_buf())
+/// `target` resolved against `base`, unless it names a network share or a device path
+/// (`\\server\share`, `\\?\`, `//host`), which the agent must never open for a repository.
+fn local_path(base: &Path, target: &str) -> Option<PathBuf> {
+    if target.starts_with("\\\\") || target.starts_with("//") {
+        return None;
+    }
+    let target = Path::new(target);
+    Some(if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        base.join(target)
+    })
 }
+
+/// The folder that holds the shared refs of a worktree: its `commondir`, or the dir itself.
+fn common_dir(git: &Path) -> Option<PathBuf> {
+    match std::fs::read_to_string(git.join("commondir")) {
+        Ok(t) => local_path(git, t.trim()),
+        Err(_) => Some(git.to_path_buf()),
+    }
+}
+
+/// Whether `reference` is a ref name Git could have written: `refs/...` or `HEAD`, with no
+/// `..`, no drive or stream colon and no leading separator.
+fn safe_ref(reference: &str) -> bool {
+    !reference.is_empty()
+        && !reference.contains("..")
+        && !reference.contains(':')
+        && !reference.starts_with(['/', '\\'])
+}
+
+/// How many `ref:` links to follow, as Git does (SYMREF_MAXDEPTH).
+const MAX_REF_DEPTH: usize = 5;
 
 /// The commit a ref points at, from its loose file or `packed-refs`.
 fn resolve(common: &Path, reference: &str) -> Option<String> {
-    if let Ok(t) = std::fs::read_to_string(common.join(reference)) {
-        let t = t.trim();
-        if let Some(next) = t.strip_prefix("ref:") {
-            return resolve(common, next.trim());
+    let mut reference = reference.to_string();
+    for _ in 0..=MAX_REF_DEPTH {
+        if !safe_ref(&reference) {
+            return None;
         }
-        if is_hash(t) {
-            return Some(t.to_string());
+        if let Ok(t) = std::fs::read_to_string(common.join(&reference)) {
+            let t = t.trim();
+            if let Some(next) = t.strip_prefix("ref:") {
+                reference = next.trim().to_string();
+                continue;
+            }
+            if is_hash(t) {
+                return Some(t.to_string());
+            }
         }
+        let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+        return packed.lines().find_map(|l| {
+            let (hash, name) = l.split_once(' ')?;
+            (name.trim() == reference && is_hash(hash)).then(|| hash.to_string())
+        });
     }
-    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
-    packed.lines().find_map(|l| {
-        let (hash, name) = l.split_once(' ')?;
-        (name.trim() == reference && is_hash(hash)).then(|| hash.to_string())
-    })
+    None
 }
 
 fn is_hash(s: &str) -> bool {
@@ -179,7 +213,7 @@ pub fn head(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(git.join("HEAD")).ok()?;
     let text = text.trim();
     match text.strip_prefix("ref:") {
-        Some(reference) => resolve(&common_dir(&git), reference.trim()),
+        Some(reference) => resolve(&common_dir(&git)?, reference.trim()),
         None => is_hash(text).then(|| text.to_string()),
     }
 }
@@ -281,6 +315,29 @@ mod tests {
         // No repository.
         assert_eq!(head(&dir), None);
         assert_eq!(short(&a), "aaaaaaa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_ref_loops_and_network_git_dirs() {
+        let dir = std::env::temp_dir().join(format!("keeprun-build-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let git = dir.join("app/.git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        // A ref that points at itself: Git stops after 5 links, and so does the agent.
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/x\n").unwrap();
+        std::fs::write(git.join("refs/heads/x"), "ref: refs/heads/x\n").unwrap();
+        assert_eq!(head(&dir.join("app")), None);
+        // A ref that climbs out of the repository.
+        std::fs::write(git.join("HEAD"), "ref: ../../outside\n").unwrap();
+        assert_eq!(head(&dir.join("app")), None);
+        // A worktree file or commondir naming a network share is never opened.
+        let wt = dir.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: \\\\server\\share\\repo\n").unwrap();
+        assert_eq!(git_dir(&wt), None);
+        std::fs::write(git.join("commondir"), "\\\\server\\share\n").unwrap();
+        assert_eq!(common_dir(&git), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

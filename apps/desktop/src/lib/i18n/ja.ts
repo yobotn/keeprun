@@ -134,6 +134,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "最初に見つかったエディター (VS Code、Cursor、Windsurf)",
   "prefs.editorDefault": "ファイルの種類の既定のアプリ",
   "prefs.editorHint": "ログとエラー内のファイルパスはリンクです。クリックすると、その行でファイルが開きます。",
+  "prefs.cloneDir": "Git からクローンしたアプリのフォルダー",
+  "prefs.cloneDirHint": "各クローンはリポジトリ名のフォルダーに入ります。keeprun add も使います。",
   "prefs.tray": "Keeprun を通知領域に常駐させる",
   "prefs.trayHint":
     "ウィンドウを閉じても、Keeprun は通知領域に残ります。アイコンの色でアプリの状態がわかります。緑は正常、黄色はアプリの開始中または停止中、オレンジはアプリがクラッシュして再起動中、赤はアプリが失敗したかエージェントに接続できない状態です。",
@@ -327,6 +329,7 @@ const catalog: Catalog = {
   "logs.openFile": "エディターで {line} 行目を開く",
   "logs.fileNotFound": "{path} が見つかりません。出力後に移動または削除された可能性があります。",
   "logs.noEditor": "設定で選択したエディターがインストールされていません。設定で別のエディターを選択してください。",
+  "logs.notLocal": "Keeprun はこのコンピューター上のファイルのみを開きます。ネットワーク共有上のファイルは開きません: {path}",
   "logs.cannotOpenFile": "{path} を開けません: {error}",
   "logs.noMatch": "一致する行はありません。",
   "logs.noOutput": "出力はまだありません。",
@@ -432,7 +435,14 @@ const catalog: Catalog = {
 
   // アプリの追加ダイアログ
   "add.title": "アプリを追加",
-  "add.folder": "フォルダー",
+  "add.source": "フォルダーまたは Git URL",
+  "add.cloneTo": "クローン先",
+  "add.branch": "ブランチ",
+  "add.branchDefault": "既定のブランチ",
+  "add.clone": "クローン",
+  "add.cloning": "クローン中",
+  "add.cloneHint": "このコンピューターの Git サインインを使います。その後、Keeprun はクローンを通常のフォルダーと同じように検出します。",
+  "add.fromProjectFile": "起動コマンドとタスクは {file} から読み込まれます。",
   "add.detected": "{kind} を検出しました。",
   "add.detectedPort": "{kind} を検出しました (ポート {port})。",
   "add.kindCustom": "カスタム",
@@ -452,7 +462,7 @@ const catalog: Catalog = {
   "add.envTemplate": "テンプレート",
   "add.envHint": "アプリの起動のたびに読み込まれます。ファイルを編集したら、再起動して反映してください。",
   "add.startNow": "今すぐ開始",
-  "add.chooseFolder": "アプリが含まれているフォルダーを選択してください。",
+  "add.chooseSource": "フォルダーを選択するか、Git URL を貼り付けてください。",
   "add.saveAndStart": "保存して開始",
 
   // エージェント ダイアログ

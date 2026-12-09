@@ -36,7 +36,25 @@ fn service_main(_args: Vec<OsString>) {
 }
 
 fn run_service(settings: Settings) -> Result<()> {
+    // Before any file in the data folder is opened, the log included.
+    let secured = secure_state(&settings);
+    // A config file another user planted was read with the settings: read them again.
+    let settings = match &secured {
+        Ok(removed) if !removed.is_empty() => Settings::load()?,
+        _ => settings,
+    };
     crate::init_tracing(&settings, true)?;
+    match secured {
+        Ok(removed) => {
+            for p in &removed {
+                tracing::warn!(path = %p.display(), "removed from the data folder: another user created it, or it is a link");
+            }
+        }
+        // Keep the apps running, as before this check existed, and say why it failed.
+        Err(e) => tracing::error!(
+            "Cannot secure the data folder, so other users may change files in it: {e:#}"
+        ),
+    }
     crate::job::ensure_hidden_console();
     let name = settings.service_name();
 
@@ -91,12 +109,15 @@ fn run_service(settings: Settings) -> Result<()> {
     result
 }
 
-pub fn install(
-    settings: &Settings,
-    start: bool,
-    grant_user: Option<&str>,
-    port: Option<u16>,
-) -> Result<()> {
+/// Who `install` gives access to the agent.
+pub enum Grant {
+    /// The user running the install (not LocalSystem, as under an MSI).
+    CurrentUser,
+    User(String),
+    Nobody,
+}
+
+pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>) -> Result<()> {
     let manager = ServiceManager::local_computer(
         None::<&str>,
         ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
@@ -105,14 +126,35 @@ pub fn install(
         "Cannot open the Service Control Manager. Run this command from an Administrator terminal.",
     )?;
 
-    std::fs::create_dir_all(&settings.data_dir)
-        .with_context(|| format!("Cannot create {}", settings.data_dir.display()))?;
+    ensure_users_group();
+    // The UI runs non-elevated, where UAC hides Administrators membership, so the user who
+    // installs gets read access directly (works at once) and through the group (survives
+    // reinstall and can be managed with `net localgroup`).
+    let user = match grant {
+        Grant::CurrentUser => current_user(),
+        Grant::User(u) => Some(u),
+        Grant::Nobody => None,
+    }
+    .filter(|u| !is_machine_account(u));
+    let removed = secure_state(settings)?;
+    for p in &removed {
+        println!(
+            "Removed {}: another user created it, or it is a link.",
+            p.display()
+        );
+    }
+    let settings = &if removed.is_empty() {
+        settings.clone()
+    } else {
+        Settings::load()?
+    };
     if settings.env == Env::Prod {
         let cfg = settings.data_dir.join("config.toml");
         if !cfg.exists() {
             std::fs::write(&cfg, include_str!("../../../config/prod.toml"))?;
             println!("Wrote default config to {}", cfg.display());
         }
+        share_config(&cfg)?;
     }
     let mut settings = settings.clone();
     if let Some(port) = port.filter(|p| *p != settings.port) {
@@ -125,18 +167,14 @@ pub fn install(
 
     let token_path = settings.token_path();
     keeprun_core::token::load_or_create(&token_path)?;
-    ensure_users_group();
-    // The UI runs non-elevated, where UAC hides Administrators membership, so the user who
-    // installs gets read access directly (works at once) and through the group (survives
-    // reinstall and can be managed with `net localgroup`).
-    let user = grant_user
-        .map(str::to_string)
-        .or_else(current_user)
-        .filter(|u| !is_machine_account(u));
     if let Some(u) = &user {
         add_to_users_group(u);
     }
-    secure_token_file(&token_path, user.as_deref())?;
+    if let Err(e) = secure_token_file(&token_path, user.as_deref()) {
+        // Never leave a token behind that more users can read than intended.
+        let _ = std::fs::remove_file(&token_path);
+        return Err(e);
+    }
 
     let exe = std::env::current_exe()?;
     let info = ServiceInfo {
@@ -261,6 +299,37 @@ pub fn restart_if_running(settings: &Settings) -> Result<bool> {
     Ok(true)
 }
 
+/// `keeprun-agent rotate-token`: replace the API token and restart the service. Everyone who
+/// read the old token loses access; members of Keeprun Users read the new one. Run after
+/// removing someone from the group, which on its own does not take away a token they read.
+pub fn rotate_token(settings: &Settings) -> Result<()> {
+    let path = settings.token_path();
+    if path.exists() {
+        std::fs::remove_file(&path).with_context(|| {
+            format!(
+                "Cannot replace {}. Run this command from an Administrator terminal.",
+                path.display()
+            )
+        })?;
+    }
+    keeprun_core::token::load_or_create(&path)?;
+    if settings.env == Env::Prod {
+        if let Err(e) = secure_token_file(&path, None) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+    }
+    println!("Wrote a new token to {}.", path.display());
+    match restart_if_running(settings)? {
+        true => println!("Restarted the agent: the old token no longer works."),
+        false => println!("The service is not running. It uses the new token when it starts."),
+    }
+    println!(
+        "Only members of {USERS_GROUP} can read the new token. Restart the desktop app to use it."
+    );
+    Ok(())
+}
+
 const USERS_GROUP: &str = "Keeprun Users";
 
 fn current_user() -> Option<String> {
@@ -279,7 +348,7 @@ fn is_machine_account(u: &str) -> bool {
 }
 
 fn net(args: &[&str]) -> bool {
-    std::process::Command::new("net")
+    std::process::Command::new(crate::job::system_tool("net.exe"))
         .args(args)
         .output()
         .map(|o| o.status.success())
@@ -377,6 +446,52 @@ pub fn uninstall(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
+/// Protect the prod data folder (and the folder the config moves it to) before the agent
+/// trusts anything in it. Returns what was removed. Dev data is the developer's own.
+pub fn secure_state(settings: &Settings) -> Result<Vec<std::path::PathBuf>> {
+    if settings.env != Env::Prod {
+        return Ok(vec![]);
+    }
+    let readers: &[&str] = if net(&["localgroup", USERS_GROUP]) {
+        &[USERS_GROUP]
+    } else {
+        &[]
+    };
+    let home = Settings::prod_home();
+    let mut removed = crate::acl::secure_data_dir(&home, readers, true)?;
+    if !same_dir(&home, &settings.data_dir) {
+        removed.extend(crate::acl::secure_data_dir(
+            &settings.data_dir,
+            readers,
+            false,
+        )?);
+    }
+    let cfg = home.join("config.toml");
+    if cfg.is_file() {
+        share_config(&cfg)?;
+    }
+    Ok(removed)
+}
+
+/// Let every local user read the config file: the desktop app and CLI read the port from it,
+/// also for a user whose Keeprun Users membership applies only from their next sign-in. It
+/// holds no secrets. Read only: nobody but administrators can change it.
+fn share_config(cfg: &Path) -> Result<()> {
+    let o = std::process::Command::new(crate::job::system_tool("icacls.exe"))
+        .arg(cfg)
+        .args(["/grant", "*S-1-5-32-545:R"])
+        .output()
+        .context("Cannot run icacls")?;
+    if !o.status.success() {
+        anyhow::bail!(
+            "Cannot let users read {}: {}",
+            cfg.display(),
+            String::from_utf8_lossy(&o.stdout).trim()
+        );
+    }
+    Ok(())
+}
+
 /// Limit the token file to SYSTEM, Administrators, the Keeprun Users group and, optionally,
 /// one extra user (the UI user).
 pub fn secure_token_file(path: &Path, extra_user: Option<&str>) -> Result<()> {
@@ -397,7 +512,7 @@ pub fn secure_token_file(path: &Path, extra_user: Option<&str>) -> Result<()> {
         args.push(format!("{u}:R"));
     }
     // A token readable by every local user would give them full control of the agent.
-    let o = std::process::Command::new("icacls")
+    let o = std::process::Command::new(crate::job::system_tool("icacls.exe"))
         .args(&args)
         .output()
         .context("Cannot run icacls")?;

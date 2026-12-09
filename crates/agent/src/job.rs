@@ -315,18 +315,21 @@ fn current_dir(pid: u32) -> Option<String> {
                 return None;
             }
             // PEB.ProcessParameters, then its CurrentDirectory.DosPath (a UNICODE_STRING).
-            let params: usize = read(h, bi.peb + 0x20)?;
-            let len: u16 = read(h, params + 0x38)?;
-            let buffer: usize = read(h, params + 0x40)?;
-            if buffer == 0 || len == 0 {
+            // Every value read here comes from the other process's own memory, which it can
+            // write: treat it as untrusted.
+            let params: usize = read(h, bi.peb.checked_add(0x20)?)?;
+            let len: u16 = read(h, params.checked_add(0x38)?)?;
+            let buffer: usize = read(h, params.checked_add(0x40)?)?;
+            if buffer == 0 || len == 0 || !len.is_multiple_of(2) {
                 return None;
             }
             let mut text = vec![0u16; len as usize / 2];
+            // Copy exactly the bytes the buffer holds, never the length the process claims.
             ReadProcessMemory(
                 h,
                 buffer as *const std::ffi::c_void,
                 text.as_mut_ptr().cast(),
-                len as usize,
+                text.len() * 2,
                 None,
             )
             .ok()?;
@@ -490,7 +493,7 @@ pub fn excluded_ranges() -> Vec<(u16, u16)> {
     let mut ranges = vec![];
     for family in ["ipv4", "ipv6"] {
         use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("netsh")
+        let out = std::process::Command::new(system_tool("netsh.exe"))
             .args([
                 "interface",
                 family,
@@ -547,6 +550,23 @@ pub fn free_port(prefer: Option<u16>, avoid: &[u16]) -> Option<u16> {
         .or_else(|| (3000..=65535).find(|p| free(*p)))
 }
 
+/// The full path of a program in the Windows system folder (System32). The agent runs as
+/// LocalSystem and sets each child's PATH, which Windows searches before System32 for a bare
+/// name: a `cmd.exe` placed in a tool or app folder would otherwise run instead.
+pub fn system_tool(name: &str) -> std::path::PathBuf {
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer is valid for its length; the call writes at most that many units.
+    let n =
+        unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buf)) }
+            as usize;
+    let dir = if n > 0 && n < buf.len() {
+        std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+    } else {
+        std::path::PathBuf::from(r"C:\Windows\System32")
+    };
+    dir.join(name)
+}
+
 const NO_CWD_IN_PATH: &str = "NoDefaultCurrentDirectoryInExePath";
 
 pub fn spawn_in_job(
@@ -561,7 +581,7 @@ pub fn spawn_in_job(
         );
     }
     let job = Job::new()?;
-    let mut cmd = Command::new("cmd.exe");
+    let mut cmd = Command::new(system_tool("cmd.exe"));
     cmd.raw_arg(format!("/d /s /c \"{command}\""))
         .current_dir(cwd);
     // Hardened servers set this to stop cmd.exe finding programs in the current folder.

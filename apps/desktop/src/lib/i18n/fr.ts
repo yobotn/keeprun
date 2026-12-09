@@ -136,6 +136,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "Premier éditeur trouvé (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "Application par défaut pour le type de fichier",
   "prefs.editorHint": "Les chemins de fichiers dans les journaux et les erreurs sont des liens. Cliquez sur l'un d'eux pour ouvrir le fichier à cette ligne.",
+  "prefs.cloneDir": "Dossier des applications clonées depuis Git",
+  "prefs.cloneDirHint": "Chaque clone va dans un dossier qui porte le nom du dépôt. keeprun add l'utilise aussi.",
   "prefs.tray": "Conserver Keeprun dans la zone de notification",
   "prefs.trayHint":
     "Quand vous fermez la fenêtre, Keeprun reste dans la zone de notification. Son icône indique l'état des applications : vert si tout va bien, jaune pendant le démarrage ou l'arrêt d'applications, orange quand une application plante et redémarre, rouge quand une application est en échec ou que l'agent est inaccessible.",
@@ -345,6 +347,7 @@ const catalog: Catalog = {
   "logs.openFile": "Ouvrir dans l'éditeur à la ligne {line}",
   "logs.fileNotFound": "Impossible de trouver {path}. Le fichier a peut-être été déplacé ou supprimé depuis son affichage.",
   "logs.noEditor": "L'éditeur choisi dans les Préférences n'est pas installé. Choisissez-en un autre.",
+  "logs.notLocal": "Keeprun n'ouvre que les fichiers de cet ordinateur, pas ceux d'un partage réseau : {path}",
   "logs.cannotOpenFile": "Impossible d'ouvrir {path} : {error}",
   "logs.noMatch": "Aucune ligne ne correspond.",
   "logs.noOutput": "Aucune sortie pour l'instant.",
@@ -455,7 +458,14 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "Ajouter une application",
-  "add.folder": "Dossier",
+  "add.source": "Dossier ou URL Git",
+  "add.cloneTo": "Cloner dans",
+  "add.branch": "Branche",
+  "add.branchDefault": "Branche par défaut",
+  "add.clone": "Cloner",
+  "add.cloning": "Clonage en cours",
+  "add.cloneHint": "Utilise la connexion Git de cet ordinateur. Keeprun détecte ensuite le clone comme tout autre dossier.",
+  "add.fromProjectFile": "La commande de démarrage et les tâches viennent de {file}.",
   "add.detected": "Type détecté : {kind}.",
   "add.detectedPort": "Type détecté : {kind}, port {port}.",
   "add.kindCustom": "Personnalisé",
@@ -480,7 +490,7 @@ const catalog: Catalog = {
   "add.envTemplate": "Modèle",
   "add.envHint": "Lu à chaque démarrage de l’app. Modifiez le fichier, puis redémarrez pour appliquer.",
   "add.startNow": "Démarrer maintenant",
-  "add.chooseFolder": "Choisissez le dossier qui contient l'application.",
+  "add.chooseSource": "Choisissez un dossier ou collez une URL Git.",
   "add.saveAndStart": "Enregistrer et démarrer",
 
   // Agent dialog

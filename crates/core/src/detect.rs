@@ -48,6 +48,10 @@ pub struct Detection {
     pub env_files: Vec<EnvFile>,
     /// Problems the user should know about, e.g. a tool that is not installed.
     pub warnings: Vec<String>,
+    /// The project file whose settings were used: "keeprun.json" or "package.json". None
+    /// when the project has none and everything was detected.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -212,7 +216,147 @@ pub fn detect(dir: &Path) -> Result<Detection, String> {
         _ => d.port.or(env_port),
     };
     d.env_files = env_files;
+    apply_project_file(dir, &mut d);
     Ok(d)
+}
+
+/// The settings file name in a project root. Not hidden, so it shows in Explorer.
+pub const PROJECT_FILE: &str = "keeprun.json";
+
+/// How a project tells Keeprun to run it: `keeprun.json` in its root, or a `"keeprun"` key
+/// in its `package.json`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectFile {
+    /// The command that starts the app.
+    pub run: Option<String>,
+    /// Task name to command. Shown as buttons and run on demand only.
+    #[serde(default)]
+    pub tasks: Option<BTreeMap<String, String>>,
+    pub port: Option<u16>,
+}
+
+/// Read the project's settings: `keeprun.json` first, then the `"keeprun"` key of
+/// `package.json`. Returns the settings, the file they came from, and notes for the user:
+/// a file that does not parse, or both files present.
+pub fn read_project_file(dir: &Path) -> (Option<(ProjectFile, &'static str)>, Vec<String>) {
+    let mut notes = vec![];
+    let from_package = read_text(dir.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("keeprun").cloned())
+        .and_then(
+            |v| match serde_json::from_value::<ProjectFile>(v) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    notes.push(format!(
+                        "The \"keeprun\" key in package.json was ignored: {e}. Use run, tasks and port."
+                    ));
+                    None
+                }
+            },
+        );
+    let path = dir.join(PROJECT_FILE);
+    if path.is_file() {
+        let parsed = read_text(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str::<ProjectFile>(&t).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(p) => {
+                if from_package.is_some() {
+                    notes.push(
+                        "keeprun.json and a \"keeprun\" key in package.json both exist. keeprun.json is used."
+                            .into(),
+                    );
+                }
+                return (Some((p, PROJECT_FILE)), notes);
+            }
+            Err(e) => notes.push(format!(
+                "keeprun.json was ignored because it is not valid: {e}. Fix it and pick the folder again."
+            )),
+        }
+    }
+    (from_package.map(|p| (p, "package.json")), notes)
+}
+
+/// Make a project file command run under any account: a first word that is a file in the
+/// project folder stays as written, any other is looked up on PATH as the detector does.
+fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> String {
+    let command = command.trim();
+    let (first, rest) = match command.strip_prefix('"') {
+        Some(r) => match r.split_once('"') {
+            Some((f, rest)) => (f, rest),
+            None => return command.to_string(),
+        },
+        None => command.split_at(command.find(char::is_whitespace).unwrap_or(command.len())),
+    };
+    let p = Path::new(first);
+    // Absolute paths, paths into the project, cmd.exe builtins with options: as written.
+    if p.is_absolute() || first.contains(['\\', '/']) || dir.join(first).is_file() {
+        return command.to_string();
+    }
+    let has_ext = p.extension().is_some();
+    if !has_ext
+        && std::fs::read_dir(dir).is_ok_and(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                [".cmd", ".bat", ".exe", ".com"]
+                    .iter()
+                    .any(|x| n == format!("{}{x}", first.to_ascii_lowercase()))
+            })
+        })
+    {
+        return command.to_string();
+    }
+    match which(first) {
+        Some(exe) => format!("{}{rest}", quote(&exe)),
+        None => {
+            warnings.push(format!(
+                "{first} was not found on PATH or in the project folder. Install it or use a full path in {PROJECT_FILE}."
+            ));
+            command.to_string()
+        }
+    }
+}
+
+/// Put the project file's settings over what was detected: its run command first (the
+/// detected ones stay as alternatives), its tasks in place of the detected ones, its port.
+fn apply_project_file(dir: &Path, d: &mut Detection) {
+    let (file, notes) = read_project_file(dir);
+    d.warnings.extend(notes);
+    let Some((p, source)) = file else {
+        return;
+    };
+    d.source = Some(source.to_string());
+    if let Some(run) = p.run.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        let command = resolve_command(dir, run, &mut d.warnings);
+        d.suggestions.retain(|s| s.command != command);
+        d.suggestions.insert(
+            0,
+            Suggestion {
+                label: run.to_string(),
+                command,
+                detail: Some(format!("From {source}")),
+                name: String::new(),
+            },
+        );
+    }
+    if let Some(tasks) = p.tasks {
+        d.tasks = tasks
+            .into_iter()
+            .filter(|(name, cmd)| !name.trim().is_empty() && !cmd.trim().is_empty())
+            .map(|(name, cmd)| Suggestion {
+                label: cmd.trim().to_string(),
+                command: resolve_command(dir, &cmd, &mut d.warnings),
+                detail: Some(format!("From {source}")),
+                name: name.trim().to_string(),
+            })
+            .collect();
+    }
+    if p.port.is_some() {
+        d.port = p.port;
+    }
+    d.warnings.dedup();
 }
 
 fn find_ext(dir: &Path, ext: &str) -> Option<PathBuf> {
@@ -330,6 +474,7 @@ fn detect_node(dir: &Path) -> Detection {
         port,
         env_files: vec![],
         warnings,
+        source: None,
     }
 }
 
@@ -471,6 +616,7 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         port,
         env_files: vec![],
         warnings,
+        source: None,
     }
 }
 
@@ -588,6 +734,7 @@ fn detect_python(dir: &Path) -> Detection {
         port,
         env_files: vec![],
         warnings,
+        source: None,
     }
 }
 
@@ -632,6 +779,7 @@ fn detect_custom(dir: &Path) -> Detection {
         port: None,
         env_files: vec![],
         warnings: vec![],
+        source: None,
     }
 }
 
@@ -761,6 +909,94 @@ mod tests {
             .unwrap()
             .command
             .contains("run -c Release --no-launch-profile --project Api.csproj"));
+    }
+
+    #[test]
+    fn project_file_sets_run_tasks_and_port() {
+        let d = tmp("project-file");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"start":"node s.js","db:migrate":"knex migrate"},"dependencies":{"a":"1"}}"#,
+        )
+        .unwrap();
+        std::fs::write(d.join("start.cmd"), "@echo off\r\n").unwrap();
+        std::fs::write(
+            d.join(PROJECT_FILE),
+            "\u{feff}{ \"run\": \"start.cmd\", \"tasks\": { \"update\": \"start.cmd update\", \"setup\": \"start.cmd setup\" }, \"port\": 3100 }",
+        )
+        .unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.source.as_deref(), Some("keeprun.json"));
+        assert_eq!(r.suggestions[0].command, "start.cmd");
+        // The detected commands stay as alternatives.
+        assert!(r.suggestions.iter().any(|s| s.label == "npm run start"));
+        // The file's tasks replace the detected ones: no npm install, no db:migrate.
+        let tasks: Vec<(&str, &str)> = r
+            .tasks
+            .iter()
+            .map(|t| (t.name.as_str(), t.command.as_str()))
+            .collect();
+        assert_eq!(
+            tasks,
+            [("setup", "start.cmd setup"), ("update", "start.cmd update")]
+        );
+        assert_eq!(r.port, Some(3100));
+        assert!(!r.warnings.iter().any(|w| w.contains("keeprun")));
+    }
+
+    #[test]
+    fn project_file_in_package_json_and_precedence() {
+        let d = tmp("project-pkg");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"start":"node s.js","build":"tsc"},"keeprun":{"run":"serve.bat","port":4200}}"#,
+        )
+        .unwrap();
+        std::fs::write(d.join("serve.bat"), "").unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.source.as_deref(), Some("package.json"));
+        assert_eq!(r.suggestions[0].command, "serve.bat");
+        assert_eq!(r.port, Some(4200));
+        // No tasks key: the detected tasks stay.
+        assert!(r.tasks.iter().any(|t| t.name == "build"));
+
+        // keeprun.json wins over the package.json key, and the dialog says so.
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"serve.bat --prod"}"#).unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.source.as_deref(), Some("keeprun.json"));
+        assert_eq!(r.suggestions[0].command, "serve.bat --prod");
+        assert!(r.warnings.iter().any(|w| w.contains("both exist")));
+    }
+
+    #[test]
+    fn project_file_works_for_any_folder_and_reports_errors() {
+        let d = tmp("project-custom");
+        std::fs::write(d.join("run.ps1"), "").unwrap();
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"run"}"#).unwrap();
+        std::fs::write(d.join("run.cmd"), "").unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.kind, Kind::Custom);
+        assert_eq!(r.suggestions[0].command, "run");
+
+        // A broken file is reported, and detection carries on without it.
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"x", "comand":"y"}"#).unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.source, None);
+        assert!(r.warnings.iter().any(|w| w.contains("not valid")));
+
+        // A command not in the folder is looked up on PATH, or reported.
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"no-such-tool-xyz serve"}"#).unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.suggestions[0].command, "no-such-tool-xyz serve");
+        assert!(r.warnings.iter().any(|w| w.contains("no-such-tool-xyz")));
+        if let Some(cmd) = which("cmd") {
+            std::fs::write(d.join(PROJECT_FILE), r#"{"run":"cmd /c echo hi"}"#).unwrap();
+            let r = detect(&d).unwrap();
+            assert_eq!(
+                r.suggestions[0].command,
+                format!("{} /c echo hi", quote(&cmd))
+            );
+        }
     }
 
     #[test]

@@ -207,6 +207,22 @@ impl Server {
         }
         if self.access.tasks {
             tools.push(json!({
+                "name": "add_app",
+                "title": "Add app",
+                "description": "Add an app to Keeprun from a folder, or clone it from a Git URL first. The run command, tasks and port come from the project's keeprun.json (or the \"keeprun\" key of package.json), or else are detected. A clone uses this computer's Git credentials and goes to the user's clone folder unless dir is given. Returns the new app.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "source": { "type": "string", "description": "An app folder, or a Git URL (https or git@) to clone. Defaults to the current folder." },
+                        "dir": { "type": "string", "description": "With a Git URL: the folder to clone into. Defaults to <clone folder>\\<repo name>." },
+                        "branch": { "type": "string", "description": "With a Git URL: the branch to check out. Defaults to the remote's default branch." },
+                        "name": { "type": "string", "description": "App name. Defaults to the detected name." },
+                        "start": { "type": "boolean", "default": false, "description": "Start the app after adding it." }
+                    }
+                },
+                "annotations": { "destructiveHint": false, "openWorldHint": true },
+            }));
+            tools.push(json!({
                 "name": "run_task",
                 "title": "Run task",
                 "description": "Run a saved task of an app (e.g. build, migrate, test) and return its output once it ends.",
@@ -245,6 +261,10 @@ impl Server {
         }
         if name == "run_task" && !self.access.tasks {
             bail!("Running tasks is off. Start the server with --allow-tasks to allow it.");
+        }
+        // Adding an app runs its project's commands, so it is gated like tasks.
+        if name == "add_app" && !self.access.tasks {
+            bail!("Adding apps is off. Start the server with --allow-tasks to allow it.");
         }
         match name {
             "list_apps" => {
@@ -420,6 +440,66 @@ impl Server {
                     }
                 }
                 Ok(text)
+            }
+            "add_app" => {
+                let text = |k: &str| {
+                    args.get(k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                let source = text("source");
+                let mut notes = vec![];
+                let mut cloned = false;
+                let cwd = match source.as_deref() {
+                    Some(url) if keeprun_core::git::is_url(url) => {
+                        let dest = match text("dir") {
+                            Some(d) => std::path::absolute(&d)?,
+                            None => keeprun_core::user::clone_dest(url).with_context(|| {
+                                format!("Cannot tell a folder name from {url}. Give dir.")
+                            })?,
+                        };
+                        let (u, d, b) = (url.to_string(), dest.clone(), text("branch"));
+                        // No credential prompt: nobody may be at the screen to answer it.
+                        tokio::task::spawn_blocking(move || {
+                            keeprun_core::git::clone(&u, &d, b.as_deref(), false)
+                        })
+                        .await?
+                        .map_err(|e| anyhow!("git clone failed: {e}"))?;
+                        notes.push(format!("Cloned {url} into {}.", dest.display()));
+                        cloned = true;
+                        dest
+                    }
+                    Some(dir) => {
+                        if text("dir").is_some() || text("branch").is_some() {
+                            bail!("dir and branch go with a Git URL in source.");
+                        }
+                        std::path::absolute(dir)?
+                    }
+                    None => self.cwd.clone(),
+                };
+                let added = match crate::detected_app(&cwd, text("name")) {
+                    Ok(body) => self.client.send(Method::POST, "/apps", &body).await,
+                    Err(e) => Err(e),
+                };
+                let a: AppView = added.map_err(|e| {
+                    if cloned {
+                        anyhow!(
+                            "{e:#}\n\nThe clone stays in {}. Fix the cause, then call add_app with source set to that folder.",
+                            cwd.display()
+                        )
+                    } else {
+                        e
+                    }
+                })?;
+                notes.push(format!("Added {} ({}).", a.spec.id, a.spec.command));
+                if args.get("start").and_then(Value::as_bool).unwrap_or(false) {
+                    notes.push(self.start(&a.spec.id, "start").await?);
+                } else {
+                    notes.push(to_text(&detail(&a)));
+                }
+                Ok(notes.join("\n\n"))
             }
             "stop_app" => {
                 let a = self.app(args).await?;

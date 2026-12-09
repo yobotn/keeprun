@@ -131,6 +131,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "Primeiro editor encontrado (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "App padrão para o tipo de arquivo",
   "prefs.editorHint": "Caminhos de arquivo nos logs e erros são links. Clique em um para abrir o arquivo nessa linha.",
+  "prefs.cloneDir": "Pasta para aplicativos clonados do Git",
+  "prefs.cloneDirHint": "Cada clone vai para uma pasta com o nome do repositório. O keeprun add também a usa.",
   "prefs.tray": "Manter o Keeprun na área de notificação",
   "prefs.trayHint":
     "Ao fechar a janela, o Keeprun continua na área de notificação. O ícone mostra o estado dos aplicativos: verde quando tudo está bem, amarelo enquanto aplicativos iniciam ou param, laranja enquanto um aplicativo falha e reinicia, vermelho quando um aplicativo falhou ou o agente não pode ser acessado.",
@@ -340,6 +342,7 @@ const catalog: Catalog = {
   "logs.openFile": "Abrir no editor na linha {line}",
   "logs.fileNotFound": "Não foi possível encontrar {path}. Ele pode ter sido movido ou excluído desde que foi exibido.",
   "logs.noEditor": "O editor escolhido em Preferências não está instalado. Escolha outro lá.",
+  "logs.notLocal": "O Keeprun abre apenas arquivos deste computador, não de uma pasta de rede: {path}",
   "logs.cannotOpenFile": "Não foi possível abrir {path}: {error}",
   "logs.noMatch": "Nenhuma linha corresponde.",
   "logs.noOutput": "Nenhuma saída ainda.",
@@ -445,7 +448,14 @@ const catalog: Catalog = {
 
   // Caixa de diálogo Adicionar aplicativo
   "add.title": "Adicionar aplicativo",
-  "add.folder": "Pasta",
+  "add.source": "Pasta ou URL do Git",
+  "add.cloneTo": "Clonar em",
+  "add.branch": "Branch",
+  "add.branchDefault": "Branch padrão",
+  "add.clone": "Clonar",
+  "add.cloning": "Clonando",
+  "add.cloneHint": "Usa o login do Git deste computador. Depois, o Keeprun detecta o clone como qualquer pasta.",
+  "add.fromProjectFile": "O comando de início e as tarefas vêm de {file}.",
   "add.detected": "{kind} detectado.",
   "add.detectedPort": "{kind} detectado, porta {port}.",
   "add.kindCustom": "Personalizado",
@@ -469,7 +479,7 @@ const catalog: Catalog = {
   "add.envTemplate": "Modelo",
   "add.envHint": "Lido sempre que o app inicia. Edite o arquivo e reinicie para aplicar.",
   "add.startNow": "Iniciar agora",
-  "add.chooseFolder": "Escolha a pasta que contém o aplicativo.",
+  "add.chooseSource": "Escolha uma pasta ou cole uma URL do Git.",
   "add.saveAndStart": "Salvar e iniciar",
 
   // Caixa de diálogo Agente

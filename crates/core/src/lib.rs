@@ -13,5 +13,6 @@ pub mod ports;
 pub mod sessions;
 pub mod token;
 pub mod update;
+pub mod user;
 
 pub use config::{Env, Settings};

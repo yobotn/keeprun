@@ -11,7 +11,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <Property Id="KEEPRUN_USER" Secure="yes" />
-    <SetProperty Id="KEEPRUN_USER" Value="[LogonUser]" Before="CostInitialize" Sequence="execute">NOT KEEPRUN_USER</SetProperty>
+    <SetProperty Id="KEEPRUN_USER" Value="[LogonUser]" Before="CostInitialize" Sequence="execute">NOT KEEPRUN_USER AND NOT Installed</SetProperty>
     <Property Id="KEEPRUN_PORT" Secure="yes" />
     <!-- Read the current policy values first, so an upgrade that does not pass the properties
          keeps them instead of removing them. A DWORD reads back as "#1". -->
@@ -75,12 +75,18 @@
       ExeCommand="&quot;[System64Folder]net.exe&quot; stop KeeprunAgent" />
     <CustomAction Id="KeeprunInstallService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="check"
       ExeCommand="&quot;[INSTALLDIR]keeprun-agent.exe&quot; install --env prod --grant-user &quot;[KEEPRUN_USER]&quot; --port &quot;[KEEPRUN_PORT]&quot;" />
+    <!-- Repair re-registers the service but grants no one access and keeps the port: a
+         standard user can start a repair of a per-machine MSI without elevation, and could
+         otherwise pass KEEPRUN_USER or KEEPRUN_PORT to this LocalSystem action. -->
+    <CustomAction Id="KeeprunRepairService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[INSTALLDIR]keeprun-agent.exe&quot; install --env prod --no-grant" />
     <CustomAction Id="KeeprunUninstallService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
       ExeCommand="&quot;[INSTALLDIR]keeprun-agent.exe&quot; uninstall --env prod" />
 
     <InstallExecuteSequence>
       <Custom Action="KeeprunStopBeforeInstall" Before="InstallFiles">NOT REMOVE</Custom>
-      <Custom Action="KeeprunInstallService" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="KeeprunInstallService" After="InstallFiles">NOT Installed AND NOT REMOVE</Custom>
+      <Custom Action="KeeprunRepairService" After="InstallFiles">Installed AND NOT REMOVE</Custom>
       <Custom Action="KeeprunStopBeforeRemove" Before="RemoveFiles">REMOVE="ALL"</Custom>
       <!-- On upgrade the new version reinstalls the service, so only remove it on a real uninstall. -->
       <Custom Action="KeeprunUninstallService" After="KeeprunStopBeforeRemove">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>

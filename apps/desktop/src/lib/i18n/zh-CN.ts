@@ -134,6 +134,8 @@ const catalog: Catalog = {
   "prefs.editorAuto": "找到的第一个编辑器 (VS Code、Cursor、Windsurf)",
   "prefs.editorDefault": "该文件类型的默认应用",
   "prefs.editorHint": "日志和错误中的文件路径是链接。单击即可在该行打开文件。",
+  "prefs.cloneDir": "从 Git 克隆的应用所在文件夹",
+  "prefs.cloneDirHint": "每个克隆都放在以仓库命名的文件夹中。keeprun add 也使用它。",
   "prefs.tray": "将 Keeprun 保留在通知区域",
   "prefs.trayHint":
     "关闭窗口后，Keeprun 会保留在通知区域。其图标显示应用的运行状况: 绿色表示一切正常，黄色表示有应用正在启动或停止，橙色表示有应用崩溃后正在重启，红色表示有应用失败或无法连接到代理。",
@@ -327,6 +329,7 @@ const catalog: Catalog = {
   "logs.openFile": "在编辑器中打开第 {line} 行",
   "logs.fileNotFound": "找不到 {path}。它可能在输出后被移动或删除了。",
   "logs.noEditor": "首选项中选择的编辑器未安装。请在那里选择其他编辑器。",
+  "logs.notLocal": "Keeprun 只打开此计算机上的文件，不打开网络共享上的文件：{path}",
   "logs.cannotOpenFile": "无法打开 {path}：{error}",
   "logs.noMatch": "没有匹配的行。",
   "logs.noOutput": "还没有输出。",
@@ -432,7 +435,14 @@ const catalog: Catalog = {
 
   // 添加应用对话框
   "add.title": "添加应用",
-  "add.folder": "文件夹",
+  "add.source": "文件夹或 Git URL",
+  "add.cloneTo": "克隆到",
+  "add.branch": "分支",
+  "add.branchDefault": "默认分支",
+  "add.clone": "克隆",
+  "add.cloning": "正在克隆",
+  "add.cloneHint": "使用这台电脑的 Git 登录信息。之后 Keeprun 会像检测普通文件夹一样检测克隆。",
+  "add.fromProjectFile": "启动命令和任务来自 {file}。",
   "add.detected": "检测到 {kind}。",
   "add.detectedPort": "检测到 {kind}，端口 {port}。",
   "add.kindCustom": "自定义",
@@ -452,7 +462,7 @@ const catalog: Catalog = {
   "add.envTemplate": "模板",
   "add.envHint": "每次启动应用时读取。编辑文件后重启即可生效。",
   "add.startNow": "立即启动",
-  "add.chooseFolder": "选择包含应用的文件夹。",
+  "add.chooseSource": "选择一个文件夹，或粘贴 Git URL。",
   "add.saveAndStart": "保存并启动",
 
   // 代理对话框

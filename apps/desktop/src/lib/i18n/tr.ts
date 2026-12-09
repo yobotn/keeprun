@@ -132,6 +132,8 @@ const tr: Catalog = {
   "prefs.editorAuto": "Bulunan ilk düzenleyici (VS Code, Cursor, Windsurf)",
   "prefs.editorDefault": "Dosya türü için varsayılan uygulama",
   "prefs.editorHint": "Günlüklerdeki ve hatalardaki dosya yolları bağlantıdır. Dosyayı o satırda açmak için birine tıklayın.",
+  "prefs.cloneDir": "Git'ten klonlanan uygulamaların klasörü",
+  "prefs.cloneDirHint": "Her klon, deponun adını taşıyan bir klasöre gider. keeprun add de bunu kullanır.",
   "prefs.tray": "Keeprun'u bildirim alanında tut",
   "prefs.trayHint":
     "Pencereyi kapatmak Keeprun'u bildirim alanında tutar. Simgesi uygulamaların durumunu gösterir: her şey yolundayken yeşil, uygulamalar başlarken veya dururken sarı, bir uygulama kilitlenip yeniden başlarken turuncu, bir uygulama başarısız olduğunda veya aracıya ulaşılamadığında kırmızı.",
@@ -328,6 +330,7 @@ const tr: Catalog = {
   "logs.openFile": "Düzenleyicide {line}. satırda aç",
   "logs.fileNotFound": "{path} bulunamadı. Yazdırıldıktan sonra taşınmış veya silinmiş olabilir.",
   "logs.noEditor": "Tercihler'de seçilen düzenleyici yüklü değil. Oradan başka birini seçin.",
+  "logs.notLocal": "Keeprun yalnızca bu bilgisayardaki dosyaları açar, ağ paylaşımındakileri açmaz: {path}",
   "logs.cannotOpenFile": "{path} açılamıyor: {error}",
   "logs.noMatch": "Eşleşen satır yok.",
   "logs.noOutput": "Henüz çıktı yok.",
@@ -434,7 +437,14 @@ const tr: Catalog = {
 
   // Add app dialog
   "add.title": "Uygulama ekle",
-  "add.folder": "Klasör",
+  "add.source": "Klasör veya Git URL'si",
+  "add.cloneTo": "Şuraya klonla",
+  "add.branch": "Dal",
+  "add.branchDefault": "Varsayılan dal",
+  "add.clone": "Klonla",
+  "add.cloning": "Klonlanıyor",
+  "add.cloneHint": "Bu bilgisayarın Git oturum açma bilgilerini kullanır. Ardından Keeprun klonu her klasör gibi algılar.",
+  "add.fromProjectFile": "Başlatma komutu ve görevler {file} dosyasından gelir.",
   "add.detected": "Algılandı: {kind}.",
   "add.detectedPort": "Algılandı: {kind}, bağlantı noktası {port}.",
   "add.kindCustom": "Özel",
@@ -456,7 +466,7 @@ const tr: Catalog = {
   "add.envTemplate": "Şablon",
   "add.envHint": "Uygulama her başladığında okunur. Dosyayı düzenleyin, uygulamak için yeniden başlatın.",
   "add.startNow": "Şimdi başlat",
-  "add.chooseFolder": "Uygulamayı içeren klasörü seçin.",
+  "add.chooseSource": "Bir klasör seçin veya bir Git URL'si yapıştırın.",
   "add.saveAndStart": "Kaydet ve başlat",
 
   // Agent dialog

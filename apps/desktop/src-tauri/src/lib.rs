@@ -57,6 +57,55 @@ fn detect(path: PathBuf) -> Result<Detection, String> {
     keeprun_core::detect::detect(&path)
 }
 
+/// Whether the Add dialog's folder field holds a Git URL.
+#[tauri::command]
+fn is_git_url(text: String) -> bool {
+    keeprun_core::git::is_url(&text)
+}
+
+/// The folder new clones go in, from the user settings shared with the CLI.
+#[tauri::command]
+fn clone_dir() -> String {
+    keeprun_core::user::UserSettings::load()
+        .clone_dir()
+        .display()
+        .to_string()
+}
+
+/// Save the clone folder. Empty goes back to the default.
+#[tauri::command]
+fn set_clone_dir(dir: String) -> Result<String, String> {
+    let mut user = keeprun_core::user::UserSettings::load();
+    let dir = dir.trim();
+    user.clone_dir = if dir.is_empty() {
+        None
+    } else {
+        let p = PathBuf::from(dir);
+        if !p.is_absolute() {
+            return Err(format!(
+                "{dir} is not a full path. Use one such as {}.",
+                keeprun_core::user::default_clone_dir().display()
+            ));
+        }
+        Some(p)
+    };
+    user.save()?;
+    Ok(user.clone_dir().display().to_string())
+}
+
+/// Where a clone of `url` goes by default: `<clone folder>\<repo name>`.
+#[tauri::command]
+fn clone_dest(url: String) -> Option<String> {
+    keeprun_core::user::clone_dest(&url).map(|p| p.display().to_string())
+}
+
+/// Clone for the Add dialog. The user clicked, so Git may ask for credentials.
+#[tauri::command(async)]
+fn clone_repo(url: String, dest: PathBuf, branch: Option<String>) -> Result<String, String> {
+    keeprun_core::git::clone(&url, &dest, branch.as_deref(), true)?;
+    Ok(dest.display().to_string())
+}
+
 #[tauri::command(async)]
 fn read_env_file(path: PathBuf) -> Result<BTreeMap<String, String>, String> {
     let text = std::fs::read_to_string(&path)
@@ -197,6 +246,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             agent_connection,
             detect,
+            is_git_url,
+            clone_dir,
+            set_clone_dir,
+            clone_dest,
+            clone_repo,
             read_env_file,
             looks_secret,
             take_launch_folder,

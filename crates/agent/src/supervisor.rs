@@ -8,7 +8,7 @@ use crate::copies;
 use crate::db::Db;
 use crate::health;
 use crate::job::{self, Job};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
@@ -506,7 +506,6 @@ impl Supervisor {
     pub fn load(settings: Arc<Settings>) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&settings.data_dir)?;
         let db = Db::open(&settings.data_dir.join("keeprun.db"))?;
-        migrate_json(&settings, &db)?;
         let ncpu = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1) as f32;
@@ -1085,6 +1084,19 @@ impl Supervisor {
                 .push(Stream::System, format!("Env file not loaded: {e}"));
         }
         m.rt.lock().unwrap().env_file_loaded = file.and_then(Result::ok);
+        if job::runs_as_local_system() {
+            if let Some(group) = crate::acl::writable_by_everyone(&spec.cwd) {
+                m.logs.push(
+                    Stream::System,
+                    format!(
+                        "Warning: {group} can change files in {}, and Keeprun runs them as LocalSystem. \
+                         Any user of this computer could run code with full control of it. \
+                         Move the app under your user folder, or remove that access.",
+                        spec.cwd.display()
+                    ),
+                );
+            }
+        }
         // A copy started outside Keeprun would hold the port and print errors nobody sees here.
         self.end_copies(std::slice::from_ref(m));
         // PORT=auto: a free port, the same as last time when it is still free.
@@ -2288,23 +2300,6 @@ fn describe_changes(a: &AppSpec, b: &AppSpec) -> String {
         );
     }
     parts.join(", ")
-}
-
-/// Import apps.json written by the M0 agent, once.
-fn migrate_json(settings: &Settings, db: &Db) -> Result<()> {
-    let path = settings.apps_path();
-    if !path.is_file() || !db.is_empty()? {
-        return Ok(());
-    }
-    let text = std::fs::read_to_string(&path)?;
-    let specs: Vec<AppSpec> = serde_json::from_str(&text)
-        .with_context(|| format!("Invalid app list in {}", path.display()))?;
-    for s in &specs {
-        db.insert_app(s)?;
-    }
-    std::fs::rename(&path, path.with_extension("json.migrated"))?;
-    tracing::info!(count = specs.len(), "imported apps.json into the database");
-    Ok(())
 }
 
 async fn wait_until_done(m: &Managed, generation: u64, timeout: Duration) -> bool {

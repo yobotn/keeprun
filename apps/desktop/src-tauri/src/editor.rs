@@ -65,6 +65,75 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A network share or device path (`\\server\share`, `\\?\`). Even checking whether such a
+/// file exists connects to the server and sends the user's Windows credentials, so a path
+/// printed by an app is never followed there.
+fn is_remote(p: &Path) -> bool {
+    let s = p.as_os_str().to_string_lossy();
+    s.starts_with(r"\\") || s.starts_with("//")
+}
+
+/// Types that open in a viewer or editor by default. Others, scripts such as `.js` and `.py`
+/// among them, may run when opened, so they open in Notepad instead.
+const VIEW_BY_DEFAULT: &[&str] = &[
+    "astro",
+    "c",
+    "cc",
+    "cfg",
+    "conf",
+    "cpp",
+    "cs",
+    "cshtml",
+    "css",
+    "csv",
+    "dart",
+    "env",
+    "go",
+    "gql",
+    "gradle",
+    "graphql",
+    "h",
+    "hpp",
+    "htm",
+    "html",
+    "ini",
+    "java",
+    "json",
+    "jsonc",
+    "jsx",
+    "kt",
+    "less",
+    "lock",
+    "log",
+    "md",
+    "mdx",
+    "mts",
+    "cts",
+    "prisma",
+    "properties",
+    "razor",
+    "rs",
+    "sass",
+    "scss",
+    "sql",
+    "svelte",
+    "swift",
+    "toml",
+    "ts",
+    "tsx",
+    "txt",
+    "vue",
+    "xml",
+    "yaml",
+    "yml",
+];
+
+fn view_by_default(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIEW_BY_DEFAULT.iter().any(|v| v.eq_ignore_ascii_case(e)))
+}
+
 fn find_launcher(file: &str, folders: &[&str]) -> Option<PathBuf> {
     let on_path = std::env::var_os("PATH")
         .into_iter()
@@ -81,7 +150,8 @@ fn find_launcher(file: &str, folders: &[&str]) -> Option<PathBuf> {
     on_path.chain(installed).find(|f| f.is_file())
 }
 
-/// Errors the UI translates: `not-found` and `no-editor`. Anything else is shown as is.
+/// Errors the UI translates: `not-found`, `not-local` and `no-editor`. Anything else is
+/// shown as is.
 #[tauri::command(async)]
 pub fn open_in_editor(
     app: tauri::AppHandle,
@@ -92,6 +162,9 @@ pub fn open_in_editor(
     editor: String,
 ) -> Result<(), String> {
     let file = resolve(&cwd, &path);
+    if is_remote(&file) {
+        return Err("not-local".into());
+    }
     if !file.is_file() {
         return Err("not-found".into());
     }
@@ -123,6 +196,17 @@ pub fn open_in_editor(
         if editor != "auto" {
             return Err("no-editor".into());
         }
+    }
+    if !view_by_default(&file) {
+        let notepad = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+            .join(r"System32\notepad.exe");
+        return Command::new(notepad)
+            .arg(&file)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string());
     }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
@@ -158,5 +242,24 @@ mod tests {
             resolve(cwd, r"\\srv\share\a.py"),
             PathBuf::from(r"\\srv\share\a.py")
         );
+    }
+
+    #[test]
+    fn refuses_network_paths_and_runs_nothing_by_default() {
+        let cwd = Path::new(r"C:\apps\web");
+        for p in [
+            r"\\srv\share\a.ts",
+            "//srv/share/a.ts",
+            r"\\?\UNC\srv\share\a.ts",
+            "%5C%5Csrv%5Cshare%5Ca.ts",
+        ] {
+            assert!(is_remote(&resolve(cwd, p)), "{p}");
+        }
+        assert!(!is_remote(&resolve(cwd, "src/a.ts")));
+        assert!(!is_remote(&resolve(cwd, r"D:\x\y.js")));
+        assert!(view_by_default(Path::new("a.TSX")));
+        for p in ["a.js", "a.py", "a.exe", "a.bat", "a.lnk", "a.hta", "a"] {
+            assert!(!view_by_default(Path::new(p)), "{p}");
+        }
     }
 }

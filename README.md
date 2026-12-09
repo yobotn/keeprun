@@ -130,7 +130,7 @@ Then open Keeprun, press **Add app** (`Ctrl+N`), pick the app folder and choose 
 ### From a terminal
 
 ```powershell
-keeprun add --cwd D:\apps\hr-portal --port 4100 --start   # detect, add, start
+keeprun add --cwd C:\Users\me\apps\hr-portal --port 4100 --start   # detect, add, start
 keeprun list                                              # status, CPU, memory, ports
 keeprun logs hr-portal -f                                 # follow the logs
 keeprun run hr-portal db:migrate                          # run a saved task
