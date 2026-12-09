@@ -86,7 +86,7 @@ function Invoke-AsOutsider([string]$command) {
     $p.ExitCode
 }
 try {
-    New-LocalUser $outsider -Password $secure -NoPasswordExpiry -ErrorAction Stop | Out-Null
+    New-LocalUser $outsider -Password $secure -PasswordNeverExpires -ErrorAction Stop | Out-Null
     $code = Invoke-AsOutsider 'list'
     Check 'Pipe refuses a user outside Keeprun Users' { $code -ne 0 -and (Get-Content $out -Raw) -match 'Keeprun Users' }
     net localgroup 'Keeprun Users' $outsider /add *> $null
