@@ -52,7 +52,7 @@ without naming it.
 
 ```text
 keeprun mcp                  Read tools plus start, stop, restart and migrate
-keeprun mcp --read-only      Only status, logs, errors and events
+keeprun mcp --read-only      Only status, logs, errors, events and ports (free_port only holds a port)
 keeprun mcp --allow-tasks    Also run saved tasks (build, migrate, test) and add apps
 keeprun mcp --env dev        Use the dev agent
 ```
