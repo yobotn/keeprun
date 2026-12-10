@@ -11,7 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use keeprun_core::model::{
-    ApiError, AppView, Event, Health, IssueReport, NewApp, RunTask, UpdateApp,
+    ApiError, AppView, Event, FreePort, FreePortRequest, Health, IssueReport, NewApp, PortsReport,
+    RunTask, UpdateApp,
 };
 use keeprun_core::{Env, Settings};
 use serde::Deserialize;
@@ -46,6 +47,8 @@ pub fn router(state: AppState) -> Router {
         .route("/apps/{id}/issue", get(app_issue).delete(clear_issue))
         .route("/apps/{id}/migration", delete(dismiss_migration))
         .route("/apps/{id}/build", delete(dismiss_build))
+        .route("/ports", get(list_ports))
+        .route("/ports/free", post(free_port))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Router::new()
@@ -341,4 +344,34 @@ async fn all_events(
     Query(q): Query<LimitQuery>,
 ) -> ApiResult<Vec<Event>> {
     st.sup.events(None, q.limit.unwrap_or(100)).map(Json)
+}
+
+#[derive(Deserialize)]
+struct PortQuery {
+    port: Option<u16>,
+}
+
+/// Who listens on which port, and the ports held for coding agents. `?port=` keeps one.
+async fn list_ports(
+    State(st): State<AppState>,
+    Query(q): Query<PortQuery>,
+) -> ApiResult<PortsReport> {
+    let sup = st.sup.clone();
+    tokio::task::spawn_blocking(move || sup.ports(q.port))
+        .await
+        .map(Json)
+        .map_err(|e| SupError::Internal(e.into()))
+}
+
+/// A free port for a server a coding agent starts itself, held for a few minutes.
+async fn free_port(
+    State(st): State<AppState>,
+    body: Option<Json<FreePortRequest>>,
+) -> ApiResult<FreePort> {
+    let sup = st.sup.clone();
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    tokio::task::spawn_blocking(move || sup.free_port(req))
+        .await
+        .map_err(|e| SupError::Internal(e.into()))?
+        .map(Json)
 }

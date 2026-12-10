@@ -12,6 +12,7 @@ mod api;
 mod copies;
 mod db;
 mod dpapi;
+mod free_ports;
 mod health;
 mod job;
 mod pipe;

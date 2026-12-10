@@ -12,9 +12,10 @@ use anyhow::{anyhow, Result};
 use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
-    BuildStatus, EnvFileStatus, Event, EventKind, HealthStatus, IssueReport, LogLine,
-    MigrationStatus, NewApp, OutsideCopy, PortKind, PortMismatch, PortUse, RestartPolicy, RunPhase,
-    RunTask, Stats, Stream, TaskRun, TaskSpec, UpdateApp,
+    BuildStatus, EnvFileStatus, Event, EventKind, FreePort, FreePortRequest, HealthStatus,
+    IssueReport, LogLine, MigrationStatus, NewApp, OutsideCopy, PortHolder, PortKind, PortMismatch,
+    PortUse, PortsReport, RestartPolicy, RunPhase, RunTask, Stats, Stream, TaskRun, TaskSpec,
+    UpdateApp,
 };
 use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
@@ -85,6 +86,8 @@ pub struct Supervisor {
     db: Db,
     apps: RwLock<BTreeMap<String, Arc<Managed>>>,
     ncpu: f32,
+    /// Ports handed out to coding agents and still held.
+    holds: crate::free_ports::Holds,
 }
 
 struct Managed {
@@ -518,6 +521,7 @@ impl Supervisor {
             db,
             apps: RwLock::new(BTreeMap::new()),
             ncpu,
+            holds: Default::default(),
         });
         {
             let mut apps = sup.apps.write().unwrap();
@@ -1041,6 +1045,74 @@ impl Supervisor {
             .collect()
     }
 
+    /// A free port for a server a coding agent starts itself, held for a few minutes so no
+    /// other caller, and no `PORT=auto` app, gets it meanwhile. Ports other apps are set to
+    /// are skipped as well: they are taken as soon as those apps start.
+    pub fn free_port(&self, req: FreePortRequest) -> Result<FreePort, SupError> {
+        let hold = Duration::from_secs(keeprun_core::model::PORT_HOLD_SECS);
+        self.holds
+            .take(req.label.as_deref(), hold, |held| {
+                let mut avoid = self.other_ports("");
+                avoid.extend_from_slice(held);
+                job::free_port(req.prefer.filter(|p| *p != 0), &avoid)
+            })
+            .map_err(SupError::Conflict)
+    }
+
+    /// Every process listening on a TCP port, with the Keeprun app whose process tree holds
+    /// it, and the ports held for coding agents. `only` keeps one port.
+    pub fn ports(&self, only: Option<u16>) -> PortsReport {
+        // Process id -> (app id, app folder), for apps and their tasks.
+        let mut owners: HashMap<u32, (String, PathBuf)> = HashMap::new();
+        for (id, m) in self.apps.read().unwrap().iter() {
+            let cwd = m.spec.read().unwrap().cwd.clone();
+            let jobs = [
+                m.rt.lock().unwrap().job.clone(),
+                m.task.lock().unwrap().job.clone(),
+            ];
+            for job in jobs.into_iter().flatten() {
+                for pid in job.process_ids() {
+                    owners.insert(pid, (id.clone(), cwd.clone()));
+                }
+            }
+        }
+        let mut listening: Vec<PortHolder> = vec![];
+        for l in job::listeners() {
+            if only.is_some_and(|p| p != l.port) {
+                continue;
+            }
+            let addr = l.addr.to_string();
+            if let Some(h) = listening
+                .iter_mut()
+                .find(|h| h.port == l.port && h.pid == l.pid)
+            {
+                if !h.addresses.contains(&addr) {
+                    h.addresses.push(addr);
+                }
+                h.local_only &= l.addr.is_loopback();
+                continue;
+            }
+            let owner = owners.get(&l.pid);
+            listening.push(PortHolder {
+                port: l.port,
+                pid: l.pid,
+                process: match l.pid {
+                    0 => String::new(),
+                    4 => "System".into(),
+                    pid => job::process_name(pid).unwrap_or_default(),
+                },
+                addresses: vec![addr],
+                local_only: l.addr.is_loopback(),
+                app: owner.map(|(id, _)| id.clone()),
+                folder: owner.map(|(_, cwd)| cwd.clone()),
+            });
+        }
+        listening.sort_by_key(|h| (h.port, h.pid));
+        let mut held = self.holds.list();
+        held.retain(|h| only.is_none_or(|p| p == h.port));
+        PortsReport { listening, held }
+    }
+
     fn auto_port_path(&self, id: &str) -> PathBuf {
         self.settings.logs_dir().join(id).join("auto-port")
     }
@@ -1121,7 +1193,10 @@ impl Supervisor {
         let mut refused = None;
         if keeprun_core::model::wants_auto_port(&env) {
             let prefer = m.rt.lock().unwrap().auto_port;
-            match job::free_port(prefer, &self.other_ports(&id)) {
+            // Ports held for coding agents are about to be taken too.
+            let mut avoid = self.other_ports(&id);
+            avoid.extend(self.holds.ports());
+            match job::free_port(prefer, &avoid) {
                 Some(port) => {
                     if let Some(k) = env.keys().find(|k| k.eq_ignore_ascii_case("PORT")).cloned() {
                         env.insert(k, port.to_string());

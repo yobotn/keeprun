@@ -142,6 +142,7 @@ keeprun run hr-portal db:migrate                          # run a saved task
 kr agent-setup     # in the app folder: tells Claude Code, Codex and others to use Keeprun
 kr restart         # what agents run: restart, wait, print the URL or the new errors
 kr migrate         # run the migrate task, then restart
+kr port            # a free port for a server the agent starts itself, held so no other agent takes it
 ```
 
 When the database needs migrating, the app shows it and offers **Migrate and restart**.

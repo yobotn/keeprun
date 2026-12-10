@@ -578,6 +578,69 @@ pub struct Event {
     pub user: Option<String>,
 }
 
+/// How long a port handed out by `free_port` stays held for the caller.
+pub const PORT_HOLD_SECS: u64 = 300;
+
+/// Ask for a free port for a server a coding agent starts itself (tests, a scratch server).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FreePortRequest {
+    /// The port to use when it is free, e.g. the one the project usually takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer: Option<u16>,
+    /// Who the port is for, shown by `keeprun ports`: usually the caller's folder.
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// A free port, held for `hold_secs` so no other caller gets it while the server starts.
+/// RigSweep's `free_port` answers with the same fields, so agent instructions work with
+/// either; change them in both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreePort {
+    pub port: u16,
+    /// Unix time in seconds when the hold ends.
+    pub held_until: u64,
+    pub hold_secs: u64,
+    /// Who handed it out: "keeprun" or "rigsweep".
+    pub source: String,
+}
+
+/// A process listening on a TCP port.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortHolder {
+    pub port: u16,
+    pub pid: u32,
+    /// Executable name, e.g. "node.exe". Empty when Windows does not say.
+    pub process: String,
+    /// The addresses it listens at, e.g. ["0.0.0.0", "::"].
+    pub addresses: Vec<String>,
+    /// Only this computer can open it: every address is loopback.
+    pub local_only: bool,
+    /// The Keeprun app whose process tree holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// The app's folder. Only for Keeprun apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+}
+
+/// A port `free_port` handed out that is still held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPort {
+    pub port: u16,
+    /// Unix time in seconds when the hold ends.
+    pub held_until: u64,
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Who listens on which port, and the ports held for callers of `free_port`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortsReport {
+    pub listening: Vec<PortHolder>,
+    pub held: Vec<HeldPort>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stream {

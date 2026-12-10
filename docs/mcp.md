@@ -39,6 +39,8 @@ without naming it.
 | `read_logs` | Recent output, with `tail`, `errors_only` (errors and their stack traces, not every stderr line) and `search` |
 | `get_errors` | Errors the app printed while running, as a ready fix prompt |
 | `list_events` | Started, stopped, crashed, restarted, config changed |
+| `free_port` | A free port for a server the agent starts itself, held for 5 minutes so no other agent gets it. `prefer` takes a port the project usually uses. See [Free ports](#free-ports) |
+| `who_is_on_port` | Which process listens on a port, its addresses, and the Keeprun app it belongs to, plus the ports `free_port` holds |
 | `start_app` | Start, end copies running outside Keeprun, and wait until it runs |
 | `stop_app` | Stop the app and its process tree |
 | `restart_app` | Restart and wait until it runs. Returns the first output of the new run |
@@ -61,9 +63,30 @@ because an added project's `keeprun.json` names commands that then run. Removing
 variables and running arbitrary commands are not available through MCP. Use the desktop app or
 the CLI for those.
 
-`keeprun agent-setup` in an app folder adds this server to Claude Code and writes a note to the
-app's `CLAUDE.md` or `AGENTS.md`. Agents that only have a shell use `kr restart` and
+`keeprun agent-setup` in an app folder adds this server and the `free-port` skill to Claude Code
+and writes a note to the app's `CLAUDE.md` or `AGENTS.md`. Agents that only have a shell use `kr restart` and
 `kr migrate` from that note.
+
+## Free ports
+
+Agents start servers of their own: tests, previews, a second worktree. Trying 3000, 3001 and
+so on collides with other agents and with the apps Keeprun runs. `free_port` (or `kr port` in a
+shell) hands out a port and holds it in the agent service for 5 minutes, so two agents asking
+at the same time never get the same one, and an app set to `PORT=auto` skips it too. Ports
+other apps are set to are skipped as well.
+
+```json
+{ "port": 3002, "held_until": 1765330000, "hold_secs": 300, "source": "keeprun" }
+```
+
+`held_until` is Unix time in seconds. RigSweep's `free_port` answers with the same fields, and
+asks Keeprun when it runs, so agent instructions work with either. At most 64 ports are held
+at once.
+
+`keeprun agent-setup` also adds the `free-port` skill to Claude Code
+(`%USERPROFILE%\.claude\skills\free-port\SKILL.md`), which tells agents to take a port
+before starting a server. The skill is in the repository at `skills/free-port/SKILL.md` for
+other agents.
 
 ## Why use it
 

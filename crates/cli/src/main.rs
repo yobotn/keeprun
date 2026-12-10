@@ -6,8 +6,9 @@ use futures_util::StreamExt;
 use keeprun_core::client::{AgentError, Method, StatusCode};
 use keeprun_core::detect;
 use keeprun_core::model::{
-    looks_secret, parse_dotenv, AppState, AppView, Event, Health, IssueReport, LogLine, NewApp,
-    RestartPolicy, RunPhase, RunTask, Stream, TaskSpec, UpdateApp,
+    looks_secret, parse_dotenv, AppState, AppView, Event, FreePort, FreePortRequest, Health,
+    IssueReport, LogLine, NewApp, PortsReport, RestartPolicy, RunPhase, RunTask, Stream, TaskSpec,
+    UpdateApp,
 };
 use keeprun_core::{ports, update, Env, Settings};
 use std::collections::{BTreeMap, BTreeSet};
@@ -348,9 +349,36 @@ enum Cmd {
         #[arg(long)]
         no_migrate: bool,
     },
+    /// Get a free port for a server you start yourself (tests, a scratch server). Prints only
+    /// the number. Keeprun holds it for 5 minutes, so no other agent, and no PORT=auto app,
+    /// gets it while your server starts. Ports Keeprun apps are set to are skipped.
+    ///
+    /// Examples:
+    ///   $env:PORT = kr port; npm run dev
+    ///   kr port --prefer 5173
+    ///   kr port --json
+    Port {
+        /// Use this port when it is free.
+        #[arg(long)]
+        prefer: Option<u16>,
+        /// Who the port is for, shown by `keeprun ports`. Defaults to the current folder.
+        #[arg(long = "for", value_name = "LABEL")]
+        label: Option<String>,
+    },
+    /// Show who listens on which port: process, PID, address and the Keeprun app, plus the
+    /// ports `keeprun port` is holding.
+    ///
+    /// Examples:
+    ///   keeprun ports
+    ///   keeprun ports 3000
+    Ports {
+        /// Only this port.
+        port: Option<u16>,
+    },
     /// Tell coding agents in an app folder to use Keeprun: adds a short note to its CLAUDE.md
     /// or AGENTS.md (restart with `kr restart`, migrate with `kr migrate`, never start the app
-    /// themselves), and adds the Keeprun MCP server to Claude Code when it is installed.
+    /// themselves), and adds the Keeprun MCP server and the free-port skill to Claude Code
+    /// when it is installed.
     ///
     /// Examples:
     ///   kr agent-setup
@@ -1274,6 +1302,37 @@ async fn run() -> Result<()> {
             }
             migrate(&c, &a, !no_restart).await?;
         }
+        Cmd::Port { prefer, label } => {
+            let label = label.or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|d| d.display().to_string())
+            });
+            let p: FreePort = c
+                .send(
+                    Method::POST,
+                    "/ports/free",
+                    &FreePortRequest { prefer, label },
+                )
+                .await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                println!("{}", p.port);
+            }
+        }
+        Cmd::Ports { port } => {
+            let path = match port {
+                Some(p) => format!("/ports?port={p}"),
+                None => "/ports".into(),
+            };
+            let r: PortsReport = c.get(&path).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_ports(&r, port);
+            }
+        }
         Cmd::AgentSetup { app, no_mcp } => {
             let a = one(&c, &app).await?;
             agent_setup(&a, no_mcp)?;
@@ -1744,6 +1803,88 @@ async fn migrate(c: &Client, a: &AppView, restart: bool) -> Result<()> {
 
 /// Write the note for coding agents, and add the MCP server to Claude Code when it is
 /// installed and does not have it yet.
+/// Unix time in seconds.
+fn now_secs() -> u64 {
+    now_ms() / 1000
+}
+
+/// Lines for `keeprun ports`, one per listening process, then the held ports.
+fn ports_text(r: &PortsReport, only: Option<u16>, now: u64) -> Vec<String> {
+    let mut out = vec![];
+    if r.listening.is_empty() && r.held.is_empty() {
+        out.push(match only {
+            Some(p) => format!("Nothing listens on port {p}, and it is not held."),
+            None => "Nothing listens on a TCP port.".into(),
+        });
+        return out;
+    }
+    for h in &r.listening {
+        let process = match h.process.as_str() {
+            "" => "?",
+            p => p,
+        };
+        let mut line = format!(
+            "{:<6} {:<7} {:<22} {}",
+            h.port,
+            h.pid,
+            process,
+            h.addresses.join(", ")
+        );
+        if let Some(app) = &h.app {
+            line.push_str(&format!("  app {app}"));
+        }
+        out.push(line.trim_end().to_string());
+    }
+    for h in &r.held {
+        let left = h.held_until.saturating_sub(now);
+        let mut line = format!("{:<6} held for {}:{:02} more", h.port, left / 60, left % 60);
+        if let Some(l) = &h.label {
+            line.push_str(&format!(" for {l}"));
+        }
+        out.push(line);
+    }
+    if let Some(app) = r.listening.iter().find_map(|h| h.app.as_ref()) {
+        if only.is_some() {
+            out.push(format!(
+                "Keeprun runs {app}. Restart it with `kr restart {app}`, or stop it with `kr stop {app}`."
+            ));
+        }
+    }
+    out
+}
+
+fn print_ports(r: &PortsReport, only: Option<u16>) {
+    for line in ports_text(r, only, now_secs()) {
+        println!("{line}");
+    }
+}
+
+/// The free-port skill for coding agents, shared with RigSweep.
+const FREE_PORT_SKILL: &str = include_str!("../../../skills/free-port/SKILL.md");
+/// In every copy of the skill, Keeprun's or RigSweep's: one we may replace.
+const SKILL_MARK: &str = "<!-- free-port skill, shared by Keeprun and RigSweep.";
+
+/// Write the free-port skill to `dir`\free-port\SKILL.md, unless a skill of that name is
+/// there that we did not write. Returns the path when it changed.
+fn write_skill(dir: &std::path::Path) -> Result<Option<PathBuf>> {
+    let path = dir.join("free-port").join("SKILL.md");
+    let want = FREE_PORT_SKILL.replace("\r\n", "\n");
+    match std::fs::read_to_string(&path) {
+        Ok(t) if t.replace("\r\n", "\n") == want => return Ok(None),
+        Ok(t) if !t.contains(SKILL_MARK) => return Ok(None),
+        _ => {}
+    }
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, want).with_context(|| format!("Cannot write {}", path.display()))?;
+    Ok(Some(path))
+}
+
+/// The skill in the user's Claude Code skills folder, %USERPROFILE%\.claude\skills.
+fn install_skill() -> Result<Option<PathBuf>> {
+    let home = std::env::var_os("USERPROFILE").context("USERPROFILE is not set")?;
+    write_skill(&PathBuf::from(home).join(".claude").join("skills"))
+}
+
 fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
     use keeprun_core::agent_note::{write, Written};
     let cwd = &a.spec.cwd;
@@ -1766,6 +1907,14 @@ fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
         println!("Claude Code is not installed, so no MCP server was added. Other agents: see `keeprun mcp --help`.");
         return Ok(());
     };
+    match install_skill() {
+        Ok(Some(path)) => println!(
+            "Added the free-port skill to Claude Code ({}).",
+            path.display()
+        ),
+        Ok(None) => {}
+        Err(e) => println!("Could not add the free-port skill: {e:#}"),
+    }
     let has = std::process::Command::new(&claude)
         .args(["mcp", "get", "keeprun"])
         .stdin(std::process::Stdio::null())
@@ -1862,6 +2011,55 @@ fn join_command(args: &[String]) -> String {
 mod tests {
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn skill_is_written_once_and_never_over_a_foreign_one() {
+        let d = std::env::temp_dir().join(format!("kr-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = super::write_skill(&d).unwrap().unwrap();
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("---\nname: free-port"));
+        assert_eq!(super::write_skill(&d).unwrap(), None);
+        // An older copy of ours is brought up to date.
+        std::fs::write(&path, format!("{}\nold", super::SKILL_MARK)).unwrap();
+        assert!(super::write_skill(&d).unwrap().is_some());
+        // The user's own skill of that name is left alone.
+        std::fs::write(&path, "---\nname: free-port\n---\nmine").unwrap();
+        assert_eq!(super::write_skill(&d).unwrap(), None);
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with("mine"));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn ports_lines() {
+        use keeprun_core::model::{HeldPort, PortHolder, PortsReport};
+        let r = PortsReport {
+            listening: vec![PortHolder {
+                port: 3000,
+                pid: 4120,
+                process: "node.exe".into(),
+                addresses: vec!["0.0.0.0".into(), "::".into()],
+                local_only: false,
+                app: Some("hr-portal".into()),
+                folder: None,
+            }],
+            held: vec![HeldPort {
+                port: 3001,
+                held_until: 1_090,
+                label: Some(r"C:\src\api".into()),
+            }],
+        };
+        let lines = super::ports_text(&r, Some(3000), 1_000);
+        assert_eq!(
+            lines[0],
+            "3000   4120    node.exe               0.0.0.0, ::  app hr-portal"
+        );
+        assert_eq!(lines[1], r"3001   held for 1:30 more for C:\src\api");
+        assert!(lines[2].contains("kr restart hr-portal"));
+        let none = super::ports_text(&PortsReport::default(), Some(5173), 0);
+        assert_eq!(none, ["Nothing listens on port 5173, and it is not held."]);
     }
 
     #[test]

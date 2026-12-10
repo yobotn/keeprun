@@ -10,7 +10,8 @@ use crate::{enc, owner, Client};
 use anyhow::{anyhow, bail, Context, Result};
 use keeprun_core::client::Method;
 use keeprun_core::model::{
-    AppState, AppView, Event, IssueReport, LogLevel, LogLine, RunTask, Stream,
+    AppState, AppView, Event, FreePort, FreePortRequest, IssueReport, LogLevel, LogLine,
+    PortsReport, RunTask, Stream,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -115,8 +116,11 @@ impl Server {
                 When app_status shows migration_needed, call migrate_app: it runs the app's \
                 migrate task and restarts the app. When it shows build_needed, the code \
                 changed since the last build: run_task with the build task, then restart_app, \
-                or `kr update` in a shell, which also pulls. Tools default to the app in the \
-                current folder. In a shell, `kr` is short for `keeprun` (kr restart, kr migrate)."
+                or `kr update` in a shell, which also pulls. Before starting a server of your \
+                own (tests, a preview), get its port from free_port instead of trying ports; \
+                who_is_on_port says what holds a port. Tools default to the app in the \
+                current folder. In a shell, `kr` is short for `keeprun` (kr restart, kr migrate, \
+                kr port)."
         })
     }
 
@@ -172,6 +176,31 @@ impl Server {
                     "properties": {
                         "app": { "type": "string", "description": "App id. Leave out for every app." },
                         "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 30 }
+                    }
+                },
+                "annotations": read_only,
+            }),
+            json!({
+                "name": "free_port",
+                "title": "Free port",
+                "description": "A free TCP port for a server you start yourself (tests, a scratch or preview server, a second worktree). Call it before starting such a server instead of trying 3000, 3001... and pass the port to it (PORT=<port>, --port <port>). Keeprun holds the port for hold_secs (5 minutes), so no other agent, and no app Keeprun runs, gets it meanwhile; start the server within that time. Ports Keeprun apps are set to are skipped. Not for an app Keeprun runs: restart that with restart_app. Returns {port, held_until (Unix seconds), hold_secs, source}.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "prefer": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Use this port when it is free, e.g. the port the project usually takes." },
+                        "for": { "type": "string", "description": "Who the port is for, shown by who_is_on_port. Defaults to the current folder." }
+                    }
+                },
+                "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+            }),
+            json!({
+                "name": "who_is_on_port",
+                "title": "Who is on a port",
+                "description": "Which process listens on a TCP port (e.g. why port 3000 is already in use): process name, PID, the addresses it listens at, whether only this computer can open it, and the Keeprun app it belongs to, with that app's folder. Also the ports free_port is holding. Leave out port for every listening port.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
                     }
                 },
                 "annotations": read_only,
@@ -267,6 +296,46 @@ impl Server {
             bail!("Adding apps is off. Start the server with --allow-tasks to allow it.");
         }
         match name {
+            "free_port" => {
+                let prefer = match args.get("prefer") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .and_then(|p| u16::try_from(p).ok())
+                            .filter(|p| *p != 0)
+                            .context("prefer must be a port from 1 to 65535")?,
+                    ),
+                };
+                let label = args
+                    .get("for")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| Some(self.cwd.display().to_string()));
+                let p: FreePort = self
+                    .client
+                    .send(
+                        Method::POST,
+                        "/ports/free",
+                        &FreePortRequest { prefer, label },
+                    )
+                    .await?;
+                Ok(to_text(&json!(p)))
+            }
+            "who_is_on_port" => {
+                let path = match args.get("port").and_then(Value::as_u64) {
+                    Some(p @ 1..=65535) => format!("/ports?port={p}"),
+                    Some(_) => bail!("port must be from 1 to 65535"),
+                    None => "/ports".into(),
+                };
+                let r: PortsReport = self.client.get(&path).await?;
+                if r.listening.is_empty() && r.held.is_empty() {
+                    return Ok(
+                        "Nothing listens on that port, and it is not held. It is free to use."
+                            .into(),
+                    );
+                }
+                Ok(to_text(&json!(r)))
+            }
             "list_apps" => {
                 let apps: Vec<AppView> = self.client.get("/apps").await?;
                 if apps.is_empty() {

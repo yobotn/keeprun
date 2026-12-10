@@ -33,6 +33,9 @@ pub fn note(id: &str) -> String {
          \x20 0.0.0.0), never fix a port in scripts or code (`next start -p 3000` ignores\n\
          \x20 PORT), and stop with an error when the port is taken. `kr status` says when\n\
          \x20 the app listens elsewhere.\n\
+         - A server of your own (tests, a preview, a second worktree): take its port from\n\
+         \x20 `kr port` (prints the number; `$env:PORT = kr port`), never try 3000, 3001...\n\
+         \x20 Keeprun holds it for 5 minutes. `kr ports 3000` says what holds a port.\n\
          - Errors as a fix prompt: `kr issue`\n\
          - Logs: `kr logs` (add `-f` to follow)\n\
          - Installed as a service, Keeprun runs the app as LocalSystem, not as you. Programs\n\

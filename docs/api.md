@@ -34,10 +34,18 @@ The full API is described in the [OpenAPI 3.1 specification](https://keeprun.app
 | DELETE | `/apps/{id}/issue` | | `AppView`. Dismisses the issue; a new error starts a new one. |
 | GET | `/apps/{id}/events` | `?limit=100` | `Event[]`, newest first |
 | GET | `/events` | `?limit=100` | `Event[]` for all apps |
+| POST | `/ports/free` | `{prefer?, for?}` (body optional) | `FreePort`: a free port held for 5 minutes. Skips held ports, ports in use, ports Windows reserves and ports other apps are set to. 409 when none is free or 64 are held. |
+| GET | `/ports` | `?port=3000` | `PortsReport`: every listening process, or only those on one port, and the held ports |
 
 ## Types
 
 ```ts
+FreePort = { port: number; held_until: number; hold_secs: number; source: "keeprun" }  // held_until: Unix seconds
+PortsReport = {
+  listening: { port: number; pid: number; process: string; addresses: string[];
+               local_only: boolean; app?: string; folder?: string }[];  // app and folder: Keeprun apps only
+  held: { port: number; held_until: number; for?: string }[];
+}
 NewApp = {
   name: string; cwd: string; command: string;
   env?: Record<string, string>; secrets?: string[]; tags?: string[];

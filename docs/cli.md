@@ -64,10 +64,15 @@ keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward
 keeprun issue <app>                    Errors the app printed while running, as a prompt for a coding agent
 keeprun issue <app> --clear            Dismiss them
 keeprun events [app] [-n 30]           Started, stopped, crashed, restarted, config changed, and by whom
+keeprun port [--prefer 5173] [--for x]  A free port for a server you start yourself. Prints
+                                       only the number and holds it for 5 minutes, so no
+                                       other agent gets it. See mcp.md#free-ports
+keeprun ports [port]                   Who listens on which port: process, PID, address and
+                                       the Keeprun app, plus the ports held by keeprun port
 keeprun mcp [--read-only] [--allow-tasks]  MCP server for coding agents, see mcp.md
 keeprun agent-setup <app> [--no-mcp]   Tell coding agents to use Keeprun: a note in the app's
-                                       CLAUDE.md or AGENTS.md, and the MCP server in Claude
-                                       Code when it is installed
+                                       CLAUDE.md or AGENTS.md, and the MCP server and the
+                                       free-port skill in Claude Code when it is installed
 keeprun rm <app>                       Remove a stopped app
 ```
 
@@ -83,6 +88,7 @@ keeprun logs hr-portal -f
 keeprun run hr-portal db:migrate
 kr restart                                  # the app in the current folder
 kr migrate                                  # migrate, then restart
+$env:PORT = kr port; npm run dev            # a server of your own on a free, held port
 keeprun list --json | ConvertFrom-Json | Where-Object state -eq failed
 ```
 
