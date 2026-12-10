@@ -1193,15 +1193,22 @@ impl Supervisor {
         let mut refused = None;
         if keeprun_core::model::wants_auto_port(&env) {
             let prefer = m.rt.lock().unwrap().auto_port;
-            // Ports held for coding agents are about to be taken too.
-            let mut avoid = self.other_ports(&id);
-            avoid.extend(self.holds.ports());
-            match job::free_port(prefer, &avoid) {
+            // Ports held for coding agents are about to be taken too. The port is picked and
+            // recorded with the holds locked, so `free_port` never hands out the same one.
+            let picked = self.holds.with_held(|held| {
+                let mut avoid = self.other_ports(&id);
+                avoid.extend_from_slice(held);
+                let port = job::free_port(prefer, &avoid);
+                if port.is_some() {
+                    m.rt.lock().unwrap().auto_port = port;
+                }
+                port
+            });
+            match picked {
                 Some(port) => {
                     if let Some(k) = env.keys().find(|k| k.eq_ignore_ascii_case("PORT")).cloned() {
                         env.insert(k, port.to_string());
                     }
-                    m.rt.lock().unwrap().auto_port = Some(port);
                     if let Err(e) = std::fs::write(self.auto_port_path(&id), port.to_string()) {
                         tracing::warn!(app = %id, "cannot save auto port: {e}");
                     }

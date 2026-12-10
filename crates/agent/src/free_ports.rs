@@ -43,13 +43,15 @@ fn clean_label(label: Option<&str>) -> Option<String> {
 
 impl Holds {
     fn live(&self) -> std::sync::MutexGuard<'_, Vec<Hold>> {
-        let mut holds = self.0.lock().unwrap();
+        // a panic in a `pick` leaves the list as it was: keep using it
+        let mut holds = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         holds.retain(|h| h.until > now);
         holds
     }
 
     /// The ports held now.
+    #[cfg(test)]
     pub fn ports(&self) -> Vec<u16> {
         self.live().iter().map(|h| h.port).collect()
     }
@@ -67,6 +69,14 @@ impl Holds {
             .collect();
         out.sort_by_key(|h| h.port);
         out
+    }
+
+    /// Run `f` with the ports held now, with the lock kept, so no port is handed out while
+    /// it runs. `PORT=auto` picks its port this way.
+    pub fn with_held<T>(&self, f: impl FnOnce(&[u16]) -> T) -> T {
+        let holds = self.live();
+        let held: Vec<u16> = holds.iter().map(|h| h.port).collect();
+        f(&held)
     }
 
     /// Pick a port and hold it for `hold`. `pick` gets the ports held now, to skip, and

@@ -361,7 +361,7 @@ enum Cmd {
         /// Use this port when it is free.
         #[arg(long)]
         prefer: Option<u16>,
-        /// Who the port is for, shown by `keeprun ports`. Defaults to the current folder.
+        /// Who the port is for, shown by `keeprun ports`. Defaults to the current folder's name.
         #[arg(long = "for", value_name = "LABEL")]
         label: Option<String>,
     },
@@ -1304,9 +1304,10 @@ async fn run() -> Result<()> {
         }
         Cmd::Port { prefer, label } => {
             let label = label.or_else(|| {
+                // the folder's name only: every Keeprun user sees hold labels
                 std::env::current_dir()
                     .ok()
-                    .map(|d| d.display().to_string())
+                    .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
             });
             let p: FreePort = c
                 .send(
@@ -1872,7 +1873,10 @@ fn write_skill(dir: &std::path::Path) -> Result<Option<PathBuf>> {
     match std::fs::read_to_string(&path) {
         Ok(t) if t.replace("\r\n", "\n") == want => return Ok(None),
         Ok(t) if !t.contains(SKILL_MARK) => return Ok(None),
-        _ => {}
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // a file it cannot read is not one it wrote: leave it alone
+        Err(_) => return Ok(None),
     }
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(&path, want).with_context(|| format!("Cannot write {}", path.display()))?;
