@@ -7,7 +7,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/**", "scripts/build-site.mjs", "scripts/site.test.mjs", ".github/workflows/pages.yml"]
+    paths: ["site/**", "docs/**", "skills/**", "scripts/build-site.mjs", "scripts/site.test.mjs", ".github/workflows/pages.yml"]
   release:
     types: [published]
   workflow_dispatch:

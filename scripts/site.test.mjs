@@ -59,6 +59,13 @@ test("home page JSON-LD describes the app, with keywords that appear on the page
   assert.ok(faq.mainEntity.length >= 5);
 });
 
+test("agent skills are served, and llms.txt links to them", () => {
+  for (const name of ["keeprun", "free-port"]) {
+    assert.ok(read(`skills/${name}/SKILL.md`).startsWith(`---\nname: ${name}\n`), name);
+  }
+  assert.ok(read("llms.txt").includes(`${site}/skills/keeprun/SKILL.md`));
+});
+
 test("API and CLI docs have the product name in the title and heading", () => {
   for (const [file, name] of [["docs/api.html", "Keeprun Agent API"], ["docs/cli.html", "Keeprun CLI"]]) {
     const html = read(file);

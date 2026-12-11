@@ -150,6 +150,11 @@ copyFileSync(join(root, "site", "style.css"), join(out, "style.css"));
 JSON.parse(readFileSync(join(root, "site", "openapi.json"), "utf8"));
 copyFileSync(join(root, "site", "openapi.json"), join(out, "openapi.json"));
 copyFileSync(join(root, "apps", "desktop", "app-icon.svg"), join(out, "logo.svg"));
+// Agent skills, for agents to fetch: /skills/<name>/SKILL.md.
+for (const name of readdirSync(join(root, "skills"))) {
+  mkdirSync(join(out, "skills", name), { recursive: true });
+  copyFileSync(join(root, "skills", name, "SKILL.md"), join(out, "skills", name, "SKILL.md"));
+}
 writeFileSync(join(out, ".nojekyll"), "");
 // Screenshots and the social card live in docs/assets so the README on GitHub can show them too.
 cpSync(join(root, "docs", "assets"), join(out, "assets"), { recursive: true });
@@ -246,7 +251,7 @@ const pageSummaries = {
   privacy: "Keeprun collects no telemetry and needs no account. What the software and the keeprun.app website do with data.",
   contact: "How to reach the Keeprun maintainers: questions, bug reports, feature requests and security problems, on GitHub.",
   developers:
-    "Use Keeprun from scripts and AI agents: when to use it, the keeprun CLI, the local HTTP API with its OpenAPI spec, and llms.txt.",
+    "Use Keeprun from scripts and AI agents: when to use it, the keeprun CLI, agent skills, the MCP server, the local HTTP API with its OpenAPI spec, and llms.txt.",
   docs: "Keeprun documentation: install, deploy, configure, the CLI, the local API, security, troubleshooting and the roadmap.",
 };
 const docsIndexMd = `# Keeprun documentation
@@ -337,6 +342,12 @@ On a machine where Keeprun is installed, run the \`keeprun\` CLI. Add \`--json\`
 - \`keeprun list --json\`: every app with state, PID, CPU, memory and ports.
 - \`keeprun logs <app> -n 200\`: recent output. \`keeprun events <app>\`: crash and restart history.
 - \`keeprun start|stop|restart <app>\`, and \`keeprun run <app> <task>\` for migrations and other one-off commands.
+
+In an app's folder, \`kr\` is short for \`keeprun\` and needs no app name: \`kr restart\`, \`kr migrate\`, \`kr logs\`. \`kr guide\` prints the rules for agents.
+
+- [keeprun skill](${site}/skills/keeprun/SKILL.md): the rules as an agent skill, for agents without MCP. It checks itself against the installed Keeprun with \`kr guide --check\`.
+- [free-port skill](${site}/skills/free-port/SKILL.md): take a free port from Keeprun before starting a server.
+- MCP server: \`keeprun mcp\`, [docs](${site}/docs/mcp.md).
 
 The same operations are on the local HTTP API at http://127.0.0.1:7171 with a bearer token: [OpenAPI spec](${site}/openapi.json). Details for tools and agents: [Keeprun for developers](${site}/developers.md).
 

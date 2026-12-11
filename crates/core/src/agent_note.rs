@@ -14,35 +14,19 @@ const OLD_LAST: &str =
 pub const FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
 
 pub fn note(id: &str) -> String {
+    use crate::agent_rules::{note_body, wrap, DONT_START};
     format!(
         "{MARK}\n\
          ## Running this app\n\
          \n\
-         Keeprun runs this app as `{id}`. Do not start it yourself (`npm run dev` or similar): a\n\
-         second copy fights over the port, its errors never reach Keeprun, and Keeprun ends it.\n\
+         Keeprun runs this app as `{id}`.\n\
+         {}\n\
          `kr` is short for `keeprun`. In this folder it needs no app name; elsewhere add `{id}`.\n\
          \n\
-         - Restart, e.g. after changing code, config or dependencies: `kr restart`. It waits\n\
-         \x20 until the app runs and prints its URL, or the errors of the new run.\n\
-         - Database migrations: `kr migrate` runs the app's migrate task, then restarts it.\n\
-         \x20 `kr status` says when a migration is needed.\n\
-         - New commits on the remote: `kr update` pulls (fast-forward only), then runs the\n\
-         \x20 install, build and migrate tasks the change needs, and restarts. `kr status` says\n\
-         \x20 when the build is behind the code.\n\
-         - Port and address: Keeprun sets PORT. Read it and HOST (defaults 3000 and\n\
-         \x20 0.0.0.0), never fix a port in scripts or code (`next start -p 3000` ignores\n\
-         \x20 PORT), and stop with an error when the port is taken. `kr status` says when\n\
-         \x20 the app listens elsewhere.\n\
-         - A server of your own (tests, a preview, a second worktree): take its port from\n\
-         \x20 `kr port` (prints the number; `$env:PORT = kr port`), never try 3000, 3001...\n\
-         \x20 Keeprun holds it for 5 minutes. `kr ports 3000` says what holds a port.\n\
-         - Errors as a fix prompt: `kr issue`\n\
-         - Logs: `kr logs` (add `-f` to follow)\n\
-         - Installed as a service, Keeprun runs the app as LocalSystem, not as you. Programs\n\
-         \x20 that refuse administrator rights (postgres.exe; pg_ctl works) and per-user installs\n\
-         \x20 or logins fail there even when they work in your terminal.\n\
-         - The same as MCP tools: `claude mcp add --scope user keeprun -- keeprun mcp`\n\
-         {END}\n"
+         {}\
+         {END}\n",
+        wrap(DONT_START),
+        note_body()
     )
 }
 
@@ -87,6 +71,18 @@ impl Written {
             Written::Added(f) | Written::Updated(f) | Written::Unchanged(f) => f,
         }
     }
+}
+
+/// Bring the note in `cwd` up to date, when it has one. Adds nothing. Returns the file when
+/// it changed.
+pub fn update(cwd: &Path, id: &str) -> Result<Option<&'static str>, String> {
+    if noted(cwd).is_none() {
+        return Ok(None);
+    }
+    Ok(match write(cwd, id)? {
+        Written::Updated(f) => Some(f),
+        _ => None,
+    })
 }
 
 /// Add the note to CLAUDE.md, or to AGENTS.md when only that exists, or bring an older note
@@ -172,6 +168,25 @@ mod tests {
         assert!(text.starts_with("# Rules\r\nBe brief.\r\n\r\n<!-- keeprun:app -->\r\n"));
         assert!(!text.replace("\r\n", "").contains('\n'));
         assert!(!d.join("CLAUDE.md").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn update_adds_no_note() {
+        let d = folder("update");
+        std::fs::write(d.join("CLAUDE.md"), "# Mine\n").unwrap();
+        assert_eq!(update(&d, "shop").unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(d.join("CLAUDE.md")).unwrap(),
+            "# Mine\n"
+        );
+        let old = "# Mine\n\n<!-- keeprun:app -->\nold\n<!-- /keeprun:app -->\n";
+        std::fs::write(d.join("CLAUDE.md"), old).unwrap();
+        assert_eq!(update(&d, "shop").unwrap(), Some("CLAUDE.md"));
+        assert!(std::fs::read_to_string(d.join("CLAUDE.md"))
+            .unwrap()
+            .contains("`kr restart`"));
+        assert_eq!(update(&d, "shop").unwrap(), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

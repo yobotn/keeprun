@@ -377,8 +377,8 @@ enum Cmd {
     },
     /// Tell coding agents in an app folder to use Keeprun: adds a short note to its CLAUDE.md
     /// or AGENTS.md (restart with `kr restart`, migrate with `kr migrate`, never start the app
-    /// themselves), and adds the Keeprun MCP server and the free-port skill to Claude Code
-    /// when it is installed.
+    /// themselves), and adds the keeprun and free-port skills and the Keeprun MCP server to
+    /// Claude Code when it is installed.
     ///
     /// Examples:
     ///   kr agent-setup
@@ -387,9 +387,21 @@ enum Cmd {
     AgentSetup {
         /// App id. Defaults to the app whose folder holds the current folder.
         app: Vec<String>,
-        /// Only write the note. Do not add the MCP server to Claude Code.
+        /// Do not add the MCP server to Claude Code. The note and the skills are still added.
         #[arg(long)]
         no_mcp: bool,
+    },
+    /// Print what coding agents are told about Keeprun: the rules of the keeprun skill, as this
+    /// Keeprun knows them. Works without the agent.
+    ///
+    /// Examples:
+    ///   kr guide
+    ///   kr guide --check 1a2b3c4d5e6f
+    Guide {
+        /// The rules hash a skill was made with. Prints `Up to date.` when it matches; else
+        /// says the skill is out of date, prints the current rules and exits with code 1.
+        #[arg(long, value_name = "HASH")]
+        check: Option<String>,
     },
     /// Show or set the folder where `keeprun add <url>` clones apps. Each clone goes to
     /// <folder>\<repo name>. Shared with the desktop app's Preferences.
@@ -834,6 +846,9 @@ async fn run() -> Result<()> {
     }
     let settings = Settings::load()?;
     let json = cli.json;
+    // Installed skills and app notes follow what this Keeprun tells agents.
+    #[cfg(windows)]
+    keeprun_core::agent_rules::refresh(&settings).await;
 
     match &cli.cmd {
         Cmd::Status { app } => {
@@ -918,6 +933,10 @@ async fn run() -> Result<()> {
             }
             return Ok(());
         }
+        Cmd::Guide { check } => {
+            guide(check.as_deref());
+            return Ok(());
+        }
         Cmd::CloneDir { dir } => {
             let mut user = keeprun_core::user::UserSettings::load();
             if let Some(dir) = dir {
@@ -940,7 +959,9 @@ async fn run() -> Result<()> {
 
     let c = Client::new(settings)?;
     match cli.cmd {
-        Cmd::Status { .. } | Cmd::Detect { .. } | Cmd::CloneDir { .. } => unreachable!(),
+        Cmd::Status { .. } | Cmd::Detect { .. } | Cmd::CloneDir { .. } | Cmd::Guide { .. } => {
+            unreachable!()
+        }
         Cmd::Task(words) => {
             let word = words.first().cloned().unwrap_or_default();
             let not_command = format!("\"{word}\" is not a keeprun command");
@@ -1860,33 +1881,40 @@ fn print_ports(r: &PortsReport, only: Option<u16>) {
     }
 }
 
-/// The free-port skill for coding agents, shared with RigSweep.
-const FREE_PORT_SKILL: &str = include_str!("../../../skills/free-port/SKILL.md");
-/// In every copy of the skill, Keeprun's or RigSweep's: one we may replace.
-const SKILL_MARK: &str = "<!-- free-port skill, shared by Keeprun and RigSweep.";
-
-/// Write the free-port skill to `dir`\free-port\SKILL.md, unless a skill of that name is
-/// there that we did not write. Returns the path when it changed.
-fn write_skill(dir: &std::path::Path) -> Result<Option<PathBuf>> {
-    let path = dir.join("free-port").join("SKILL.md");
-    let want = FREE_PORT_SKILL.replace("\r\n", "\n");
-    match std::fs::read_to_string(&path) {
-        Ok(t) if t.replace("\r\n", "\n") == want => return Ok(None),
-        Ok(t) if !t.contains(SKILL_MARK) => return Ok(None),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        // a file it cannot read is not one it wrote: leave it alone
-        Err(_) => return Ok(None),
+/// `kr guide`: the rules, or with `check`, whether a skill made with that hash is up to date.
+fn guide(check: Option<&str>) {
+    use keeprun_core::agent_rules;
+    let hash = agent_rules::hash();
+    let Some(theirs) = check.map(str::trim) else {
+        print!("{}", agent_rules::guide());
+        return;
+    };
+    if theirs == hash {
+        println!("Up to date.");
+        return;
     }
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, want).with_context(|| format!("Cannot write {}", path.display()))?;
-    Ok(Some(path))
-}
-
-/// The skill in the user's Claude Code skills folder, %USERPROFILE%\.claude\skills.
-fn install_skill() -> Result<Option<PathBuf>> {
-    let home = std::env::var_os("USERPROFILE").context("USERPROFILE is not set")?;
-    write_skill(&PathBuf::from(home).join(".claude").join("skills"))
+    // The refresh every command starts with may have updated it already.
+    if let Some(d) = agent_rules::skills_dir() {
+        let _ = agent_rules::install_skills(&d, false);
+    }
+    let updated = agent_rules::installed_skill_current();
+    println!(
+        "The keeprun skill is out of date: it has rules {theirs}, and Keeprun {} installed here has {hash}.",
+        env!("CARGO_PKG_VERSION")
+    );
+    if updated {
+        println!(
+            "The skill in Claude Code is up to date now; new sessions read it. Replace other copies with skills/keeprun/SKILL.md of Keeprun {}.",
+            env!("CARGO_PKG_VERSION")
+        );
+    } else {
+        println!(
+            "To update the skill: kr agent-setup in an app folder. When the skill is newer than this Keeprun, update Keeprun."
+        );
+    }
+    println!("Follow these rules instead of the skill's:\n");
+    print!("{}", agent_rules::guide());
+    std::process::exit(1);
 }
 
 fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
@@ -1904,20 +1932,22 @@ fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
             "Note: `kr` is not on PATH. Installed Keeprun adds it next to keeprun.exe; until then agents can use `keeprun`."
         );
     }
-    if no_mcp {
-        return Ok(());
-    }
     let Some(claude) = detect::which("claude") else {
-        println!("Claude Code is not installed, so no MCP server was added. Other agents: see `keeprun mcp --help`.");
+        println!("Claude Code is not installed, so no skills or MCP server were added. Other agents: skills/keeprun/SKILL.md in the Keeprun repository, or `keeprun mcp --help`.");
         return Ok(());
     };
-    match install_skill() {
-        Ok(Some(path)) => println!(
-            "Added the free-port skill to Claude Code ({}).",
-            path.display()
-        ),
-        Ok(None) => {}
-        Err(e) => println!("Could not add the free-port skill: {e:#}"),
+    use keeprun_core::agent_rules::{install_skills, skills_dir};
+    match skills_dir().map(|d| install_skills(&d, true)) {
+        Some(Ok(paths)) => {
+            for p in paths {
+                println!("Added the skill {} to Claude Code.", p.display());
+            }
+        }
+        Some(Err(e)) => println!("Could not add the skills: {e}"),
+        None => println!("Could not add the skills: USERPROFILE is not set."),
+    }
+    if no_mcp {
+        return Ok(());
     }
     let has = std::process::Command::new(&claude)
         .args(["mcp", "get", "keeprun"])
@@ -2015,25 +2045,6 @@ fn join_command(args: &[String]) -> String {
 mod tests {
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn skill_is_written_once_and_never_over_a_foreign_one() {
-        let d = std::env::temp_dir().join(format!("kr-skill-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let path = super::write_skill(&d).unwrap().unwrap();
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .starts_with("---\nname: free-port"));
-        assert_eq!(super::write_skill(&d).unwrap(), None);
-        // An older copy of ours is brought up to date.
-        std::fs::write(&path, format!("{}\nold", super::SKILL_MARK)).unwrap();
-        assert!(super::write_skill(&d).unwrap().is_some());
-        // The user's own skill of that name is left alone.
-        std::fs::write(&path, "---\nname: free-port\n---\nmine").unwrap();
-        assert_eq!(super::write_skill(&d).unwrap(), None);
-        assert!(std::fs::read_to_string(&path).unwrap().ends_with("mine"));
-        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

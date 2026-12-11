@@ -342,6 +342,12 @@ pub fn run() {
         .setup(|app| {
             tray::setup(app.handle())?;
             remotes::setup(app.handle());
+            // Installed skills and app notes follow what this Keeprun tells agents.
+            tauri::async_runtime::spawn(async {
+                if let Ok(s) = Settings::load() {
+                    keeprun_core::agent_rules::refresh(&s).await;
+                }
+            });
             if let (Ok(env), Some(w)) = (Env::detect(), app.get_webview_window("main")) {
                 if env == Env::Dev {
                     let _ = w.set_title("Keeprun (dev)");

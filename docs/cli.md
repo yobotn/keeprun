@@ -71,8 +71,11 @@ keeprun ports [port]                   Who listens on which port: process, PID, 
                                        the Keeprun app, plus the ports held by keeprun port
 keeprun mcp [--read-only] [--allow-tasks]  MCP server for coding agents, see mcp.md
 keeprun agent-setup <app> [--no-mcp]   Tell coding agents to use Keeprun: a note in the app's
-                                       CLAUDE.md or AGENTS.md, and the MCP server and the
-                                       free-port skill in Claude Code when it is installed
+                                       CLAUDE.md or AGENTS.md, and the keeprun and free-port
+                                       skills and the MCP server in Claude Code when it is
+                                       installed. --no-mcp skips only the MCP server
+keeprun guide [--check <hash>]         What coding agents are told, see Coding agents below.
+                                       --check says whether a skill is up to date
 keeprun rm <app>                       Remove a stopped app
 ```
 
@@ -91,6 +94,22 @@ kr migrate                                  # migrate, then restart
 $env:PORT = kr port; npm run dev            # a server of your own on a free, held port
 keeprun list --json | ConvertFrom-Json | Where-Object state -eq failed
 ```
+
+## Coding agents
+
+Agents with only a shell use Keeprun through `kr`. Three texts tell them how: the note
+`agent-setup` writes to an app's `CLAUDE.md` or `AGENTS.md`, the `keeprun` skill, and the MCP
+server's instructions. All three are built from one list of rules in
+`crates/core/src/agent_rules.rs`, so they always agree, and `kr guide` prints them.
+
+The skill is `skills/keeprun/SKILL.md` in the repository, for agents other than Claude Code.
+It names the rules it was made with, and its first step is `kr guide --check <hash>`. When
+the installed Keeprun tells agents something else, the agent says so to the user and follows
+what `kr guide` prints.
+
+Installed copies follow Keeprun on their own. After an update, the next `kr` command or the
+desktop app brings the skills in `%USERPROFILE%\.claude\skills` and the note in every app
+folder that has one up to date. It adds no note or skill that was not there.
 
 ## Project settings file
 

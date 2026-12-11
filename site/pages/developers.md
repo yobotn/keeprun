@@ -61,6 +61,22 @@ In a shell, `kr` is short for `keeprun`, and in an app's folder it needs no app 
 `kr migrate` runs the app's migrate task, then restarts it. `kr agent-setup` writes both into the
 app's `CLAUDE.md` or `AGENTS.md`. See [Migrations](/docs/cli.html#migrations).
 
+## Agent skill
+
+Agents that have only a shell, or that you would rather not give an MCP server, use the
+`keeprun` skill. It tells them when Keeprun already runs an app, to restart it with `kr restart`
+instead of starting a second copy, and what to ask the user first. Its first step is
+`kr guide --check`, which says whether the skill matches the installed Keeprun. When it does not,
+the agent tells you and follows the rules `kr guide` prints.
+
+- [keeprun skill](/skills/keeprun/SKILL.md)
+- [free-port skill](/skills/free-port/SKILL.md): take a free port before starting a server.
+
+`kr agent-setup` adds both to Claude Code (`%USERPROFILE%\.claude\skills`). For other agents,
+save them where the agent reads skills. The skill, the note in `CLAUDE.md` and the MCP
+server's instructions are built from the same rules, and Keeprun brings installed copies up to
+date after an update. See [Coding agents](/docs/cli.html#coding-agents).
+
 ## For AI agents
 
 - [llms.txt](/llms.txt): what Keeprun is and links to every docs page in Markdown.

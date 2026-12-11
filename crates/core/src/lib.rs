@@ -1,6 +1,7 @@
 //! Shared types and configuration for the Keeprun agent, CLI and desktop UI.
 
 pub mod agent_note;
+pub mod agent_rules;
 pub mod build;
 #[cfg(windows)]
 pub mod client;

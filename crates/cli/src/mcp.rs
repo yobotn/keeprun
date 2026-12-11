@@ -109,18 +109,7 @@ impl Server {
             "protocolVersion": version,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "keeprun", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Keeprun runs the user's apps (dev servers, APIs) on Windows. \
-                Do not start an app Keeprun runs yourself (npm run dev and similar): a second \
-                copy fights over the port and its errors never reach Keeprun. Read its logs \
-                and errors here, and restart it here after changing config or dependencies. \
-                When app_status shows migration_needed, call migrate_app: it runs the app's \
-                migrate task and restarts the app. When it shows build_needed, the code \
-                changed since the last build: run_task with the build task, then restart_app, \
-                or `kr update` in a shell, which also pulls. Before starting a server of your \
-                own (tests, a preview), get its port from free_port instead of trying ports; \
-                who_is_on_port says what holds a port. Tools default to the app in the \
-                current folder. In a shell, `kr` is short for `keeprun` (kr restart, kr migrate, \
-                kr port)."
+            "instructions": keeprun_core::agent_rules::mcp_instructions()
         })
     }
 

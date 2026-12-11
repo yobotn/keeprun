@@ -88,6 +88,10 @@ at once.
 before starting a server. The skill is in the repository at `skills/free-port/SKILL.md` for
 other agents.
 
+For agents without MCP, the `keeprun` skill (`skills/keeprun/SKILL.md`, also added by
+`agent-setup`) says the same as this server's instructions, with `kr` commands. See
+[Coding agents](cli.md#coding-agents).
+
 ## Why use it
 
 An agent that starts `npm run dev` itself starts a second copy of an app Keeprun already runs.
