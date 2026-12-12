@@ -56,7 +56,7 @@
           your app runs as a normal Windows process, with logs, environment, ports and health in one place.
         </p>
         <div class="cta">
-          <a class="button primary" href="{{MSI_URL}}">{{icon:download}} Download for Windows</a>
+          <a class="button primary" href="#download">{{icon:download}} Download for Windows</a>
           <a class="button" href="docs/getting-started.html">Read the docs {{icon:arrow-right}}</a>
         </div>
         <div class="install-line">
@@ -333,7 +333,10 @@ Applied 2 migrations
           </a>
         </div>
         <p class="muted">Or in PowerShell, installed silently after one Windows approval prompt:</p>
-        <pre class="oneliner"><code>irm {{SITE}}/install.ps1 | iex</code></pre>
+        <div class="install-line">
+          <code id="install-cmd-dl">irm {{SITE}}/install.ps1 | iex</code>
+          <button type="button" class="install-copy" data-copy="install-cmd-dl" aria-label="Copy the install command">{{icon:copy}}</button>
+        </div>
         <p class="meta">All versions and release notes on <a href="https://github.com/{{REPO}}/releases">GitHub</a>.</p>
       </div>
     </section>
