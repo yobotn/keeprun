@@ -69,16 +69,11 @@ secrets for Trusted Signing) as described in [deployment.md](deployment.md#code-
 
 ### Website and domain
 
-1. In the repository, open **Settings > Pages** and set **Source** to **GitHub Actions**.
-2. Under **Custom domain**, enter `keeprun.app` and save. Turn on **Enforce HTTPS** once the
-   certificate is issued.
-3. At the DNS provider, point the apex domain at GitHub Pages:
-   - `A` records: `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
-   - `AAAA` records: `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`
-   - Optional `CNAME` for `www`: `<owner>.github.io`
-4. Verify the domain for your account or organization under **Settings > Pages > Verified
-   domains**, so no other repository can claim it.
-5. Run the **Website** workflow once by hand.
+keeprun.app runs on the yobotn server behind Cloudflare: the domain's nameservers are
+Cloudflare's, and the yobotn Cloudflare Tunnel routes `keeprun.app` and `www.keeprun.app` to
+the site server on `127.0.0.1:3000`. The **Website** workflow builds the site and deploys it
+there on every push to `main` and every published release. Setup, secrets and runbooks:
+[server/README.md](../server/README.md).
 
 The site is built from `site/` (landing page) and `docs/` (rendered to `/docs/*.html`). Build it
 locally with:
@@ -94,7 +89,7 @@ The domain appears in three places. Change all of them:
 
 - `apps/desktop/src-tauri/tauri.conf.json`: `plugins.updater.endpoints`
 - `docs/deployment.md` and this file
-- The custom domain in **Settings > Pages**
+- The tunnel routes in Cloudflare (Networking, Tunnels, yobotn, Routes)
 
 Installed copies keep checking the old URL until they update, so keep the old domain serving
 `latest.json` for a while after a change.

@@ -143,7 +143,7 @@ const landingLd = jsonld([
   },
 ]);
 writeFileSync(join(out, "index.html"), landing.replace("{{JSONLD}}", () => landingLd));
-// GitHub Pages serves this with a real 404 status for any missing path.
+// The site server sends this with a real 404 status for any missing path.
 writeFileSync(join(out, "404.html"), fill(readFileSync(join(root, "site", "404.html"), "utf8")));
 
 // Static files. openapi.json describes the agent's local API for tools and agents.
@@ -167,7 +167,6 @@ const installer = readFileSync(join(root, "site", "install.ps1"), "utf8")
   .replaceAll("{{REPO}}", repo);
 if (/[^\x09\x0a\x0d\x20-\x7e]/.test(installer)) throw new Error("site/install.ps1 must be ASCII.");
 writeFileSync(join(out, "install.ps1"), installer.replace(/\r?\n/g, "\r\n"));
-writeFileSync(join(out, ".nojekyll"), "");
 // Screenshots and the social card live in docs/assets so the README on GitHub can show them too.
 cpSync(join(root, "docs", "assets"), join(out, "assets"), { recursive: true });
 

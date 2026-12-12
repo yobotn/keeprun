@@ -1,9 +1,9 @@
 name: Website
 
 # Builds the site from site/ and docs/, adds the update manifest of the latest published
-# release, and deploys it to GitHub Pages and, when the repository variable DEPLOY_ENABLED is
-# "true", to the yobotn server (server/README.md). Publishing a release redeploys, which is what makes
-# desktop apps see the update.
+# release, and deploys it to the yobotn server, which serves keeprun.app behind Cloudflare
+# (server/README.md) when the repository variable DEPLOY_ENABLED is "true". Publishing a
+# release redeploys, which is what makes desktop apps see the update.
 
 on:
   push:
@@ -23,10 +23,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # configure-pages reads the Pages settings. Deploying needs more, in the deploy job.
     permissions:
       contents: read
-      pages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -67,26 +65,6 @@ jobs:
             _site
             server
 
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        with:
-          path: _site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    # Only the deploy job gets the Pages token, not the job that runs npm packages.
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
-
   server:
     needs: build
     if: ${{ vars.DEPLOY_ENABLED == 'true' }}
@@ -111,7 +89,7 @@ jobs:
       - name: Upload site and server, reload
         run: |
           target="${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}"
-          rsync -az --delete --exclude .nojekyll _site/ "$target:/opt/keeprun/site/"
+          rsync -az --delete _site/ "$target:/opt/keeprun/site/"
           rsync -az server/site-server.mjs "$target:/opt/keeprun/server/"
           rsync -az server/ecosystem.config.cjs "$target:/opt/keeprun/"
           ssh "$target" 'pm2 startOrReload /opt/keeprun/ecosystem.config.cjs --update-env && pm2 save &&

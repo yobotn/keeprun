@@ -12,7 +12,8 @@ visitor -HTTPS-> Cloudflare -> tunnel (cloudflared) -> 127.0.0.1:3000  keeprun-s
 `site-server.mjs` uses Node's own modules only, so a deploy copies files and reloads pm2. Compared
 with GitHub Pages it sends real 404s, Markdown to clients that ask for `text/markdown`,
 `install.ps1` as text, cache headers per kind of file, `Link` headers to each page's Markdown
-copy and `llms.txt`, and redirects `www` to the apex. Installers and the files the desktop
+copy and `llms.txt`, and redirects `www` to the apex. GitHub Pages was turned off on
+2026-12-12. Installers and the files the desktop
 updater downloads stay on GitHub Releases; `latest.json` is part of the site build.
 
 | Path | What |

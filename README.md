@@ -212,7 +212,7 @@ crates/core      Settings, API types, stack detector, token
 crates/agent     keeprun-agent: Windows service, supervisor, SQLite, HTTP and WebSocket API
 crates/cli       keeprun: command line client
 apps/desktop     Desktop app and installer configuration
-site/            Website (keeprun.app), built with docs/ into GitHub Pages
+site/            Website (keeprun.app), built with docs/, served from server/
 ```
 
 You need Windows 10 or later, Rust stable (MSVC), Node.js 20 or later and WebView2.
