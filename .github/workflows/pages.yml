@@ -42,6 +42,11 @@ jobs:
           if [ -n "$tag" ] && gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$RUNNER_TEMP" 2>/dev/null; then
             echo "KEEPRUN_MANIFEST=$RUNNER_TEMP/latest.json" >> "$GITHUB_ENV"
           fi
+          if [ -n "$tag" ]; then
+            # GitHub's own SHA-256 of the MSI, which install.ps1 checks the download against.
+            sha=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.name | endswith("_x64_en-US.msi")) | .digest')
+            echo "KEEPRUN_MSI_SHA256=$sha" >> "$GITHUB_ENV"
+          fi
           echo "Latest release: ${tag:-none}"
 
       - name: Build site

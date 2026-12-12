@@ -8,6 +8,7 @@
 //   GITHUB_REPOSITORY  owner/repo, used in links
 //   KEEPRUN_TAG        latest published release tag, e.g. v0.2.0. Empty before the first release.
 //   KEEPRUN_MANIFEST   path to that release's latest.json, if it has one
+//   KEEPRUN_MSI_SHA256 SHA-256 of that release's MSI, for install.ps1
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,6 +156,17 @@ for (const name of readdirSync(join(root, "skills"))) {
   mkdirSync(join(out, "skills", name), { recursive: true });
   copyFileSync(join(root, "skills", name, "SKILL.md"), join(out, "skills", name, "SKILL.md"));
 }
+// The one-line installer: irm https://keeprun.app/install.ps1 | iex. Pinned to the latest
+// release's MSI and its SHA-256. Before the first release it only says there is none.
+const msiSha = (process.env.KEEPRUN_MSI_SHA256 || "").replace(/^sha256:/, "").toUpperCase();
+if (version && !/^[0-9A-F]{64}$/.test(msiSha)) throw new Error("Set KEEPRUN_MSI_SHA256 to the MSI's SHA-256 for install.ps1.");
+const installer = readFileSync(join(root, "site", "install.ps1"), "utf8")
+  .replaceAll("{{VERSION}}", version)
+  .replaceAll("{{MSI_URL}}", vars.MSI_URL)
+  .replaceAll("{{MSI_SHA256}}", msiSha)
+  .replaceAll("{{REPO}}", repo);
+if (/[^\x09\x0a\x0d\x20-\x7e]/.test(installer)) throw new Error("site/install.ps1 must be ASCII.");
+writeFileSync(join(out, "install.ps1"), installer.replace(/\r?\n/g, "\r\n"));
 writeFileSync(join(out, ".nojekyll"), "");
 // Screenshots and the social card live in docs/assets so the README on GitHub can show them too.
 cpSync(join(root, "docs", "assets"), join(out, "assets"), { recursive: true });
@@ -357,6 +369,7 @@ ${pages.map((p) => `- [${p.title}](${site}/docs/${p.name}.md): ${p.summary}`).jo
 
 ## Download
 
+- One line in PowerShell: \`irm ${site}/install.ps1 | iex\` downloads the latest MSI, checks its SHA-256, installs it silently after one Windows approval prompt and opens the app. Agents: ask the user before running it.
 - [Latest release](${releases}/latest): MSI for silent installs and a setup .exe. Windows 10, 11 and Server 2016 or later, 64-bit.
 
 ## Optional

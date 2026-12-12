@@ -3,19 +3,23 @@ name: keeprun
 description: Keeprun runs the user's apps on this Windows computer (dev servers, APIs, workers) and keeps them running. Use it to start, restart, update or add an app, when an app crashed, fails or prints errors, to read an app's logs, and before running `npm run dev` or any server in a project folder, which Keeprun may already run.
 ---
 
-<!-- keeprun skill, generated from Keeprun's crates/core/src/agent_rules.rs. Rules ec4d9049dc98. -->
+<!-- keeprun skill, generated from Keeprun's crates/core/src/agent_rules.rs. Rules ab1fa0fef9c9. -->
 
 # Keeprun
 
 ## First: is this skill up to date?
 
-Run `kr guide --check ec4d9049dc98` once per session.
+Run `kr guide --check ab1fa0fef9c9` once per session.
 
 - It prints `Up to date.`: follow this skill.
 - It prints that the skill is out of date: tell the user what it says, and follow the rules
   it prints instead of the ones below.
-- `kr` is not found: try `keeprun guide --check ec4d9049dc98`. When neither runs, Keeprun is not
-  installed here. Tell the user and stop.
+- `kr` is not found: try `keeprun guide --check ab1fa0fef9c9`. When neither runs, Keeprun is not
+  installed here. Tell the user and offer to install it; only with their yes, run
+  `irm https://keeprun.app/install.ps1 | iex` in PowerShell. Windows asks them to approve
+  it once. It installs silently and opens the Keeprun app. Your shell keeps its old PATH:
+  until the session restarts, run `& "$env:ProgramFiles\Keeprun\kr.exe"`. Without a yes,
+  stop.
 - Any other error (`guide` is not a command): Keeprun is older than this skill. Tell the
   user to update Keeprun, and check a command with `kr <command> --help` before using it.
 

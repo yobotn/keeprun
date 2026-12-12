@@ -119,3 +119,13 @@ test("OpenAPI spec is 3.1 with a unique operationId, summary and responses on ev
   const refs = [...JSON.stringify(spec).matchAll(/"\$ref":"#\/([^"]+)"/g)].map((m) => m[1]);
   for (const r of refs) assert.ok(r.split("/").reduce((o, k) => o?.[k], spec), r);
 });
+
+test("install.ps1 is served, ASCII, with every placeholder filled", () => {
+  const ps = read("install.ps1");
+  assert.ok(!ps.includes("{{"), "unfilled placeholder in install.ps1");
+  assert.ok(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(ps), "install.ps1 is not ASCII");
+  assert.ok(ps.includes("function Install-Keeprun"));
+  // exit would close the user's window when run with irm | iex.
+  assert.ok(!/^\s*exit\b/m.test(ps), "install.ps1 calls exit");
+  assert.ok(read("llms.txt").includes(`irm ${site}/install.ps1 | iex`));
+});

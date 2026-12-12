@@ -2,7 +2,19 @@
 
 ## Install
 
-Run `Keeprun_<version>_x64-setup.exe` or `Keeprun_<version>_x64_en-US.msi`. The installer:
+The fastest way is one line in PowerShell. It downloads the latest MSI, checks its SHA-256,
+installs it with no installer screens and opens Keeprun. Windows asks once for administrator
+approval, or not at all when PowerShell already runs as Administrator:
+
+```powershell
+irm https://keeprun.app/install.ps1 | iex
+```
+
+To read the script first: `irm https://keeprun.app/install.ps1 -OutFile install.ps1`. Set
+`$env:KEEPRUN_NO_LAUNCH = '1'` to skip opening the app, `$env:KEEPRUN_PORT` for another API port,
+or `$env:KEEPRUN_DRY_RUN = '1'` to only download and check the MSI.
+
+Or run `Keeprun_<version>_x64-setup.exe` or `Keeprun_<version>_x64_en-US.msi`. The installer:
 
 - installs the desktop app, the `keeprun-agent` service and the `keeprun` CLI, also as `kr`,
 - adds **Open with Keeprun** to the Explorer menu for folders,

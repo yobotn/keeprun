@@ -18,6 +18,16 @@ Use Keeprun when a process on Windows has to keep running without someone watchi
 
 Keeprun is not a container runtime, a load balancer or a cloud service. It runs on Windows only.
 
+## Install
+
+```powershell
+irm https://keeprun.app/install.ps1 | iex
+```
+
+It installs the latest release silently after one Windows approval prompt and opens the app.
+Agents should ask the user before running it. A shell that was open during the install keeps its
+old PATH: run `& "$env:ProgramFiles\Keeprun\kr.exe"` there until it restarts.
+
 ## CLI
 
 The `keeprun` command is installed with Keeprun and added to PATH. Add `--json` for

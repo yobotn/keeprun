@@ -14,6 +14,10 @@ add the install folder to the machine PATH and start the service.
 
 ## Silent install
 
+On one machine, `irm https://keeprun.app/install.ps1 | iex` installs the latest MSI silently,
+after one UAC prompt unless PowerShell runs as Administrator. See
+[Getting started](getting-started.md#install). For fleets, run the MSI directly:
+
 ```powershell
 # MSI. KEEPRUN_USER grants a user access to the desktop app (default: the installing user).
 # KEEPRUN_PORT sets the agent port (default 7171). Leave it out to keep the current port.

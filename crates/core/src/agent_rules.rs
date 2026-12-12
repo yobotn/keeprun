@@ -199,7 +199,11 @@ fn skill_with(h: &str) -> String {
          - It prints that the skill is out of date: tell the user what it says, and follow the rules\n\
          \x20 it prints instead of the ones below.\n\
          - `kr` is not found: try `keeprun guide --check {h}`. When neither runs, Keeprun is not\n\
-         \x20 installed here. Tell the user and stop.\n\
+         \x20 installed here. Tell the user and offer to install it; only with their yes, run\n\
+         \x20 `irm https://keeprun.app/install.ps1 | iex` in PowerShell. Windows asks them to approve\n\
+         \x20 it once. It installs silently and opens the Keeprun app. Your shell keeps its old PATH:\n\
+         \x20 until the session restarts, run `& \"$env:ProgramFiles\\Keeprun\\kr.exe\"`. Without a yes,\n\
+         \x20 stop.\n\
          - Any other error (`guide` is not a command): Keeprun is older than this skill. Tell the\n\
          \x20 user to update Keeprun, and check a command with `kr <command> --help` before using it.\n\
          \n\

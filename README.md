@@ -118,7 +118,14 @@ with Group Policy.
 
 ## Install
 
-Download the MSI or setup.exe from the [latest release](https://github.com/yobotn/keeprun/releases/latest)
+In PowerShell, one line downloads the latest MSI, checks its SHA-256, installs it silently and
+opens the app. Windows asks once for administrator approval:
+
+```powershell
+irm https://keeprun.app/install.ps1 | iex
+```
+
+Or download the MSI or setup.exe from the [latest release](https://github.com/yobotn/keeprun/releases/latest)
 or [keeprun.app](https://keeprun.app), then run it as Administrator. It installs:
 
 - **Keeprun Agent**, a Windows service that starts with the server
