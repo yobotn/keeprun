@@ -59,6 +59,12 @@
           <a class="button primary" href="{{MSI_URL}}">{{icon:download}} Download for Windows</a>
           <a class="button" href="docs/getting-started.html">Read the docs {{icon:arrow-right}}</a>
         </div>
+        <div class="install-line">
+          <span class="install-label">Or in PowerShell</span>
+          <code id="install-cmd">irm {{SITE}}/install.ps1 | iex</code>
+          <button type="button" class="install-copy" data-copy="install-cmd" aria-label="Copy the install command">{{icon:copy}}</button>
+        </div>
+        <p class="install-note">Silent install after one Windows approval prompt, then the app opens.</p>
         <ul class="trust" aria-label="Highlights">
           <li>{{icon:circle-check}} Windows 10, 11 and Server 2016+</li>
           <li>{{icon:circle-check}} No Docker, WSL or Hyper-V</li>
@@ -353,5 +359,17 @@ Applied 2 migrations
       </nav>
     </div>
   </footer>
+  <script>
+    // Copy buttons. Without JavaScript the command is still selectable.
+    for (const b of document.querySelectorAll("[data-copy]")) {
+      b.addEventListener("click", async () => {
+        const text = document.getElementById(b.dataset.copy).textContent.trim();
+        try { await navigator.clipboard.writeText(text); } catch { return; }
+        b.classList.add("copied");
+        b.setAttribute("aria-label", "Copied");
+        setTimeout(() => { b.classList.remove("copied"); b.setAttribute("aria-label", "Copy the install command"); }, 1500);
+      });
+    }
+  </script>
 </body>
 </html>

@@ -114,6 +114,15 @@ img { max-width: 100%; height: auto; display: block; }
 .hero h1 { margin: 22px auto 0; max-width: 22ch; font-size: clamp(36px, 6vw, 64px); font-weight: 750; letter-spacing: -0.035em; }
 .lead { margin: 22px auto 0; max-width: 62ch; color: var(--fg-muted); font-size: clamp(16px, 2vw, 19px); }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 32px; }
+.install-line { display: inline-flex; align-items: center; gap: 12px; max-width: 100%; margin-top: 20px; padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--code-bg); color: var(--code-fg); text-align: left; }
+.install-label { color: var(--code-muted); font-size: 13px; white-space: nowrap; }
+.install-line code { font-size: 14px; background: none; color: inherit; padding: 0; overflow-x: auto; white-space: nowrap; user-select: all; }
+.install-copy { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--code-muted); cursor: pointer; }
+.install-copy:hover, .install-copy:focus-visible { background: rgba(255, 255, 255, 0.08); color: var(--code-fg); }
+.install-copy.copied { color: #22c55e; }
+.install-copy svg { width: 16px; height: 16px; }
+.install-note { margin: 10px 0 0; color: var(--fg-muted); font-size: 13px; }
+@media (max-width: 560px) { .install-label { display: none; } }
 .trust { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 24px; list-style: none; padding: 0; margin: 28px 0 0; color: var(--fg-muted); font-size: 14px; }
 .trust li { display: inline-flex; align-items: center; gap: 7px; }
 .trust .i { color: var(--accent); width: 16px; height: 16px; }
