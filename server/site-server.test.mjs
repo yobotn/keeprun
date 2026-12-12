@@ -198,6 +198,12 @@ test("well-known discovery files have their registered types", async () => {
   assert.equal(cat.status, 200);
   assert.equal(cat.headers.get("content-type"), 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"');
   assert.ok(Array.isArray((await cat.json()).linkset));
+  const self = '<https://keeprun.app/.well-known/api-catalog>; rel="api-catalog"';
+  assert.equal(cat.headers.get("link"), self);
+  const head = await fetch(base + "/.well-known/api-catalog", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("link"), self);
+  assert.ok((await get("/")).headers.get("link").includes(self), "pages point to the catalog");
   const card = await get("/.well-known/mcp/server-card.json");
   assert.equal(card.status, 200);
   assert.ok(card.headers.get("content-type").startsWith("application/mcp-server-card+json"));

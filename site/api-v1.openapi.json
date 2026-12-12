@@ -9,10 +9,10 @@
     "contact": { "name": "Keeprun on GitHub", "url": "https://github.com/yobotn/keeprun/issues" }
   },
   "externalDocs": { "description": "Keeprun for developers", "url": "https://keeprun.app/developers" },
-  "servers": [{ "url": "https://keeprun.app/api/v1", "description": "keeprun.app" }],
+  "servers": [{ "url": "https://keeprun.app", "description": "keeprun.app" }],
   "security": [],
   "paths": {
-    "/release": {
+    "/api/v1/release": {
       "get": {
         "operationId": "getLatestRelease",
         "summary": "Get the latest release",
@@ -28,7 +28,7 @@
         }
       }
     },
-    "/docs": {
+    "/api/v1/docs": {
       "get": {
         "operationId": "listDocs",
         "summary": "List the documentation pages",
@@ -43,7 +43,7 @@
         }
       }
     },
-    "/openapi.json": {
+    "/api/v1/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
         "summary": "Get this OpenAPI description",

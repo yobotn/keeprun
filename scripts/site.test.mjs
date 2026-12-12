@@ -133,7 +133,8 @@ test("install.ps1 is served, ASCII, with every placeholder filled", () => {
 
 test("public API is versioned in its path and documents rate limits, errors and deprecation", () => {
   const spec = JSON.parse(read("api/v1/openapi.json"));
-  assert.deepEqual(spec.servers.map((s) => s.url), [`${site}/api/v1`]);
+  assert.deepEqual(spec.servers.map((s) => s.url), [site]);
+  for (const p of Object.keys(spec.paths)) assert.ok(p.startsWith("/api/v1/"), p);
   assert.match(spec.info.description, /Deprecation header \(RFC 9745\)/);
   assert.match(spec.info.description, /Sunset header \(RFC 8594\)/);
   assert.match(spec.info.description, /RateLimit-Policy/);

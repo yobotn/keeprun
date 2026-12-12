@@ -255,10 +255,12 @@ export function handler(root, site = "https://keeprun.app", { deprecations = {},
     const md = twin(file);
     if (md) {
       const mdUrl = `${site}${md.slice(resolve(root).length).split(sep).join("/")}`;
-      const extra = { Vary: "Accept", Link: `<${mdUrl}>; rel="alternate"; type="text/markdown", <${site}/llms.txt>; rel="describedby"; type="text/plain"` };
+      const extra = { Vary: "Accept", Link: `<${mdUrl}>; rel="alternate"; type="text/markdown", <${site}/llms.txt>; rel="describedby"; type="text/plain", <${site}/.well-known/api-catalog>; rel="api-catalog"` };
       return sendFile(req, res, wantsMarkdown(req.headers.accept) ? md : file, 200, extra);
     }
-    sendFile(req, res, file, 200, {}, WELL_KNOWN[url.pathname]);
+    // RFC 9727: the catalog names itself with rel="api-catalog", for HEAD as well as GET.
+    const catalog = url.pathname === "/.well-known/api-catalog" ? { Link: `<${site}/.well-known/api-catalog>; rel="api-catalog"` } : {};
+    sendFile(req, res, file, 200, catalog, WELL_KNOWN[url.pathname]);
   };
 
   function api(req, res, path) {
