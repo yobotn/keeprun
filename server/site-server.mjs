@@ -168,7 +168,10 @@ export function handler(root, site = "https://keeprun.app") {
   };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run directly (node site-server.mjs) or by pm2, whose own wrapper is argv[1].
+const self = fileURLToPath(import.meta.url);
+const entry = process.env.pm_exec_path || process.argv[1];
+if (entry && resolve(entry) === self) {
   const root = process.env.SITE_DIR || fileURLToPath(new URL("../_site", import.meta.url));
   const [h, p] = (process.env.BIND || "127.0.0.1:3000").split(":");
   createServer(handler(root)).listen(Number(p), h, () => console.log(`keeprun.app: ${root} on ${h}:${p}`));
