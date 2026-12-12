@@ -1,13 +1,14 @@
 name: Website
 
 # Builds the site from site/ and docs/, adds the update manifest of the latest published
-# release, and deploys to GitHub Pages. Publishing a release redeploys, which is what makes
+# release, and deploys it to GitHub Pages and, when the repository variable DEPLOY_ENABLED is
+# "true", to the yobotn server (server/README.md). Publishing a release redeploys, which is what makes
 # desktop apps see the update.
 
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/**", "skills/**", "scripts/build-site.mjs", "scripts/site.test.mjs", ".github/workflows/pages.yml"]
+    paths: ["site/**", "docs/**", "skills/**", "server/**", "scripts/build-site.mjs", "scripts/site.test.mjs", ".github/workflows/pages.yml"]
   release:
     types: [published]
   workflow_dispatch:
@@ -55,7 +56,16 @@ jobs:
           node scripts/build-site.mjs
 
       - name: Test site
-        run: node --test scripts/site.test.mjs
+        run: node --test scripts/site.test.mjs server/site-server.test.mjs
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            _site
+            server
 
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
@@ -76,3 +86,34 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+  server:
+    needs: build
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    # Copies the site and its server to the yobotn server and reloads it with pm2.
+    # Secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS.
+    concurrency:
+      group: server-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: site
+
+      - name: SSH key
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Upload site and server, reload
+        run: |
+          target="${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}"
+          rsync -az --delete --exclude .nojekyll _site/ "$target:/opt/keeprun/site/"
+          rsync -az server/site-server.mjs "$target:/opt/keeprun/server/"
+          rsync -az server/ecosystem.config.cjs "$target:/opt/keeprun/"
+          ssh "$target" 'pm2 startOrReload /opt/keeprun/ecosystem.config.cjs --update-env && pm2 save &&
+            sleep 1 && curl -fsS http://127.0.0.1:3000/healthz &&
+            curl -fsS -o /dev/null http://127.0.0.1:3000/install.ps1'
