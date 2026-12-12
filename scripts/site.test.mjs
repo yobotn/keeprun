@@ -203,3 +203,12 @@ test("pages other than the landing page share the footer with links to every lan
     for (const l of LANGS) assert.ok(html.includes(`hreflang="${l}"`), `${file} lacks ${l}`);
   }
 });
+
+test("Arabic page isolates Latin runs in <bdi>, and leaves code, language links and options alone", () => {
+  const ar = read("ar/index.html");
+  assert.match(ar, /<bdi>\.NET<\/bdi>/, ".NET must stay whole in right-to-left text");
+  assert.doesNotMatch(ar, /<(code|option|title)\b[^>]*>[^<]*<bdi>/);
+  assert.doesNotMatch(ar, /lang="(?!ar)[^"]*"><bdi>/);
+  assert.doesNotMatch(ar, /&\w*<bdi>|<bdi>\w+;/, "entities must not be split");
+  assert.doesNotMatch(read("index.html"), /<bdi>/, "left-to-right pages are unchanged");
+});

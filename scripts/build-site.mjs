@@ -95,6 +95,24 @@ for (const l of Object.keys(LANGS).filter((l) => l !== "en")) {
   if (problems.length) throw new Error(`site/locales/${l}.json: ${problems.join("; ")}`);
   dicts[l] = d;
 }
+// In right-to-left pages, Latin runs inside the text (".NET", "Server 2016", "Hyper-V") are put in
+// <bdi>, so the bidi algorithm keeps them whole: without it ".NET" shows as "NET." and runs that
+// mix words and numbers come out in the wrong order. Only text in <body> is touched; tags,
+// entities and the contents of code, pre, script, style, svg, select and title are left as they are.
+// Links that carry their own language (the language list) are left alone too.
+const SKIP = /(<(script|style|code|pre|svg|select|title)\b[\s\S]*?<\/\2>|<a\b[^>]*\slang="[^"]*"[^>]*>[\s\S]*?<\/a>|<[^>]+>|&#?\w+;)/;
+const L = "A-Za-z0-9\\u00C0-\\u024F";
+const LATIN_RUN = new RegExp(`\\.?[${L}](?:[${L}_.+#/-]*[${L}+#])?(?: [${L}](?:[${L}_.+#/-]*[${L}+#])?)*`, "g");
+const isolateLatin = (html) =>
+  html.replace(/<body[\s\S]*<\/body>/, (body) =>
+    body
+      .split(SKIP)
+      .map((part, i) => {
+        if (i % 3 !== 0 || part === undefined) return i % 3 === 2 ? "" : part;
+        return part.replace(LATIN_RUN, (run) => (/[A-Za-z\u00C0-\u024F]/.test(run) ? `<bdi>${run}</bdi>` : run));
+      })
+      .join(""),
+  );
 const bake = (html, dict) =>
   html
     .replace(T_RE, (m, tag, a, key, b) => `<${tag}${a}${b}>${dict[key]}</${tag}>`)
@@ -209,10 +227,11 @@ Object.assign(vars, langVars("en"));
 for (const l of Object.keys(LANGS)) {
 const home = homeOf(l);
 const lv = langVars(l);
-const landing = fill(
+const filled = fill(
   bake(landingSrc, dicts[l]).replace('<html lang="en">', `<html lang="${l}"${RTL.has(l) ? ' dir="rtl"' : ""}>`),
   { ...lv, HREFLANG: hreflang, LANG_PICKER: langPicker(l), LANG_REDIRECT: l === "en" ? langRedirect : "" },
 );
+const landing = RTL.has(l) ? isolateLatin(filled) : filled;
 const description = landing.match(/<meta name="description" content="([^"]+)"/)[1];
 const faq = [...landing.matchAll(/<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)].map((m) => ({
   q: text(m[1]),
