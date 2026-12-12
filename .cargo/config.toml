@@ -1,0 +1,6 @@
+# Link the Visual C++ runtime statically into every Windows binary. Without it keeprun-agent.exe
+# and kr.exe need vcruntime140.dll, which a clean Windows install does not have: the MSI's
+# service step then cannot start the agent and the whole install rolls back (this failed winget's
+# install check). The desktop app already links it statically through tauri-build.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
