@@ -1,0 +1,60 @@
+<footer class="foot">
+    <div class="wrap">
+      <div class="foot-top">
+        <div class="foot-brand">
+          <a class="brand" href="{{HOME}}"><img src="/logo.svg" alt="" width="32" height="32"> Keeprun</a>
+          <p class="foot-pitch" data-t="foot.pitch">Keeprun runs your Node, .NET and Python apps as one Windows service, without Docker or a cloud service.</p>
+          <p class="foot-status"><span class="pulse" aria-hidden="true"></span><span data-t="foot.status">Restarts apps after a crash and starts them again after a reboot.</span></p>
+          <div class="foot-actions">
+            <a class="button small primary" href="{{HOME}}#download">{{icon:download}} <span data-t="foot.download">Download</span></a>
+            <a class="button small" href="https://github.com/{{REPO}}">{{icon:star}} <span data-t="foot.star">Star on GitHub</span></a>
+          </div>
+        </div>
+        <nav class="foot-cols" aria-label="Footer" data-ta="aria-label:foot.label">
+          <div>
+            <h2 data-t="foot.product">Product</h2>
+            <a href="{{HOME}}#features" data-t="foot.features">Features</a>
+            <a href="{{HOME}}#how" data-t="foot.how">How it works</a>
+            <a href="{{HOME}}#security" data-t="foot.security">Security</a>
+            <a href="{{HOME}}#faq" data-t="foot.faq">FAQ</a>
+            <a href="https://github.com/{{REPO}}/releases" data-t="foot.releases">Release notes</a>
+          </div>
+          <div>
+            <h2 data-t="foot.docs">Docs</h2>
+            <a href="/docs/getting-started.html" data-t="foot.start">Getting started</a>
+            <a href="/docs/deployment.html" data-t="foot.deploy">Deployment</a>
+            <a href="/docs/configuration.html" data-t="foot.config">Configuration</a>
+            <a href="/docs/cli.html" data-t="foot.cli">CLI reference</a>
+            <a href="/docs/troubleshooting.html" data-t="foot.trouble">Troubleshooting</a>
+          </div>
+          <div>
+            <h2 data-t="foot.dev">Developers</h2>
+            <a href="/developers" data-t="foot.agents">For developers and agents</a>
+            <a href="/docs/mcp.html" data-t="foot.mcp">MCP server</a>
+            <a href="/docs/api.html" data-t="foot.api">Local API</a>
+            <a href="/llms.txt">llms.txt</a>
+            <a href="/docs/roadmap.html" data-t="foot.roadmap">Roadmap</a>
+          </div>
+          <div>
+            <h2 data-t="foot.project">Project</h2>
+            <a href="/about" data-t="foot.about">About</a>
+            <a href="/privacy" data-t="foot.privacy">Privacy</a>
+            <a href="/contact" data-t="foot.contact">Contact</a>
+            <a href="https://github.com/{{REPO}}">GitHub</a>
+            <a href="https://github.com/{{REPO}}/issues" data-t="foot.issues">Report an issue</a>
+          </div>
+        </nav>
+      </div>
+      <nav class="foot-langs" aria-label="Languages" data-ta="aria-label:foot.langs">{{icon:globe}} {{LANG_LINKS}}</nav>
+      <div class="foot-bottom">
+        <p><span>&copy; {{YEAR}} Keeprun</span> <span data-t="foot.license">Open source under the Apache 2.0 license.</span> <span>{{VERSION_SHORT}}</span></p>
+        <a class="foot-top-link" href="#main">{{icon:arrow-up}} <span data-t="foot.top">Back to top</span></a>
+      </div>
+    </div>
+  </footer>
+  <script>
+    // Remember a language picked in the footer, so the next visit to / opens that page.
+    for (const a of document.querySelectorAll(".foot-langs a[hreflang]")) {
+      a.addEventListener("click", () => { try { localStorage.setItem("keeprun.site.lang", a.hreflang); } catch {} });
+    }
+  </script>

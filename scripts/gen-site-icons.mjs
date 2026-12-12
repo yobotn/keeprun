@@ -18,6 +18,7 @@ const ICONS = [
   "git-branch", "key-round", "list-checks", "list-tree", "lock-keyhole", "monitor",
   "network", "package", "plug-zap", "power", "refresh-cw", "rotate-ccw", "scroll-text",
   "server", "server-cog", "shield-check", "square-terminal", "terminal", "workflow", "zap",
+  "globe", "book-open", "star", "arrow-up",
 ];
 
 const root = fileURLToPath(new URL("..", import.meta.url));

@@ -3,43 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Keeprun | Windows process manager for Node, .NET and Python apps, no Docker</title>
-  <meta name="description" content="Keeprun runs and supervises Node, .NET and Python apps on Windows 10, 11 and Windows Server as a Windows service. No Docker, WSL or Hyper-V. Desktop app, CLI and silent MSI. Open source, Apache 2.0.">
+  <title data-t="meta.title">Keeprun | Windows process manager for Node, .NET and Python apps, no Docker</title>
+  <meta name="description" content="Keeprun runs and supervises Node, .NET and Python apps on Windows 10, 11 and Windows Server as a Windows service. No Docker, WSL or Hyper-V. Desktop app, CLI and silent MSI. Open source, Apache 2.0." data-ta="content:meta.desc">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <link rel="canonical" href="{{SITE}}/">
-  <link rel="alternate" type="text/markdown" href="{{SITE}}/index.md" title="Keeprun in Markdown">
+  <link rel="canonical" href="{{PAGE_URL}}">
+  {{HREFLANG}}
+  <link rel="alternate" type="text/markdown" href="{{SITE}}{{HOME}}index.md" title="Keeprun in Markdown">
   <link rel="alternate" type="application/atom+xml" href="https://github.com/{{REPO}}/releases.atom" title="Keeprun releases">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Keeprun">
-  <meta property="og:title" content="Keeprun: keep internal apps running on Windows, no Docker needed">
-  <meta property="og:description" content="Run and supervise Node, .NET and Python apps on any Windows machine or server. Restarts on crash, survives reboots, logs in one place. Open source.">
-  <meta property="og:url" content="{{SITE}}/">
+  <meta property="og:locale" content="{{OG_LOCALE}}">
+  <meta property="og:title" content="Keeprun: keep internal apps running on Windows, no Docker needed" data-ta="content:og.title">
+  <meta property="og:description" content="Run and supervise Node, .NET and Python apps on any Windows machine or server. Restarts on crash, survives reboots, logs in one place. Open source." data-ta="content:og.desc">
+  <meta property="og:url" content="{{PAGE_URL}}">
   <meta property="og:image" content="{{SITE}}/assets/social-card.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Keeprun: keep apps running on Windows. Node, .NET and Python as one Windows service.">
+  <meta property="og:image:alt" content="Keeprun: keep apps running on Windows. Node, .NET and Python as one Windows service." data-ta="content:og.alt">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Keeprun: keep internal apps running on Windows">
-  <meta name="twitter:description" content="Run and supervise Node, .NET and Python apps on Windows as one service. No Docker, WSL or Hyper-V. Open source.">
+  <meta name="twitter:title" content="Keeprun: keep internal apps running on Windows" data-ta="content:tw.title">
+  <meta name="twitter:description" content="Run and supervise Node, .NET and Python apps on Windows as one service. No Docker, WSL or Hyper-V. Open source." data-ta="content:tw.desc">
   <meta name="twitter:image" content="{{SITE}}/assets/social-card.png">
   <meta name="theme-color" content="#111113">
-  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="sitemap" type="application/xml" href="{{SITE}}/sitemap.xml">
+  {{LANG_REDIRECT}}
   {{JSONLD}}
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#main" data-t="nav.skip">Skip to content</a>
   <header class="nav">
     <div class="wrap nav-inner">
-      <a class="brand" href="./"><img src="logo.svg" alt="" width="28" height="28"> Keeprun</a>
-      <nav aria-label="Main">
-        <a class="hide-sm" href="#features">Features</a>
-        <a class="hide-sm" href="#how">How it works</a>
-        <a class="hide-sm" href="#security">Security</a>
-        <a href="docs/">Docs</a>
-        <a class="icon-link" href="https://github.com/{{REPO}}" aria-label="GitHub">{{icon:github}}</a>
-        <a class="button small primary" href="#download">{{icon:download}} Download</a>
+      <a class="brand" href="{{HOME}}"><img src="/logo.svg" alt="" width="28" height="28"> Keeprun</a>
+      <nav aria-label="Main" data-ta="aria-label:nav.label">
+        <a class="hide-sm" href="#features" data-t="nav.features">Features</a>
+        <a class="hide-sm" href="#how" data-t="nav.how">How it works</a>
+        <a class="hide-sm" href="#security" data-t="nav.security">Security</a>
+        <a href="/docs/" data-t="nav.docs">Docs</a>
+        {{LANG_PICKER}}
+        <a class="icon-link hide-xs" href="https://github.com/{{REPO}}" aria-label="GitHub">{{icon:github}}</a>
+        <a class="button small primary" href="#download">{{icon:download}} <span data-t="nav.download">Download</span></a>
       </nav>
     </div>
   </header>
@@ -49,36 +53,32 @@
       <div class="glow" aria-hidden="true"></div>
       <div class="wrap">
         <a class="pill" href="https://github.com/{{REPO}}/releases">{{VERSION_PILL}} {{icon:arrow-right}}</a>
-        <h1>Keep internal apps running on Windows.</h1>
-        <p class="lead">
-          Keeprun is a Windows process manager. Point it at a folder: it detects Node, .NET or Python, runs the app under a Windows service,
-          restarts it when it crashes and brings it back after a reboot. No Docker, no WSL, no Hyper-V:
-          your app runs as a normal Windows process, with logs, environment, ports and health in one place.
-        </p>
+        <h1 data-t="hero.title">Keep internal apps running on Windows.</h1>
+        <p class="lead" data-t="hero.lead">Keeprun is a Windows process manager. Point it at a folder: it detects Node, .NET or Python, runs the app under a Windows service, restarts it when it crashes and brings it back after a reboot. No Docker, no WSL, no Hyper-V: your app runs as a normal Windows process, with logs, environment, ports and health in one place.</p>
         <div class="cta">
-          <a class="button primary" href="#download">{{icon:download}} Download for Windows</a>
-          <a class="button" href="docs/getting-started.html">Read the docs {{icon:arrow-right}}</a>
+          <a class="button primary" href="#download">{{icon:download}} <span data-t="hero.download">Download for Windows</span></a>
+          <a class="button" href="/docs/getting-started.html"><span data-t="hero.docs">Read the docs</span> {{icon:arrow-right}}</a>
         </div>
-        <div class="install-line">
-          <span class="install-label">Or in PowerShell</span>
+        <div class="install-line" dir="ltr">
+          <span class="install-label" data-t="install.label">Or in PowerShell</span>
           <code id="install-cmd">irm {{SITE}}/install.ps1 | iex</code>
-          <button type="button" class="install-copy" data-copy="install-cmd" aria-label="Copy the install command">{{icon:copy}}</button>
+          <button type="button" class="install-copy" data-copy="install-cmd" aria-label="Copy the install command" data-done="Copied" data-ta="aria-label:install.copy,data-done:install.copied">{{icon:copy}}</button>
         </div>
-        <p class="install-note">Silent install after one Windows approval prompt, then the app opens.</p>
-        <ul class="trust" aria-label="Highlights">
-          <li>{{icon:circle-check}} Windows 10, 11 and Server 2016+</li>
-          <li>{{icon:circle-check}} No Docker, WSL or Hyper-V</li>
-          <li>{{icon:circle-check}} Silent MSI for Intune and SCCM</li>
-          <li>{{icon:circle-check}} No cloud, no telemetry</li>
+        <p class="install-note" data-t="install.note">Silent install after one Windows approval prompt, then the app opens.</p>
+        <ul class="trust" aria-label="Highlights" data-ta="aria-label:trust.label">
+          <li>{{icon:circle-check}} <span data-t="trust.1">Windows 10, 11 and Server 2016+</span></li>
+          <li>{{icon:circle-check}} <span data-t="trust.2">No Docker, WSL or Hyper-V</span></li>
+          <li>{{icon:circle-check}} <span data-t="trust.3">Silent MSI for Intune and SCCM</span></li>
+          <li>{{icon:circle-check}} <span data-t="trust.4">No cloud, no telemetry</span></li>
         </ul>
         <figure class="shot">
           <picture>
-            <source srcset="assets/screenshot-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="assets/screenshot-light.png" width="1650" height="1080" alt="Keeprun desktop app showing the HR Portal app running, with CPU, memory, uptime, its URL, folder, command and recent events.">
+            <source srcset="/assets/screenshot-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="/assets/screenshot-light.png" width="1650" height="1080" alt="Keeprun desktop app showing the HR Portal app running, with CPU, memory, uptime, its URL, folder, command and recent events." data-ta="alt:hero.shot">
           </picture>
         </figure>
-        <div class="stack" aria-label="Runtimes Keeprun detects">
-          <p>Detects and runs</p>
+        <div class="stack" aria-label="Runtimes Keeprun detects" data-ta="aria-label:stack.label">
+          <p data-t="stack.title">Detects and runs</p>
           <ul>
             <li>{{icon:logo-nodedotjs}} Node.js</li>
             <li class="wordmark" aria-label=".NET" title=".NET">{{icon:logo-dotnet}}</li>
@@ -89,89 +89,89 @@
             <li>{{icon:logo-django}} Django</li>
             <li>{{icon:logo-flask}} Flask</li>
             <li>{{icon:logo-fastapi}} FastAPI</li>
-            <li>{{icon:square-terminal}} Any .exe, .bat or .ps1</li>
+            <li>{{icon:square-terminal}} <span data-t="stack.any">Any .exe, .bat or .ps1</span></li>
           </ul>
         </div>
       </div>
     </section>
 
     <section class="problem wrap" aria-labelledby="problem">
-      <p class="kicker">Why Keeprun</p>
-      <h2 id="problem">Most internal apps run on a .bat file and hope.</h2>
+      <p class="kicker" data-t="problem.kicker">Why Keeprun</p>
+      <h2 id="problem" data-t="problem.title">Most internal apps run on a .bat file and hope.</h2>
       <div class="cols">
         <div class="col before">
-          <h3>Today</h3>
+          <h3 data-t="problem.today">Today</h3>
           <ul>
-            <li>A script in a Startup folder, a Scheduled Task, or a service wrapper someone set up years ago.</li>
-            <li>A crash goes unnoticed until users call the help desk.</li>
-            <li>Logs are in a console window on a server nobody logs in to.</li>
-            <li>Connection strings sit in plain text next to the code.</li>
-            <li>One person knows how it all fits together.</li>
+            <li data-t="problem.b1">A script in a Startup folder, a Scheduled Task, or a service wrapper someone set up years ago.</li>
+            <li data-t="problem.b2">A crash goes unnoticed until users call the help desk.</li>
+            <li data-t="problem.b3">Logs are in a console window on a server nobody logs in to.</li>
+            <li data-t="problem.b4">Connection strings sit in plain text next to the code.</li>
+            <li data-t="problem.b5">One person knows how it all fits together.</li>
           </ul>
         </div>
         <div class="col after">
-          <h3>With Keeprun</h3>
+          <h3 data-t="problem.with">With Keeprun</h3>
           <ul>
-            <li>{{icon:check}} One Windows service supervises every app on the machine.</li>
-            <li>{{icon:check}} Apps run as normal Windows processes. No Docker, WSL or Hyper-V to install or license.</li>
-            <li>{{icon:check}} Crashes restart with backoff, and each one is recorded.</li>
-            <li>{{icon:check}} Live logs with search, from the desktop app or the CLI.</li>
-            <li>{{icon:check}} Secrets encrypted with Windows DPAPI and masked in the UI.</li>
-            <li>{{icon:check}} Every app is listed with its folder, command, port and history.</li>
+            <li>{{icon:check}} <span data-t="problem.a1">One Windows service supervises every app on the machine.</span></li>
+            <li>{{icon:check}} <span data-t="problem.a2">Apps run as normal Windows processes. No Docker, WSL or Hyper-V to install or license.</span></li>
+            <li>{{icon:check}} <span data-t="problem.a3">Crashes restart with backoff, and each one is recorded.</span></li>
+            <li>{{icon:check}} <span data-t="problem.a4">Live logs with search, from the desktop app or the CLI.</span></li>
+            <li>{{icon:check}} <span data-t="problem.a5">Secrets encrypted with Windows DPAPI and masked in the UI.</span></li>
+            <li>{{icon:check}} <span data-t="problem.a6">Every app is listed with its folder, command, port and history.</span></li>
           </ul>
         </div>
       </div>
     </section>
 
     <section class="features wrap" id="features" aria-labelledby="features-h">
-      <p class="kicker">Features</p>
-      <h2 id="features-h">What you get on day one</h2>
+      <p class="kicker" data-t="features.kicker">Features</p>
+      <h2 id="features-h" data-t="features.title">What you get on day one</h2>
       <div class="grid">
-        <article><span class="ico">{{icon:folder-search}}</span><h3>Detects how to run it</h3><p>npm, pnpm, yarn and bun scripts, .NET projects and published builds, Python with venv, uvicorn, Flask and Django. Or any command line.</p></article>
-        <article><span class="ico">{{icon:rotate-ccw}}</span><h3>Restarts on crash</h3><p>Backoff from 1 second up to 60. After repeated crashes the app is marked Failed instead of looping forever.</p></article>
-        <article><span class="ico">{{icon:power}}</span><h3>Survives reboots</h3><p>Apps that were running start with the server. Apps you stopped stay stopped.</p></article>
-        <article><span class="ico">{{icon:list-tree}}</span><h3>Ends the whole process tree</h3><p>Each app runs in a Windows Job Object. Stop ends every child process, so the port is free for the next start.</p></article>
-        <article><span class="ico">{{icon:scroll-text}}</span><h3>Logs and events</h3><p>Live output with search and an error filter, rotated by size. File paths in stack traces open in your editor at the line. A history of starts, stops, crashes and config changes.</p></article>
-        <article><span class="ico">{{icon:gauge}}</span><h3>Health at a glance</h3><p>CPU, memory, process count, uptime and the TCP ports each app actually listens on.</p></article>
-        <article><span class="ico">{{icon:network}}</span><h3>Ports without surprises</h3><p>Set a port per app. Keeprun refuses two apps on one port and tells you which process holds a busy one.</p></article>
-        <article><span class="ico">{{icon:list-checks}}</span><h3>Tasks on demand</h3><p>Migrations, seeds and installs are saved as tasks and run when you choose, with the app's folder and environment.</p></article>
-        <article><span class="ico">{{icon:lock-keyhole}}</span><h3>Encrypted secrets</h3><p>Environment values marked secret are stored with DPAPI, masked in the UI and kept out of Keeprun's own logs.</p></article>
+        <article><span class="ico">{{icon:folder-search}}</span><h3 data-t="f1.h">Detects how to run it</h3><p data-t="f1.p">npm, pnpm, yarn and bun scripts, .NET projects and published builds, Python with venv, uvicorn, Flask and Django. Or any command line.</p></article>
+        <article><span class="ico">{{icon:rotate-ccw}}</span><h3 data-t="f2.h">Restarts on crash</h3><p data-t="f2.p">Backoff from 1 second up to 60. After repeated crashes the app is marked Failed instead of looping forever.</p></article>
+        <article><span class="ico">{{icon:power}}</span><h3 data-t="f3.h">Survives reboots</h3><p data-t="f3.p">Apps that were running start with the server. Apps you stopped stay stopped.</p></article>
+        <article><span class="ico">{{icon:list-tree}}</span><h3 data-t="f4.h">Ends the whole process tree</h3><p data-t="f4.p">Each app runs in a Windows Job Object. Stop ends every child process, so the port is free for the next start.</p></article>
+        <article><span class="ico">{{icon:scroll-text}}</span><h3 data-t="f5.h">Logs and events</h3><p data-t="f5.p">Live output with search and an error filter, rotated by size. File paths in stack traces open in your editor at the line. A history of starts, stops, crashes and config changes.</p></article>
+        <article><span class="ico">{{icon:gauge}}</span><h3 data-t="f6.h">Health at a glance</h3><p data-t="f6.p">CPU, memory, process count, uptime and the TCP ports each app actually listens on.</p></article>
+        <article><span class="ico">{{icon:network}}</span><h3 data-t="f7.h">Ports without surprises</h3><p data-t="f7.p">Set a port per app. Keeprun refuses two apps on one port and tells you which process holds a busy one.</p></article>
+        <article><span class="ico">{{icon:list-checks}}</span><h3 data-t="f8.h">Tasks on demand</h3><p data-t="f8.p">Migrations, seeds and installs are saved as tasks and run when you choose, with the app's folder and environment.</p></article>
+        <article><span class="ico">{{icon:lock-keyhole}}</span><h3 data-t="f9.h">Encrypted secrets</h3><p data-t="f9.p">Environment values marked secret are stored with DPAPI, masked in the UI and kept out of Keeprun's own logs.</p></article>
       </div>
     </section>
 
     <section class="how" id="how" aria-labelledby="how-h">
       <div class="wrap">
-        <p class="kicker">How it works</p>
-        <h2 id="how-h">Three steps from folder to running app</h2>
+        <p class="kicker" data-t="how.kicker">How it works</p>
+        <h2 id="how-h" data-t="how.title">Three steps from folder to running app</h2>
         <ol class="steps">
           <li>
             <span class="num">1</span>
-            <h3>Install once per server</h3>
-            <p>The MSI installs the agent as a Windows service, the desktop app and the <code>keeprun</code> CLI.</p>
+            <h3 data-t="how.s1.h">Install once per server</h3>
+            <p data-t="how.s1.p">The MSI installs the agent as a Windows service, the desktop app and the <code>keeprun</code> CLI.</p>
             <pre><code>msiexec /i Keeprun.msi /qn</code></pre>
           </li>
           <li>
             <span class="num">2</span>
-            <h3>Add an app folder</h3>
-            <p>Keeprun reads <code>package.json</code>, the <code>.csproj</code> or the venv, suggests the command and imports <code>.env</code>.</p>
+            <h3 data-t="how.s2.h">Add an app folder</h3>
+            <p data-t="how.s2.p">Keeprun reads <code>package.json</code>, the <code>.csproj</code> or the venv, suggests the command and imports <code>.env</code>.</p>
             <pre><code>keeprun add --cwd C:\Users\me\apps\hr --start</code></pre>
           </li>
           <li>
             <span class="num">3</span>
-            <h3>It stays running</h3>
-            <p>The service starts it, restarts it after a crash and starts it again after a reboot.</p>
+            <h3 data-t="how.s3.h">It stays running</h3>
+            <p data-t="how.s3.p">The service starts it, restarts it after a crash and starts it again after a reboot.</p>
             <pre><code>keeprun list</code></pre>
           </li>
         </ol>
 
-        <div class="arch" role="img" aria-label="Architecture: the desktop app and the CLI talk to the Keeprun agent over a local API with a token. The agent is a Windows service that runs each app in a Job Object.">
+        <div class="arch" role="img" aria-label="Architecture: the desktop app and the CLI talk to the Keeprun agent over a local API with a token. The agent is a Windows service that runs each app in a Job Object." data-ta="aria-label:arch.label">
           <div class="arch-col">
-            <div class="box">{{icon:monitor}}<b>Desktop app</b><small>Runs as the user</small></div>
+            <div class="box">{{icon:monitor}}<b data-t="arch.app">Desktop app</b><small data-t="arch.app.sub">Runs as the user</small></div>
             <div class="box">{{icon:square-terminal}}<b>CLI</b><small>keeprun</small></div>
           </div>
-          <div class="arch-link"><span>HTTP and WebSocket<br>127.0.0.1, token</span></div>
-          <div class="box main">{{icon:server-cog}}<b>Keeprun agent</b><small>Windows service, starts with the server</small></div>
-          <div class="arch-link"><span>One Job Object<br>per app</span></div>
+          <div class="arch-link"><span data-t="arch.link1">HTTP and WebSocket<br>127.0.0.1, token</span></div>
+          <div class="box main">{{icon:server-cog}}<b data-t="arch.agent">Keeprun agent</b><small data-t="arch.agent.sub">Windows service, starts with the server</small></div>
+          <div class="arch-link"><span data-t="arch.link2">One Job Object<br>per app</span></div>
           <div class="arch-col">
             <div class="box">{{icon:boxes}}<b>hr-portal</b><small>node, :4100</small></div>
             <div class="box">{{icon:boxes}}<b>sales-api</b><small>dotnet, :5080</small></div>
@@ -184,17 +184,17 @@
     <section class="security wrap" id="security" aria-labelledby="sec-h">
       <div class="split">
         <div>
-          <p class="kicker">Security</p>
-          <h2 id="sec-h">Built to pass a security review</h2>
-          <p class="muted">Keeprun runs on your servers and talks to nothing outside them unless you allow update checks. Every choice below is documented in the <a href="docs/security.html">security model</a>.</p>
+          <p class="kicker" data-t="sec.kicker">Security</p>
+          <h2 id="sec-h" data-t="sec.title">Built to pass a security review</h2>
+          <p class="muted" data-t="sec.lead">Keeprun runs on your servers and talks to nothing outside them unless you allow update checks. Every choice below is documented in the <a href="/docs/security.html">security model</a>.</p>
         </div>
         <ul class="checks">
-          <li>{{icon:network}}<div><b>Local only</b><span>The API listens on 127.0.0.1. Nothing is exposed to the network.</span></div></li>
-          <li>{{icon:key-round}}<div><b>Token access</b><span>The API token is readable only by SYSTEM, Administrators and the Keeprun Users group.</span></div></li>
-          <li>{{icon:lock-keyhole}}<div><b>Secrets with DPAPI</b><span>Secret values are encrypted at rest with Windows DPAPI.</span></div></li>
-          <li>{{icon:eye-off}}<div><b>No telemetry</b><span>No usage data, no accounts, no cloud service.</span></div></li>
-          <li>{{icon:badge-check}}<div><b>Signed updates</b><span>Installers are verified against a signing key before they run, and only after administrator approval.</span></div></li>
-          <li>{{icon:shield-check}}<div><b>Policy control</b><span>Turn update checks off or point them at an internal mirror with Group Policy.</span></div></li>
+          <li>{{icon:network}}<div><b data-t="sec.1.h">Local only</b><span data-t="sec.1.p">The API listens on 127.0.0.1. Nothing is exposed to the network.</span></div></li>
+          <li>{{icon:key-round}}<div><b data-t="sec.2.h">Token access</b><span data-t="sec.2.p">The API token is readable only by SYSTEM, Administrators and the Keeprun Users group.</span></div></li>
+          <li>{{icon:lock-keyhole}}<div><b data-t="sec.3.h">Secrets with DPAPI</b><span data-t="sec.3.p">Secret values are encrypted at rest with Windows DPAPI.</span></div></li>
+          <li>{{icon:eye-off}}<div><b data-t="sec.4.h">No telemetry</b><span data-t="sec.4.p">No usage data, no accounts, no cloud service.</span></div></li>
+          <li>{{icon:badge-check}}<div><b data-t="sec.5.h">Signed updates</b><span data-t="sec.5.p">Installers are verified against a signing key before they run, and only after administrator approval.</span></div></li>
+          <li>{{icon:shield-check}}<div><b data-t="sec.6.h">Policy control</b><span data-t="sec.6.p">Turn update checks off or point them at an internal mirror with Group Policy.</span></div></li>
         </ul>
       </div>
     </section>
@@ -202,13 +202,13 @@
     <section class="fleet" aria-labelledby="fleet-h">
       <div class="wrap split">
         <div>
-          <p class="kicker">For IT</p>
-          <h2 id="fleet-h">Deploy to every machine the way you deploy everything else</h2>
-          <p class="muted">The MSI installs silently, repairs, upgrades in place and keeps apps, logs and settings across versions. Settings are MSI properties, so one command line covers the fleet.</p>
-          <a class="button" href="docs/deployment.html">Deployment guide {{icon:arrow-right}}</a>
+          <p class="kicker" data-t="fleet.kicker">For IT</p>
+          <h2 id="fleet-h" data-t="fleet.title">Deploy to every machine the way you deploy everything else</h2>
+          <p class="muted" data-t="fleet.lead">The MSI installs silently, repairs, upgrades in place and keeps apps, logs and settings across versions. Settings are MSI properties, so one command line covers the fleet.</p>
+          <a class="button" href="/docs/deployment.html"><span data-t="fleet.button">Deployment guide</span> {{icon:arrow-right}}</a>
         </div>
-        <div class="code-card">
-          <div class="code-head">{{icon:terminal}} PowerShell, as Administrator</div>
+        <div class="code-card" dir="ltr">
+          <div class="code-head">{{icon:terminal}} <span data-t="fleet.head">PowerShell, as Administrator</span></div>
 <pre><code><span class="c"># Install, set the API port, turn off update checks</span>
 msiexec /i Keeprun_{{VERSION}}_x64_en-US.msi /qn `
   KEEPRUN_PORT=7171 `
@@ -217,11 +217,11 @@ msiexec /i Keeprun_{{VERSION}}_x64_en-US.msi /qn `
 <span class="c"># Grant a user the desktop app and CLI</span>
 net localgroup "Keeprun Users" CONTOSO\jdoe /add</code></pre>
           <table>
-            <tr><th>Property</th><th>Effect</th></tr>
-            <tr><td><code>KEEPRUN_PORT</code></td><td>Agent API port</td></tr>
-            <tr><td><code>KEEPRUN_USER</code></td><td>User who may use the desktop app</td></tr>
-            <tr><td><code>KEEPRUN_DISABLE_UPDATES</code></td><td>No update checks</td></tr>
-            <tr><td><code>KEEPRUN_UPDATE_URL</code></td><td>Internal update mirror</td></tr>
+            <tr><th data-t="fleet.th1">Property</th><th data-t="fleet.th2">Effect</th></tr>
+            <tr><td><code>KEEPRUN_PORT</code></td><td data-t="fleet.p1">Agent API port</td></tr>
+            <tr><td><code>KEEPRUN_USER</code></td><td data-t="fleet.p2">User who may use the desktop app</td></tr>
+            <tr><td><code>KEEPRUN_DISABLE_UPDATES</code></td><td data-t="fleet.p3">No update checks</td></tr>
+            <tr><td><code>KEEPRUN_UPDATE_URL</code></td><td data-t="fleet.p4">Internal update mirror</td></tr>
           </table>
         </div>
       </div>
@@ -231,11 +231,11 @@ net localgroup "Keeprun Users" CONTOSO\jdoe /add</code></pre>
       <div class="split">
         <div>
           <p class="kicker">CLI</p>
-          <h2 id="cli-h">Everything in the UI works from a terminal</h2>
-          <p class="muted">Script it, run it over remote PowerShell, or pipe <code>--json</code> into your monitoring. Exit codes are reliable, so it fits in deployment pipelines.</p>
-          <a class="button" href="docs/cli.html">CLI reference {{icon:arrow-right}}</a>
+          <h2 id="cli-h" data-t="cli.title">Everything in the UI works from a terminal</h2>
+          <p class="muted" data-t="cli.lead">Script it, run it over remote PowerShell, or pipe <code>--json</code> into your monitoring. Exit codes are reliable, so it fits in deployment pipelines.</p>
+          <a class="button" href="/docs/cli.html"><span data-t="cli.button">CLI reference</span> {{icon:arrow-right}}</a>
         </div>
-        <div class="code-card">
+        <div class="code-card" dir="ltr">
           <div class="code-head">{{icon:terminal}} keeprun</div>
 <pre><code><span class="p">&gt;</span> keeprun list
 ID              STATUS    PID    CPU  MEMORY  PORTS
@@ -255,14 +255,14 @@ Applied 2 migrations
     <section class="dev wrap" aria-labelledby="dev-h">
       <div class="split">
         <div>
-          <p class="kicker">For developers</p>
-          <h2 id="dev-h">Stop babysitting your dev servers</h2>
-          <p class="muted">Add your project once and Keeprun keeps the dev server, API and workers running in the background. No terminal tab per process, and no restarting them after a crash or a reboot.</p>
-          <p class="muted">Your terminal stays free for the work itself, such as a coding agent like Claude Code. It can read the logs and restart the app with the CLI, so it never ties up a shell waiting on a server. The <a href="skills/keeprun/SKILL.md">keeprun skill</a> or the MCP server tells it how.</p>
-          <a class="button" href="developers">For developers and agents {{icon:arrow-right}}</a>
+          <p class="kicker" data-t="dev.kicker">For developers</p>
+          <h2 id="dev-h" data-t="dev.title">Stop babysitting your dev servers</h2>
+          <p class="muted" data-t="dev.p1">Add your project once and Keeprun keeps the dev server, API and workers running in the background. No terminal tab per process, and no restarting them after a crash or a reboot.</p>
+          <p class="muted" data-t="dev.p2">Your terminal stays free for the work itself, such as a coding agent like Claude Code. It can read the logs and restart the app with the CLI, so it never ties up a shell waiting on a server. The <a href="/skills/keeprun/SKILL.md">keeprun skill</a> or the MCP server tells it how.</p>
+          <a class="button" href="/developers"><span data-t="dev.button">For developers and agents</span> {{icon:arrow-right}}</a>
         </div>
-        <div class="code-card">
-          <div class="code-head">{{icon:terminal}} Your terminal</div>
+        <div class="code-card" dir="ltr">
+          <div class="code-head">{{icon:terminal}} <span data-t="dev.head">Your terminal</span></div>
 <pre><code><span class="p">&gt;</span> keeprun add web --cwd C:\src\shop --start
 <span class="p">&gt;</span> keeprun add api --cwd C:\src\shop\api --start
 
@@ -273,106 +273,94 @@ Applied 2 migrations
       </div>
     </section>
 
-    <section class="faq wrap" aria-labelledby="faq-h">
-      <p class="kicker">FAQ</p>
-      <h2 id="faq-h">Questions IT teams ask</h2>
+    <section class="faq wrap" id="faq" aria-labelledby="faq-h">
+      <p class="kicker" data-t="faq.kicker">FAQ</p>
+      <h2 id="faq-h" data-t="faq.title">Questions IT teams ask</h2>
       <div class="faq-list">
         <details>
-          <summary>Which account do apps run as?</summary>
-          <p>The agent runs as LocalSystem and apps run under it, like other Windows services. Running each app as its own account is on the <a href="docs/roadmap.html">roadmap</a>.</p>
+          <summary><span data-t="faq.q1">Which account do apps run as?</span></summary>
+          <p data-t="faq.a1">The agent runs as LocalSystem and apps run under it, like other Windows services. Running each app as its own account is on the <a href="/docs/roadmap.html">roadmap</a>.</p>
         </details>
         <details>
-          <summary>How is it different from NSSM or WinSW?</summary>
-          <p>NSSM and WinSW wrap one app in one Windows service, configured by hand. Keeprun is one service that supervises every app on the machine, detects how to run Node, .NET and Python apps, and gives you live logs, health and crash history in a desktop app and a CLI.</p>
+          <summary><span data-t="faq.q2">How is it different from NSSM or WinSW?</span></summary>
+          <p data-t="faq.a2">NSSM and WinSW wrap one app in one Windows service, configured by hand. Keeprun is one service that supervises every app on the machine, detects how to run Node, .NET and Python apps, and gives you live logs, health and crash history in a desktop app and a CLI.</p>
         </details>
         <details>
-          <summary>Can I use it instead of PM2 on Windows?</summary>
-          <p>Yes. Keeprun covers what PM2 is usually used for, restart on crash, start on boot and logs, and runs as a real Windows service, so it starts with the machine without a startup script. It also runs .NET, Python and any other command, not only Node.</p>
+          <summary><span data-t="faq.q3">Can I use it instead of PM2 on Windows?</span></summary>
+          <p data-t="faq.a3">Yes. Keeprun covers what PM2 is usually used for, restart on crash, start on boot and logs, and runs as a real Windows service, so it starts with the machine without a startup script. It also runs .NET, Python and any other command, not only Node.</p>
         </details>
         <details>
-          <summary>Does it replace IIS?</summary>
-          <p>No. Keeprun runs the app process. Put IIS, nginx or a load balancer in front of it if you need TLS, host names or several instances.</p>
+          <summary><span data-t="faq.q4">Does it replace IIS?</span></summary>
+          <p data-t="faq.a4">No. Keeprun runs the app process. Put IIS, nginx or a load balancer in front of it if you need TLS, host names or several instances.</p>
         </details>
         <details>
-          <summary>What happens if the agent itself crashes?</summary>
-          <p>Windows restarts the service after 5, 10 and 30 seconds. Each app runs in a Job Object tied to the agent, so no orphaned processes are left holding ports, and apps that were running start again.</p>
+          <summary><span data-t="faq.q5">What happens if the agent itself crashes?</span></summary>
+          <p data-t="faq.a5">Windows restarts the service after 5, 10 and 30 seconds. Each app runs in a Job Object tied to the agent, so no orphaned processes are left holding ports, and apps that were running start again.</p>
         </details>
         <details>
-          <summary>Do I need Docker? Can it run containers?</summary>
-          <p>No Docker is needed. Keeprun runs your app directly as a Windows process, so there is no Docker Desktop license, no WSL and no Hyper-V, and it works on VMs without nested virtualization. Keeprun does not manage containers itself. If Docker is installed, it can supervise a command such as <code>docker compose up</code> like any other command.</p>
+          <summary><span data-t="faq.q6">Do I need Docker? Can it run containers?</span></summary>
+          <p data-t="faq.a6">No Docker is needed. Keeprun runs your app directly as a Windows process, so there is no Docker Desktop license, no WSL and no Hyper-V, and it works on VMs without nested virtualization. Keeprun does not manage containers itself. If Docker is installed, it can supervise a command such as <code>docker compose up</code> like any other command.</p>
         </details>
         <details>
-          <summary>Does it need internet access?</summary>
-          <p>No. The only outbound request is the optional update check to keeprun.app, which you can turn off or point at an internal mirror.</p>
+          <summary><span data-t="faq.q7">Does it need internet access?</span></summary>
+          <p data-t="faq.a7">No. The only outbound request is the optional update check to keeprun.app, which you can turn off or point at an internal mirror.</p>
         </details>
         <details>
-          <summary>Which Windows versions are supported?</summary>
-          <p>Any 64-bit Windows from Windows 10 and Windows Server 2016 on: Windows 10 and 11, Windows Server 2016, 2019, 2022 and 2025. Use it on a developer laptop or a production server. Windows 7 and 8 are not supported, because the desktop app needs WebView2.</p>
+          <summary><span data-t="faq.q8">Which Windows versions are supported?</span></summary>
+          <p data-t="faq.a8">Any 64-bit Windows from Windows 10 and Windows Server 2016 on: Windows 10 and 11, Windows Server 2016, 2019, 2022 and 2025. Use it on a developer laptop or a production server. Windows 7 and 8 are not supported, because the desktop app needs WebView2.</p>
         </details>
         <details>
-          <summary>Is it free for commercial use?</summary>
-          <p>Yes. Keeprun is open source under the Apache 2.0 license.</p>
+          <summary><span data-t="faq.q9">Is it free for commercial use?</span></summary>
+          <p data-t="faq.a9">Yes. Keeprun is open source under the Apache 2.0 license.</p>
         </details>
       </div>
     </section>
 
     <section class="final" id="download" aria-labelledby="dl-h">
       <div class="wrap">
-        <h2 id="dl-h">Install Keeprun</h2>
-        <p class="muted">{{VERSION_LINE}} Windows 10, 11 and Windows Server 2016 or later, 64-bit. No Docker needed.</p>
+        <h2 id="dl-h" data-t="dl.title">Install Keeprun</h2>
+        <p class="muted">{{VERSION_LINE}} <span data-t="dl.sub">Windows 10, 11 and Windows Server 2016 or later, 64-bit. No Docker needed.</span></p>
         <div class="cards">
           <a class="card" href="{{MSI_URL}}">
             <span class="ico">{{icon:package}}</span>
-            <span><b>MSI installer</b><small>For Intune, SCCM and Group Policy. Silent install, repair, upgrade.</small></span>
+            <span><b data-t="dl.msi">MSI installer</b><small data-t="dl.msi.sub">For Intune, SCCM and Group Policy. Silent install, repair, upgrade.</small></span>
             {{icon:download}}
           </a>
           <a class="card" href="{{EXE_URL}}">
             <span class="ico">{{icon:monitor}}</span>
-            <span><b>Setup (.exe)</b><small>For installing by hand.</small></span>
+            <span><b data-t="dl.exe">Setup (.exe)</b><small data-t="dl.exe.sub">For installing by hand.</small></span>
             {{icon:download}}
           </a>
         </div>
-        <p class="muted">Or in PowerShell, installed silently after one Windows approval prompt:</p>
-        <div class="install-line">
+        <p class="muted" data-t="dl.ps">Or in PowerShell, installed silently after one Windows approval prompt:</p>
+        <div class="install-line" dir="ltr">
           <code id="install-cmd-dl">irm {{SITE}}/install.ps1 | iex</code>
-          <button type="button" class="install-copy" data-copy="install-cmd-dl" aria-label="Copy the install command">{{icon:copy}}</button>
+          <button type="button" class="install-copy" data-copy="install-cmd-dl" aria-label="Copy the install command" data-done="Copied" data-ta="aria-label:install.copy,data-done:install.copied">{{icon:copy}}</button>
         </div>
-        <p class="meta">All versions and release notes on <a href="https://github.com/{{REPO}}/releases">GitHub</a>.</p>
+        <p class="meta" data-t="dl.all">All versions and release notes on <a href="https://github.com/{{REPO}}/releases">GitHub</a>.</p>
       </div>
     </section>
   </main>
 
-  <footer class="foot">
-    <div class="wrap foot-inner">
-      <div>
-        <a class="brand" href="./"><img src="logo.svg" alt="" width="24" height="24"> Keeprun</a>
-        <p class="muted">Open source under the Apache 2.0 license.</p>
-      </div>
-      <nav aria-label="Footer">
-        <a href="docs/getting-started.html">Getting started</a>
-        <a href="docs/deployment.html">Deployment</a>
-        <a href="docs/security.html">Security</a>
-        <a href="docs/cli.html">CLI</a>
-        <a href="docs/roadmap.html">Roadmap</a>
-        <a href="developers">Developers</a>
-        <a href="about">About</a>
-        <a href="privacy">Privacy</a>
-        <a href="contact">Contact</a>
-        <a href="https://github.com/{{REPO}}">GitHub</a>
-      </nav>
-    </div>
-  </footer>
+  {{FOOTER}}
   <script>
     // Copy buttons. Without JavaScript the command is still selectable.
     for (const b of document.querySelectorAll("[data-copy]")) {
+      const label = b.getAttribute("aria-label");
       b.addEventListener("click", async () => {
         const text = document.getElementById(b.dataset.copy).textContent.trim();
         try { await navigator.clipboard.writeText(text); } catch { return; }
         b.classList.add("copied");
-        b.setAttribute("aria-label", "Copied");
-        setTimeout(() => { b.classList.remove("copied"); b.setAttribute("aria-label", "Copy the install command"); }, 1500);
+        b.setAttribute("aria-label", b.dataset.done);
+        setTimeout(() => { b.classList.remove("copied"); b.setAttribute("aria-label", label); }, 1500);
       });
     }
+    // Language picker: go to that language's page and remember the choice for the next visit to /.
+    const picker = document.getElementById("lang");
+    picker?.addEventListener("change", () => {
+      try { localStorage.setItem("keeprun.site.lang", picker.value); } catch {}
+      location.href = picker.selectedOptions[0].dataset.href;
+    });
   </script>
 </body>
 </html>

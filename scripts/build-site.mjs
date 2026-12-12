@@ -22,6 +22,91 @@ const tag = process.env.KEEPRUN_TAG || "";
 const version = tag.replace(/^v/, "");
 const today = new Date().toISOString().slice(0, 10);
 
+// The landing page in every language the desktop app speaks, except Hebrew, which stays in the
+// app only (the same rule as rigsweep.com). English is at /, the others at /<lang>/.
+// Docs and the about, privacy and contact pages are English only.
+const LANGS = {
+  en: "English", ar: "العربية", de: "Deutsch", es: "Español", fr: "Français",
+  it: "Italiano", ja: "日本語", ko: "한국어", nl: "Nederlands", pl: "Polski",
+  "pt-BR": "Português (Brasil)", ru: "Русский", tr: "Türkçe",
+  uk: "Українська", "zh-CN": "简体中文",
+};
+const RTL = new Set(["ar"]);
+const OG_LOCALE = {
+  en: "en_US", ar: "ar_AR", de: "de_DE", es: "es_ES", fr: "fr_FR", it: "it_IT", ja: "ja_JP", ko: "ko_KR",
+  nl: "nl_NL", pl: "pl_PL", "pt-BR": "pt_BR", ru: "ru_RU", tr: "tr_TR", uk: "uk_UA", "zh-CN": "zh_CN",
+};
+const homeOf = (l) => (l === "en" ? "/" : `/${l}/`);
+
+// Translatable text is marked in site/index.html and site/footer.html:
+//   <p data-t="key">English</p>                the element's inner HTML
+//   <meta content="English" data-ta="content:key">   attributes, as attr:key pairs separated by commas
+// English comes from the HTML itself. site/locales/<lang>.json holds the other languages, with
+// the same keys. `node scripts/build-site.mjs --strings` prints the English strings as JSON.
+const T_RE = /<(\w+)([^>]*?)\sdata-t="([^"]+)"([^>]*)>([\s\S]*?)<\/\1>/g;
+const TA_TAG = /<[^>]*\sdata-ta="[^"]+"[^>]*>/g;
+const TA_ATTR = /\sdata-ta="([^"]+)"/;
+const landingSrc = readFileSync(join(root, "site", "index.html"), "utf8");
+const footerSrc = readFileSync(join(root, "site", "footer.html"), "utf8");
+// Strings that are not in the HTML: the build picks one by whether a release exists.
+const en = {
+  "pill.out": "Keeprun {version} is out",
+  "pill.soon": "Open source on GitHub",
+  "dl.version": "Version {version}.",
+  "dl.soon": "First release coming soon.",
+  "nav.lang": "Language",
+};
+for (const html of [landingSrc, footerSrc]) {
+  const add = (key, value) => {
+    if (key in en && en[key] !== value) throw new Error(`data-t key "${key}" has two different English texts.`);
+    en[key] = value;
+  };
+  for (const m of html.matchAll(T_RE)) add(m[3], m[5]);
+  for (const [tag] of html.matchAll(TA_TAG)) {
+    for (const pair of tag.match(TA_ATTR)[1].split(",")) {
+      const [attr, key] = pair.split(":");
+      const value = tag.match(new RegExp(`\\s${attr}="([^"]*)"`))?.[1];
+      if (value === undefined) throw new Error(`data-ta names ${attr}, which the tag does not have: ${tag}`);
+      add(key, value);
+    }
+  }
+}
+if (process.argv.includes("--strings")) {
+  console.log(JSON.stringify(en, null, 2));
+  process.exit(0);
+}
+// Markup a translation must keep: every tag with its attributes, the text of each <code>, and
+// {version}. Commands, paths and links stay as they are in English.
+const shape = (s) =>
+  JSON.stringify([
+    [...s.matchAll(/<[^>]+>/g)].map((m) => m[0]).sort(),
+    [...s.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) => m[1]).sort(),
+    s.includes("{version}"),
+  ]);
+const dicts = { en };
+for (const l of Object.keys(LANGS).filter((l) => l !== "en")) {
+  const file = join(root, "site", "locales", `${l}.json`);
+  const d = JSON.parse(readFileSync(file, "utf8"));
+  const problems = [
+    ...Object.keys(en).filter((k) => !(k in d)).map((k) => `missing "${k}"`),
+    ...Object.keys(d).filter((k) => !(k in en)).map((k) => `"${k}" is not used any more`),
+    ...Object.keys(en).filter((k) => k in d && shape(d[k]) !== shape(en[k])).map((k) => `"${k}" changes the markup or a command`),
+  ];
+  if (problems.length) throw new Error(`site/locales/${l}.json: ${problems.join("; ")}`);
+  dicts[l] = d;
+}
+const bake = (html, dict) =>
+  html
+    .replace(T_RE, (m, tag, a, key, b) => `<${tag}${a}${b}>${dict[key]}</${tag}>`)
+    .replace(TA_TAG, (tag) => {
+      let t = tag.replace(TA_ATTR, "");
+      for (const pair of tag.match(TA_ATTR)[1].split(",")) {
+        const [attr, key] = pair.split(":");
+        t = t.replace(new RegExp(`(\\s${attr}=")[^"]*"`), (_, pre) => `${pre}${dict[key].replace(/"/g, "&quot;")}"`);
+      }
+      return t;
+    });
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "docs"), { recursive: true });
 
@@ -31,8 +116,6 @@ const vars = {
   SITE: site,
   REPO: repo,
   VERSION: version || "x.y.z",
-  VERSION_LINE: version ? `Version ${version}.` : "First release coming soon.",
-  VERSION_PILL: version ? `Keeprun ${version} is out` : "Open source on GitHub",
   MSI_URL: asset(`Keeprun_${version}_x64_en-US.msi`),
   EXE_URL: asset(`Keeprun_${version}_x64-setup.exe`),
 };
@@ -42,14 +125,36 @@ function icon(name) {
   const i = icons[name];
   if (!i) throw new Error(`Unknown icon "${name}". Add it to scripts/gen-site-icons.mjs.`);
   if (typeof i === "string") {
-    return `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${i}</svg>`;
+    return `<svg class="i i-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${i}</svg>`;
   }
   return `<svg class="i" viewBox="${i.viewBox}" fill="currentColor" aria-hidden="true">${i.body}</svg>`;
 }
-const fill = (text) =>
+const fill = (text, v = vars) =>
   text
     .replace(/\{\{icon:([\w-]+)\}\}/g, (_, name) => icon(name))
-    .replace(/\{\{(\w+)\}\}/g, (m, k) => (k in vars ? vars[k] : m));
+    .replace(/\{\{(\w+)\}\}/g, (m, k) => (k in v ? v[k] : m));
+
+// Per-language values for the landing page and the footer.
+const langLinks = (cur) =>
+  Object.entries(LANGS)
+    .map(([l, n]) => `<a href="${homeOf(l)}" hreflang="${l}" lang="${l}"${l === cur ? ' aria-current="page"' : ""}>${n}</a>`)
+    .join(" ");
+function langVars(l) {
+  const d = dicts[l];
+  const v = {
+    ...vars,
+    HOME: homeOf(l),
+    PAGE_URL: `${site}${homeOf(l)}`,
+    OG_LOCALE: OG_LOCALE[l],
+    VERSION_PILL: version ? d["pill.out"].replace("{version}", version) : d["pill.soon"],
+    VERSION_LINE: version ? d["dl.version"].replace("{version}", version) : d["dl.soon"],
+    VERSION_SHORT: version ? `v${version}` : "",
+    YEAR: String(new Date().getFullYear()),
+    LANG_LINKS: langLinks(l),
+  };
+  v.FOOTER = fill(bake(footerSrc, d), v);
+  return v;
+}
 
 // Plain text from a snippet of HTML, for structured data.
 const text = (html) =>
@@ -83,14 +188,37 @@ const org = {
 // scripts/site.test.mjs checks that.
 const keywords = ["Windows process manager", "Windows service", "Node.js", ".NET", "Python", "NSSM", "PM2"];
 
-// Landing page. Its JSON-LD is built from the page itself, so the FAQ and features never drift.
-const landing = fill(readFileSync(join(root, "site", "index.html"), "utf8"));
+// Landing pages, one per language. Their JSON-LD is built from the page itself, so the FAQ and
+// features never drift.
+const hreflang = [
+  ...Object.keys(LANGS).map((l) => `<link rel="alternate" hreflang="${l}" href="${site}${homeOf(l)}">`),
+  `<link rel="alternate" hreflang="x-default" href="${site}/">`,
+].join("\n  ");
+const others = Object.keys(LANGS).filter((l) => l !== "en");
+// On /, a language picked before opens that language's page. Never by browser language alone,
+// so crawlers and first visits see English.
+const langRedirect = `<script>try{const l=localStorage.getItem("keeprun.site.lang");if(${JSON.stringify(others)}.includes(l))location.replace("/"+l+"/"+location.hash)}catch{}</script>`;
+const langPicker = (cur) =>
+  `<label class="lang-pick">${icon("globe")}<select id="lang" aria-label="${dicts[cur]["nav.lang"]}">` +
+  Object.entries(LANGS)
+    .map(([l, n]) => `<option value="${l}" lang="${l}" data-href="${homeOf(l)}"${l === cur ? " selected" : ""}>${n}</option>`)
+    .join("") +
+  "</select></label>";
+// English pages other than the landing page get the English footer.
+Object.assign(vars, langVars("en"));
+for (const l of Object.keys(LANGS)) {
+const home = homeOf(l);
+const lv = langVars(l);
+const landing = fill(
+  bake(landingSrc, dicts[l]).replace('<html lang="en">', `<html lang="${l}"${RTL.has(l) ? ' dir="rtl"' : ""}>`),
+  { ...lv, HREFLANG: hreflang, LANG_PICKER: langPicker(l), LANG_REDIRECT: l === "en" ? langRedirect : "" },
+);
 const description = landing.match(/<meta name="description" content="([^"]+)"/)[1];
 const faq = [...landing.matchAll(/<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)].map((m) => ({
   q: text(m[1]),
   a: text(m[2]),
 }));
-const features = [...landing.matchAll(/<article>[\s\S]*?<h3>([\s\S]*?)<\/h3><p>([\s\S]*?)<\/p><\/article>/g)].map(
+const features = [...landing.matchAll(/<article>[\s\S]*?<h3[^>]*>([\s\S]*?)<\/h3><p[^>]*>([\s\S]*?)<\/p><\/article>/g)].map(
   (m) => `${text(m[1])}: ${text(m[2])}`,
 );
 const landingLd = jsonld([
@@ -98,11 +226,11 @@ const landingLd = jsonld([
   {
     "@type": "WebSite",
     "@id": `${site}/#website`,
-    url: `${site}/`,
+    url: `${site}${home}`,
     name: "Keeprun",
     description,
     publisher: { "@id": `${site}/#org` },
-    inLanguage: "en",
+    inLanguage: l,
   },
   {
     "@type": "SoftwareApplication",
@@ -116,7 +244,7 @@ const landingLd = jsonld([
     softwareRequirements: "Microsoft Edge WebView2 for the desktop app",
     ...(version && { softwareVersion: version }),
     downloadUrl: vars.MSI_URL,
-    installUrl: `${site}/#download`,
+    installUrl: `${site}${home}#download`,
     releaseNotes: releases,
     screenshot: [`${site}/assets/screenshot-light.png`, `${site}/assets/screenshot-dark.png`],
     image: `${site}/assets/social-card.png`,
@@ -142,12 +270,29 @@ const landingLd = jsonld([
     mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
   },
 ]);
-writeFileSync(join(out, "index.html"), landing.replace("{{JSONLD}}", () => landingLd));
+const dir = l === "en" ? out : join(out, l);
+mkdirSync(dir, { recursive: true });
+writeFileSync(join(dir, "index.html"), landing.replace("{{JSONLD}}", () => landingLd));
+// The Markdown twin of a translated landing page: the pitch, features and FAQ in that language.
+// English uses llms.txt (written below).
+if (l !== "en") {
+  const d = dicts[l];
+  writeFileSync(
+    join(dir, "index.md"),
+    `# Keeprun: ${text(d["hero.title"])}\n\n> ${text(d["hero.lead"])}\n\n` +
+      `## ${text(d["features.title"])}\n\n${features.map((f) => `- ${f}`).join("\n")}\n\n` +
+      `## ${text(d["faq.title"])}\n\n${faq.map((f) => `### ${f.q}\n\n${f.a}`).join("\n\n")}\n\n` +
+      `## ${text(d["dl.title"])}\n\n\`irm ${site}/install.ps1 | iex\`\n\n- ${releases}/latest\n- ${site}/llms.txt (English)\n`,
+  );
+}
+}
 // The site server sends this with a real 404 status for any missing path.
 writeFileSync(join(out, "404.html"), fill(readFileSync(join(root, "site", "404.html"), "utf8")));
 
 // Static files. openapi.json describes the agent's local API for tools and agents.
 copyFileSync(join(root, "site", "style.css"), join(out, "style.css"));
+// Tajawal for the Arabic page (SIL OFL, license next to the files).
+cpSync(join(root, "site", "fonts"), join(out, "fonts"), { recursive: true });
 JSON.parse(readFileSync(join(root, "site", "openapi.json"), "utf8"));
 copyFileSync(join(root, "site", "openapi.json"), join(out, "openapi.json"));
 copyFileSync(join(root, "apps", "desktop", "app-icon.svg"), join(out, "logo.svg"));
@@ -387,11 +532,19 @@ writeFileSync(
   `# Keeprun documentation\n\n> ${summaryLine}\n\nSource: ${site}/\n\n` +
     pages.map((p) => `<!-- ${site}/docs/${p.name}.md -->\n\n${p.md.trim()}\n`).join("\n---\n\n"),
 );
-const urls = [`${site}/`, ...standalone.map((p) => p.url), ...pages.map((p) => `${site}/docs/${p.name}.html`)];
+// The landing pages list each other as alternates, so search engines show the right language.
+const alternates = Object.keys(LANGS)
+  .map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${site}${homeOf(l)}"/>`)
+  .join("");
+const urls = [
+  ...Object.keys(LANGS).map((l) => [`${site}${homeOf(l)}`, alternates]),
+  ...standalone.map((p) => [p.url, ""]),
+  ...pages.map((p) => [`${site}/docs/${p.name}.html`, ""]),
+];
 writeFileSync(
   join(out, "sitemap.xml"),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    urls.map((u) => `  <url><loc>${u}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n` +
+    urls.map(([u, alt]) => `  <url><loc>${u}</loc><lastmod>${today}</lastmod>${alt}</url>`).join("\n") +
     "\n</urlset>\n",
 );
 writeFileSync(

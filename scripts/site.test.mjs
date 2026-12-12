@@ -177,3 +177,29 @@ test("MCP server card meets the server.json limits", () => {
   assert.ok(card.websiteUrl.startsWith(site));
   assert.ok(!card.remotes, "keeprun mcp is local stdio; the card must not claim a remote");
 });
+
+const LANGS = ["en", "ar", "de", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "ru", "tr", "uk", "zh-CN"];
+test("the landing page exists in every language, with hreflang links to all of them", () => {
+  for (const l of LANGS) {
+    const file = l === "en" ? "index.html" : `${l}/index.html`;
+    const html = read(file);
+    const url = `${site}${l === "en" ? "/" : `/${l}/`}`;
+    assert.ok(sitemapUrls.includes(url), url);
+    assert.ok(html.startsWith(`<!doctype html>\n<html lang="${l}"${l === "ar" ? ' dir="rtl"' : ""}>`), `${file} lang`);
+    for (const o of LANGS) assert.ok(html.includes(`hreflang="${o}"`), `${file} lacks hreflang ${o}`);
+    assert.ok(html.includes('hreflang="x-default"'), file);
+    assert.doesNotMatch(html, /\sdata-ta?="/, `${file} has a translation marker left`);
+    assert.ok(html.includes(`<option value="${l}" lang="${l}" data-href="${l === "en" ? "/" : `/${l}/`}" selected>`), `${file} picker`);
+    assert.equal(jsonld(html).find((n) => n["@type"] === "WebSite").inLanguage, l);
+    assert.ok(jsonld(html).find((n) => n["@type"] === "FAQPage").mainEntity.length >= 5, file);
+  }
+  assert.ok(!existsSync(join(out, "he")), "Hebrew stays in the app only");
+});
+
+test("pages other than the landing page share the footer with links to every language", () => {
+  for (const file of ["about.html", "docs/cli.html", "404.html"]) {
+    const html = read(file);
+    assert.match(html, /<footer class="foot">/, file);
+    for (const l of LANGS) assert.ok(html.includes(`hreflang="${l}"`), `${file} lacks ${l}`);
+  }
+});
