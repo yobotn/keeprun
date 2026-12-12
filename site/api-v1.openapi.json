@@ -1,0 +1,138 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Keeprun public web API",
+    "version": "1.0.0",
+    "summary": "Read-only facts about Keeprun from keeprun.app: the latest release and the docs index.",
+    "description": "No account and no key. Version 1 lives under /api/v1; a breaking change gets a new path (/api/v2) and /api/v1 keeps working for at least 6 months after the new version ships. A deprecated operation sends a Deprecation header (RFC 9745) and a Sunset header (RFC 8594) with the date it stops working, plus a Link with rel=\"deprecation\" to the notice. Each client IP may make 120 requests per 60 seconds; responses carry RateLimit-Policy and RateLimit fields (IETF draft-ietf-httpapi-ratelimit-headers) and a 429 carries Retry-After. Errors are RFC 9457 problem details with a stable code and a resolution hint. This is not the API that controls apps: that one runs on each machine at http://127.0.0.1:7171, described at https://keeprun.app/openapi.json.",
+    "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" },
+    "contact": { "name": "Keeprun on GitHub", "url": "https://github.com/yobotn/keeprun/issues" }
+  },
+  "externalDocs": { "description": "Keeprun for developers", "url": "https://keeprun.app/developers" },
+  "servers": [{ "url": "https://keeprun.app/api/v1", "description": "keeprun.app" }],
+  "security": [],
+  "paths": {
+    "/release": {
+      "get": {
+        "operationId": "getLatestRelease",
+        "summary": "Get the latest release",
+        "description": "Version, download URLs and the MSI's SHA-256 of the latest published Keeprun release, and the one-line install command.",
+        "responses": {
+          "200": {
+            "description": "The latest release.",
+            "headers": { "RateLimit-Policy": { "$ref": "#/components/headers/RateLimit-Policy" }, "RateLimit": { "$ref": "#/components/headers/RateLimit" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Release" } } }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/docs": {
+      "get": {
+        "operationId": "listDocs",
+        "summary": "List the documentation pages",
+        "description": "Every Keeprun docs page with a one-line summary, its HTML URL and its Markdown URL.",
+        "responses": {
+          "200": {
+            "description": "The docs pages, in menu order.",
+            "headers": { "RateLimit-Policy": { "$ref": "#/components/headers/RateLimit-Policy" }, "RateLimit": { "$ref": "#/components/headers/RateLimit" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocsIndex" } } }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenApi",
+        "summary": "Get this OpenAPI description",
+        "responses": {
+          "200": { "description": "This document.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "RateLimit-Policy": {
+        "description": "The quota: \"api\";q=120;w=60 is 120 requests per 60-second window per client IP.",
+        "schema": { "type": "string", "examples": ["\"api\";q=120;w=60"] }
+      },
+      "RateLimit": {
+        "description": "What is left: r is the requests remaining in this window, t the seconds until it resets.",
+        "schema": { "type": "string", "examples": ["\"api\";r=119;t=60"] }
+      },
+      "Retry-After": { "description": "Seconds to wait before the next request.", "schema": { "type": "integer" } }
+    },
+    "responses": {
+      "NotFound": {
+        "description": "No such resource, or no release has been published yet.",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "TooManyRequests": {
+        "description": "Over the rate limit. Wait Retry-After seconds.",
+        "headers": {
+          "Retry-After": { "$ref": "#/components/headers/Retry-After" },
+          "RateLimit-Policy": { "$ref": "#/components/headers/RateLimit-Policy" },
+          "RateLimit": { "$ref": "#/components/headers/RateLimit" }
+        },
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      }
+    },
+    "schemas": {
+      "Release": {
+        "type": "object",
+        "required": ["version", "tag", "releaseNotesUrl", "msi", "setupExe", "installCommand"],
+        "properties": {
+          "version": { "type": "string", "examples": ["0.10.0"] },
+          "tag": { "type": "string", "examples": ["v0.10.0"] },
+          "releaseNotesUrl": { "type": "string", "format": "uri" },
+          "msi": {
+            "type": "object",
+            "required": ["url", "sha256"],
+            "properties": { "url": { "type": "string", "format": "uri" }, "sha256": { "type": "string", "pattern": "^[0-9A-F]{64}$" } }
+          },
+          "setupExe": { "type": "object", "required": ["url"], "properties": { "url": { "type": "string", "format": "uri" } } },
+          "installCommand": { "type": "string", "description": "PowerShell one-liner that installs this release. Ask the user before running it." }
+        }
+      },
+      "DocsIndex": {
+        "type": "object",
+        "required": ["docs"],
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "title", "summary", "url", "markdownUrl"],
+              "properties": {
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "url": { "type": "string", "format": "uri" },
+                "markdownUrl": { "type": "string", "format": "uri" }
+              }
+            }
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "RFC 9457 problem details.",
+        "required": ["type", "title", "status", "code", "detail", "resolution"],
+        "properties": {
+          "type": { "type": "string", "description": "about:blank: the status code says it all." },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "instance": { "type": "string", "description": "The path that was asked for." },
+          "code": { "type": "string", "enum": ["not_found", "no_release", "method_not_allowed", "rate_limit_exceeded"] },
+          "resolution": { "type": "string", "description": "What to do next." },
+          "docs": { "type": "string", "format": "uri" }
+        }
+      }
+    }
+  }
+}

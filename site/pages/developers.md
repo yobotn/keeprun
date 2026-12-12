@@ -87,11 +87,48 @@ save them where the agent reads skills. The skill, the note in `CLAUDE.md` and t
 server's instructions are built from the same rules, and Keeprun brings installed copies up to
 date after an update. See [Coding agents](/docs/cli.html#coding-agents).
 
+## Public web API
+
+keeprun.app has a small read-only API for facts about Keeprun itself. It needs no key. It does
+not control apps: that is the local API above.
+
+- `GET https://keeprun.app/api/v1/release`: version, download URLs and the MSI's SHA-256 of the
+  latest release, and the install command.
+- `GET https://keeprun.app/api/v1/docs`: every docs page with a summary and its HTML and
+  Markdown URLs.
+- [OpenAPI 3.1 specification](/api/v1/openapi.json)
+
+**Versions.** Version 1 is under `/api/v1/`. A breaking change gets a new path, `/api/v2/`, and
+`/api/v1/` keeps working for at least 6 months after that. A retired operation answers with a
+`Deprecation` header (RFC 9745), a `Sunset` header (RFC 8594) with the date it stops, and a
+`Link` with `rel="deprecation"` to the notice. Adding fields to a response is not a breaking
+change.
+
+**Rate limits.** 120 requests per 60 seconds per IP address. Every response carries
+`RateLimit-Policy: "api";q=120;w=60` and `RateLimit: "api";r=<left>;t=<seconds>`
+(IETF RateLimit header fields). Over the limit, the answer is `429` with `Retry-After` in seconds.
+
+**Errors.** Errors are RFC 9457 problem details, `application/problem+json`, with a stable
+`code` (`not_found`, `no_release`, `method_not_allowed`, `rate_limit_exceeded`) and a
+`resolution` that says what to do next:
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404, "code": "not_found",
+ "detail": "There is no API endpoint at /api/v1/x.", "instance": "/api/v1/x",
+ "resolution": "Endpoints: /api/v1/release, /api/v1/docs, /api/v1/openapi.json.",
+ "docs": "https://keeprun.app/developers"}
+```
+
+A missing page on the website answers the same way when the request asks for JSON, and with a
+short Markdown page when it asks for `text/markdown`.
+
 ## For AI agents
 
 - [llms.txt](/llms.txt): what Keeprun is and links to every docs page in Markdown.
 - [llms-full.txt](/llms-full.txt): all documentation in one file.
 - Every docs page has a Markdown version: add `.md` instead of `.html`.
+- [API catalog](/.well-known/api-catalog) (RFC 9727): both APIs and their OpenAPI specs.
+- [MCP server card](/.well-known/mcp/server-card.json): the local `keeprun mcp` server.
 
 ## Source
 

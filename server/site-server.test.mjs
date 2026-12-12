@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { handler, resolveFile, wantsMarkdown } from "./site-server.mjs";
 
@@ -52,9 +53,30 @@ test("missing pages are real 404s", async () => {
   const r = await get("/nope");
   assert.equal(r.status, 404);
   assert.ok(r.headers.get("content-type").startsWith("text/html"));
+  assert.equal(r.headers.get("vary"), "Accept");
   const j = await get("/nope", { Accept: "application/json" });
   assert.equal(j.status, 404);
-  assert.equal((await j.json()).error, "Not found");
+  assert.ok(j.headers.get("content-type").startsWith("application/problem+json"));
+  const p = await j.json();
+  assert.equal(p.status, 404);
+  assert.equal(p.code, "not_found");
+  assert.equal(p.instance, "/nope");
+  assert.match(p.resolution, /llms\.txt/);
+});
+
+test("agents asking for Markdown get a Markdown 404", async () => {
+  const r = await get("/__probe-404", { Accept: "text/markdown" });
+  assert.equal(r.status, 404);
+  assert.ok(r.headers.get("content-type").startsWith("text/markdown"));
+  assert.equal(r.headers.get("vary"), "Accept");
+  const body = await r.text();
+  assert.match(body, /^# Page not found/);
+  assert.ok(body.length >= 20);
+  assert.match(body, /\(https:\/\/keeprun\.app\/llms\.txt\)/);
+  assert.match(body, /\(https:\/\/keeprun\.app\/sitemap\.xml\)/);
+  const head = await fetch(base + "/__probe-404", { method: "HEAD", headers: { Accept: "text/markdown" } });
+  assert.equal(head.status, 404);
+  assert.equal(await head.text(), "");
 });
 
 test("no path escapes the site folder", async () => {
@@ -82,4 +104,102 @@ test("Accept parsing", () => {
   assert.ok(!wantsMarkdown("text/html,*/*"));
   assert.ok(!wantsMarkdown("text/html, text/markdown;q=0.5"));
   assert.ok(!wantsMarkdown(""));
+});
+
+const api = (path, headers = {}, init = {}) => fetch(base + path, { headers, redirect: "manual", ...init });
+const problemOf = async (r, status, code) => {
+  assert.equal(r.status, status);
+  assert.ok(r.headers.get("content-type").startsWith("application/problem+json"), r.headers.get("content-type"));
+  const p = await r.json();
+  for (const k of ["type", "title", "status", "detail", "instance", "code", "resolution"]) assert.ok(k in p, k);
+  assert.equal(p.status, status);
+  assert.equal(p.code, code);
+  return p;
+};
+
+test("public API: v1 endpoints are JSON with rate-limit fields", async () => {
+  for (const path of ["/api/v1/docs", "/api/v1/openapi.json"]) {
+    const r = await api(path);
+    assert.equal(r.status, 200, path);
+    assert.ok(r.headers.get("content-type").startsWith("application/json"), path);
+    assert.equal(r.headers.get("ratelimit-policy"), '"api";q=120;w=60');
+    assert.match(r.headers.get("ratelimit"), /^"api";r=\d+;t=\d+$/);
+    assert.match(r.headers.get("link"), /rel="service-desc"/);
+    await r.json();
+  }
+  const docs = await (await api("/api/v1/docs")).json();
+  assert.ok(docs.docs.some((d) => d.name === "cli" && d.markdownUrl.endsWith("/docs/cli.md")));
+  const rel = await api("/api/v1/release");
+  if (existsSync(`${root}/api/v1/release.json`)) {
+    assert.equal(rel.status, 200);
+    assert.match((await rel.json()).version, /^\d+\.\d+\.\d+/);
+  } else {
+    await problemOf(rel, 404, "no_release");
+  }
+});
+
+test("public API: errors are problem+json whatever the Accept header", async () => {
+  for (const accept of [undefined, "text/html", "*/*"]) {
+    const p = await problemOf(await api("/api/v1/nope", accept ? { Accept: accept } : {}), 404, "not_found");
+    assert.match(p.resolution, /\/api\/v1\/release/);
+  }
+  // The data files are only reachable through their routes.
+  await problemOf(await api("/api/v1/docs.json"), 404, "not_found");
+  await problemOf(await api("/api"), 404, "not_found");
+  const post = await api("/api/v1/docs", {}, { method: "POST" });
+  assert.equal(post.headers.get("allow"), "GET, HEAD");
+  await problemOf(post, 405, "method_not_allowed");
+  const page = await api("/", { Accept: "application/json" }, { method: "DELETE" });
+  await problemOf(page, 405, "method_not_allowed");
+});
+
+test("public API: 429 with Retry-After once a client is over the limit, per CF-Connecting-IP", async () => {
+  let t = 0;
+  const s = createServer(handler(root, "https://keeprun.app", { rate: { name: "api", limit: 2, windowSec: 60 }, now: () => t }));
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const b = `http://127.0.0.1:${s.address().port}`;
+  const hit = (ip) => fetch(b + "/api/v1/docs", { headers: { "CF-Connecting-IP": ip } });
+  try {
+    assert.match((await hit("1.1.1.1")).headers.get("ratelimit"), /r=1;t=60/);
+    assert.match((await hit("1.1.1.1")).headers.get("ratelimit"), /r=0;t=60/);
+    t = 15_000;
+    const over = await hit("1.1.1.1");
+    assert.equal(over.headers.get("retry-after"), "45");
+    assert.equal(over.headers.get("ratelimit"), '"api";r=0;t=45');
+    await problemOf(over, 429, "rate_limit_exceeded");
+    assert.equal((await hit("2.2.2.2")).status, 200, "another client has its own quota");
+    t = 60_000;
+    assert.equal((await hit("1.1.1.1")).status, 200, "a new window starts");
+  } finally {
+    s.close();
+  }
+});
+
+test("public API: deprecated routes send Deprecation, Sunset and a deprecation link", async () => {
+  const deprecations = {
+    "/api/v1/docs": { deprecation: new Date("2027-01-01T00:00:00Z"), sunset: new Date("2027-07-01T00:00:00Z"), link: "https://keeprun.app/developers" },
+  };
+  const s = createServer(handler(root, "https://keeprun.app", { deprecations }));
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${s.address().port}/api/v1/docs`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("deprecation"), "@1798761600");
+    assert.equal(r.headers.get("sunset"), "Thu, 01 Jul 2027 00:00:00 GMT");
+    assert.match(r.headers.get("link"), /<https:\/\/keeprun\.app\/developers>; rel="deprecation"/);
+    assert.equal((await fetch(`http://127.0.0.1:${s.address().port}/api/v1/openapi.json`)).headers.get("deprecation"), null);
+  } finally {
+    s.close();
+  }
+});
+
+test("well-known discovery files have their registered types", async () => {
+  const cat = await get("/.well-known/api-catalog");
+  assert.equal(cat.status, 200);
+  assert.equal(cat.headers.get("content-type"), 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"');
+  assert.ok(Array.isArray((await cat.json()).linkset));
+  const card = await get("/.well-known/mcp/server-card.json");
+  assert.equal(card.status, 200);
+  assert.ok(card.headers.get("content-type").startsWith("application/mcp-server-card+json"));
+  assert.equal((await card.json()).name, "app.keeprun/keeprun");
 });

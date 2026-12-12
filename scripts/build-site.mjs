@@ -362,6 +362,8 @@ In an app's folder, \`kr\` is short for \`keeprun\` and needs no app name: \`kr 
 
 The same operations are on the local HTTP API at http://127.0.0.1:7171 with a bearer token: [OpenAPI spec](${site}/openapi.json). Details for tools and agents: [Keeprun for developers](${site}/developers.md).
 
+keeprun.app also has a read-only [public web API](${site}/api/v1/openapi.json) with the latest release and the docs index, listed in the [API catalog](${site}/.well-known/api-catalog).
+
 ## Docs
 
 ${pages.map((p) => `- [${p.title}](${site}/docs/${p.name}.md): ${p.summary}`).join("\n")}
@@ -400,6 +402,89 @@ Allow: /
 
 Sitemap: ${site}/sitemap.xml
 `,
+);
+
+// Public web API, read-only, served by server/site-server.mjs under /api/v1/ with rate-limit
+// headers and problem+json errors. The server routes /api/ itself and never serves these
+// files by their own names. Spec: site/api-v1.openapi.json.
+mkdirSync(join(out, "api", "v1"), { recursive: true });
+const apiSpec = JSON.parse(readFileSync(join(root, "site", "api-v1.openapi.json"), "utf8"));
+writeFileSync(join(out, "api", "v1", "openapi.json"), JSON.stringify(apiSpec, null, 2) + "\n");
+writeFileSync(
+  join(out, "api", "v1", "docs.json"),
+  JSON.stringify(
+    {
+      docs: pages.map((p) => ({
+        name: p.name,
+        title: p.title,
+        summary: p.summary,
+        url: `${site}/docs/${p.name}.html`,
+        markdownUrl: `${site}/docs/${p.name}.md`,
+      })),
+    },
+    null,
+    2,
+  ) + "\n",
+);
+if (version) {
+  writeFileSync(
+    join(out, "api", "v1", "release.json"),
+    JSON.stringify(
+      {
+        version,
+        tag,
+        releaseNotesUrl: `${releases}/tag/${tag}`,
+        msi: { url: vars.MSI_URL, sha256: msiSha },
+        setupExe: { url: vars.EXE_URL },
+        installCommand: `irm ${site}/install.ps1 | iex`,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+
+// Discovery for agents. RFC 9727 API catalog (a linkset, RFC 9264) of the public web API and
+// the agent's local API, and an MCP server card for the local stdio server, `keeprun mcp`.
+mkdirSync(join(out, ".well-known", "mcp"), { recursive: true });
+const openapiType = "application/vnd.oai.openapi+json";
+writeFileSync(
+  join(out, ".well-known", "api-catalog"),
+  JSON.stringify(
+    {
+      linkset: [
+        {
+          anchor: `${site}/api/v1`,
+          "service-desc": [{ href: `${site}/api/v1/openapi.json`, type: openapiType }],
+          "service-doc": [{ href: `${site}/developers`, type: "text/html" }],
+        },
+        {
+          anchor: "http://127.0.0.1:7171",
+          "service-desc": [{ href: `${site}/openapi.json`, type: openapiType }],
+          "service-doc": [{ href: `${site}/docs/api.html`, type: "text/html" }],
+        },
+      ],
+    },
+    null,
+    2,
+  ) + "\n",
+);
+writeFileSync(
+  join(out, ".well-known", "mcp", "server-card.json"),
+  JSON.stringify(
+    {
+      $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      name: "app.keeprun/keeprun",
+      title: "Keeprun",
+      // At most 100 characters (server.json schema). Local stdio only: `keeprun mcp`.
+      description: "Status, logs, errors and restarts of the apps Keeprun runs on this Windows machine.",
+      version: version || "0.0.0",
+      websiteUrl: `${site}/docs/mcp.html`,
+      repository: { source: "github", url: `https://github.com/${repo}` },
+    },
+    null,
+    2,
+  ) + "\n",
 );
 
 // Update manifest for the desktop updater (https://<domain>/latest.json).

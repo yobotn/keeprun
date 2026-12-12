@@ -8,6 +8,12 @@
 //   - cache headers per kind of file; latest.json is never cached for long
 //   - Link headers to the Markdown twin and llms.txt
 //   - www.keeprun.app -> keeprun.app (301)
+//   - errors agents can read: RFC 9457 problem+json for /api/ and JSON clients, Markdown 404s
+//     for Accept: text/markdown
+//   - the public web API under /api/v1/ (site/api-v1.openapi.json) with RateLimit-Policy and
+//     RateLimit fields, Retry-After on 429, and Deprecation/Sunset headers when an operation
+//     is retired
+//   - content types for /.well-known/api-catalog (RFC 9727) and the MCP server card
 //
 // Env: BIND (default 127.0.0.1:3000), SITE_DIR (default ../_site next to this file).
 import { createServer } from "node:http";
@@ -34,6 +40,21 @@ const TYPES = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
 };
+
+// Files whose type is not given by their extension.
+const WELL_KNOWN = {
+  "/.well-known/api-catalog": 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
+  "/.well-known/mcp/server-card.json": "application/mcp-server-card+json; charset=utf-8",
+};
+
+// Public web API, version 1: route -> file in <root>/api/v1. Nothing else under /api/ exists.
+const API = {
+  "/api/v1/release": "release.json",
+  "/api/v1/docs": "docs.json",
+  "/api/v1/openapi.json": "openapi.json",
+};
+// Rate limit of /api/: requests per window per client IP (draft-ietf-httpapi-ratelimit-headers).
+export const RATE = { name: "api", limit: 120, windowSec: 60 };
 
 // Seconds browsers and Cloudflare may keep a file.
 function maxAge(path) {
@@ -100,11 +121,11 @@ function twin(file) {
   }
 }
 
-function sendFile(req, res, file, status, extra = {}) {
+function sendFile(req, res, file, status, extra = {}, type) {
   const st = statSync(file);
   const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
   const headers = {
-    "Content-Type": TYPES[extname(file)] || "application/octet-stream",
+    "Content-Type": type || TYPES[extname(file)] || "application/octet-stream",
     "Cache-Control": status === 200 ? `public, max-age=${maxAge(file)}` : "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -124,7 +145,76 @@ function sendFile(req, res, file, status, extra = {}) {
   createReadStream(file).pipe(res);
 }
 
-export function handler(root, site = "https://keeprun.app") {
+const STATUS = { 404: "Not Found", 405: "Method Not Allowed", 429: "Too Many Requests" };
+
+/** RFC 9457 problem details, with a stable `code` and a `resolution` hint for agents. */
+function problem(req, res, status, code, detail, resolution, site, extra = {}) {
+  const body = JSON.stringify({
+    type: "about:blank",
+    title: STATUS[status],
+    status,
+    detail,
+    instance: new URL(req.url || "/", "http://x").pathname,
+    code,
+    resolution,
+    docs: `${site}/developers`,
+  });
+  res.writeHead(status, {
+    "Content-Type": "application/problem+json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Accept",
+    ...extra,
+  });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
+/** A Markdown 404 for agents that send Accept: text/markdown. */
+function markdown404(req, res, path, site) {
+  const body = `# Page not found
+
+There is no page at \`${path}\` on keeprun.app. It may have moved, or the link has a typo.
+
+- [llms.txt](${site}/llms.txt): what Keeprun is, with links to every docs page in Markdown
+- [Docs](${site}/docs/)
+- [Sitemap](${site}/sitemap.xml)
+`;
+  res.writeHead(404, {
+    "Content-Type": "text/markdown; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Accept",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
+/** Whether the client asked for JSON rather than a page. */
+const wantsJson = (accept = "") => /application\/(problem\+)?json/.test(accept) && !accept.includes("text/html");
+
+/**
+ * Fixed-window counter per client. Behind Cloudflare Tunnel every request comes from
+ * cloudflared on 127.0.0.1, so the client is CF-Connecting-IP; the server binds to loopback
+ * only, so nobody else can set that header.
+ */
+export function rateLimiter({ limit, windowSec }, now = () => Date.now()) {
+  const seen = new Map();
+  return (key) => {
+    const t = now();
+    if (seen.size > 10000) for (const [k, v] of seen) if (t >= v.reset) seen.delete(k);
+    let e = seen.get(key);
+    if (!e || t >= e.reset) seen.set(key, (e = { count: 0, reset: t + windowSec * 1000 }));
+    e.count++;
+    return { ok: e.count <= limit, remaining: Math.max(0, limit - e.count), resetSec: Math.max(1, Math.ceil((e.reset - t) / 1000)) };
+  };
+}
+
+/**
+ * `deprecations` retires /api/ routes: { "/api/v1/x": { deprecation: Date, sunset?: Date, link } }
+ * adds Deprecation (RFC 9745), Sunset (RFC 8594) and Link rel="deprecation" to their responses.
+ */
+export function handler(root, site = "https://keeprun.app", { deprecations = {}, rate = RATE, now } = {}) {
+  const limiter = rateLimiter(rate, now);
   return (req, res) => {
     const host = (req.headers.host || "").toLowerCase();
     const url = new URL(req.url || "/", "http://x");
@@ -136,7 +226,12 @@ export function handler(root, site = "https://keeprun.app") {
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
       return res.end("ok");
     }
+    const isApi = url.pathname === "/api" || url.pathname.startsWith("/api/");
+    if (isApi) return api(req, res, url.pathname);
     if (req.method !== "GET" && req.method !== "HEAD") {
+      if (wantsJson(req.headers.accept)) {
+        return problem(req, res, 405, "method_not_allowed", `${req.method} is not supported here.`, "Use GET or HEAD.", site, { Allow: "GET, HEAD" });
+      }
       res.writeHead(405, { Allow: "GET, HEAD", "Content-Type": "text/plain" });
       return res.end("Method not allowed");
     }
@@ -148,13 +243,12 @@ export function handler(root, site = "https://keeprun.app") {
     const file = resolveFile(root, url.pathname);
     if (!file) {
       const accept = req.headers.accept || "";
-      if (accept.includes("application/json") && !accept.includes("text/html")) {
-        const body = JSON.stringify({ error: "Not found", path: url.pathname });
-        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-        return res.end(req.method === "HEAD" ? undefined : body);
+      if (wantsJson(accept)) {
+        return problem(req, res, 404, "not_found", `There is no page at ${url.pathname}.`, `See ${site}/llms.txt or ${site}/sitemap.xml for what exists.`, site);
       }
+      if (wantsMarkdown(accept)) return markdown404(req, res, url.pathname, site);
       const page = resolveFile(root, "/404.html");
-      if (page) return sendFile(req, res, page, 404);
+      if (page) return sendFile(req, res, page, 404, { Vary: "Accept" });
       res.writeHead(404, { "Content-Type": "text/plain" });
       return res.end("Not found");
     }
@@ -164,8 +258,44 @@ export function handler(root, site = "https://keeprun.app") {
       const extra = { Vary: "Accept", Link: `<${mdUrl}>; rel="alternate"; type="text/markdown", <${site}/llms.txt>; rel="describedby"; type="text/plain"` };
       return sendFile(req, res, wantsMarkdown(req.headers.accept) ? md : file, 200, extra);
     }
-    sendFile(req, res, file, 200);
+    sendFile(req, res, file, 200, {}, WELL_KNOWN[url.pathname]);
   };
+
+  function api(req, res, path) {
+    const key = req.headers["cf-connecting-ip"] || req.socket.remoteAddress || "local";
+    const r = limiter(key);
+    const headers = {
+      "RateLimit-Policy": `"${rate.name}";q=${rate.limit};w=${rate.windowSec}`,
+      RateLimit: `"${rate.name}";r=${r.remaining};t=${r.resetSec}`,
+      Link: `<${site}/api/v1/openapi.json>; rel="service-desc"; type="application/vnd.oai.openapi+json"`,
+    };
+    const dep = deprecations[path];
+    if (dep) {
+      headers.Deprecation = `@${Math.floor(dep.deprecation.getTime() / 1000)}`;
+      if (dep.sunset) headers.Sunset = dep.sunset.toUTCString();
+      headers.Link += `, <${dep.link}>; rel="deprecation"; type="text/html"`;
+    }
+    if (!r.ok) {
+      return problem(req, res, 429, "rate_limit_exceeded", `More than ${rate.limit} requests in ${rate.windowSec} seconds.`, `Wait ${r.resetSec} seconds (Retry-After), then retry.`, site, { ...headers, "Retry-After": String(r.resetSec) });
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return problem(req, res, 405, "method_not_allowed", `${req.method} is not supported: the API is read-only.`, "Use GET.", site, { ...headers, Allow: "GET, HEAD" });
+    }
+    const name = API[path];
+    const file = name && join(resolve(root), "api", "v1", name);
+    let exists = false;
+    try {
+      exists = !!file && statSync(file).isFile();
+    } catch {}
+    if (!exists) {
+      if (path === "/api/v1/release") {
+        return problem(req, res, 404, "no_release", "No Keeprun release has been published yet.", "Watch https://github.com/yobotn/keeprun/releases.", site, headers);
+      }
+      return problem(req, res, 404, "not_found", `There is no API endpoint at ${path}.`, `Endpoints: ${Object.keys(API).join(", ")}. See ${site}/api/v1/openapi.json.`, site, headers);
+    }
+    // no-cache: revalidate with the ETag, so a release shows up at once and every request counts.
+    sendFile(req, res, file, 200, { ...headers, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" });
+  }
 }
 
 // Run directly (node site-server.mjs) or by pm2, whose own wrapper is argv[1].

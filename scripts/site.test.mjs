@@ -101,8 +101,9 @@ test("404 page exists and is not indexed", () => {
   assert.match(html, /href="\/llms.txt"/);
 });
 
-test("OpenAPI spec is 3.1 with a unique operationId, summary and responses on every operation", () => {
-  const spec = JSON.parse(read("openapi.json"));
+for (const file of ["openapi.json", "api/v1/openapi.json"])
+test(`OpenAPI spec ${file} is 3.1 with a unique operationId, summary and responses on every operation`, () => {
+  const spec = JSON.parse(read(file));
   assert.match(spec.openapi, /^3\.1\./);
   const ids = new Set();
   for (const [path, item] of Object.entries(spec.paths)) {
@@ -128,4 +129,50 @@ test("install.ps1 is served, ASCII, with every placeholder filled", () => {
   // exit would close the user's window when run with irm | iex.
   assert.ok(!/^\s*exit\b/m.test(ps), "install.ps1 calls exit");
   assert.ok(read("llms.txt").includes(`irm ${site}/install.ps1 | iex`));
+});
+
+test("public API is versioned in its path and documents rate limits, errors and deprecation", () => {
+  const spec = JSON.parse(read("api/v1/openapi.json"));
+  assert.deepEqual(spec.servers.map((s) => s.url), [`${site}/api/v1`]);
+  assert.match(spec.info.description, /Deprecation header \(RFC 9745\)/);
+  assert.match(spec.info.description, /Sunset header \(RFC 8594\)/);
+  assert.match(spec.info.description, /RateLimit-Policy/);
+  for (const op of Object.values(spec.paths).map((p) => p.get)) assert.ok(op.responses["429"], op.operationId);
+  const docs = JSON.parse(read("api/v1/docs.json")).docs;
+  assert.ok(docs.length >= 5);
+  for (const d of docs) assert.ok(existsSync(join(out, d.markdownUrl.slice(site.length + 1))), d.markdownUrl);
+  const dev = read("developers.md");
+  for (const s of ["/api/v1/", "Deprecation", "Sunset", "RateLimit-Policy", "Retry-After", "application/problem+json"]) assert.ok(dev.includes(s), s);
+  assert.ok(read("llms.txt").includes(`${site}/api/v1/openapi.json`));
+});
+
+test("release endpoint data matches the installer when there is a release", () => {
+  if (!existsSync(join(out, "api/v1/release.json"))) return;
+  const r = JSON.parse(read("api/v1/release.json"));
+  assert.match(r.msi.sha256, /^[0-9A-F]{64}$/);
+  assert.ok(read("install.ps1").includes(r.msi.url));
+  assert.ok(read("install.ps1").includes(r.msi.sha256));
+});
+
+test("API catalog is an RFC 9727 linkset whose spec links exist", () => {
+  const cat = JSON.parse(read(".well-known/api-catalog"));
+  assert.equal(Object.keys(cat).join(), "linkset");
+  for (const entry of cat.linkset) {
+    assert.ok(entry.anchor);
+    for (const l of entry["service-desc"]) {
+      assert.equal(l.type, "application/vnd.oai.openapi+json");
+      assert.ok(existsSync(join(out, l.href.slice(site.length + 1))), l.href);
+    }
+    assert.ok(entry["service-doc"].length);
+  }
+});
+
+test("MCP server card meets the server.json limits", () => {
+  const card = JSON.parse(read(".well-known/mcp/server-card.json"));
+  assert.match(card.name, /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/);
+  assert.ok(card.description.length >= 1 && card.description.length <= 100, card.description);
+  assert.ok(card.title.length <= 100);
+  assert.ok(card.version && !/[\^~>=*x]/.test(card.version), card.version);
+  assert.ok(card.websiteUrl.startsWith(site));
+  assert.ok(!card.remotes, "keeprun mcp is local stdio; the card must not claim a remote");
 });
