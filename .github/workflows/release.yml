@@ -84,7 +84,7 @@ jobs:
           foreach ($f in 'keeprun-agent.exe', 'keeprun.exe', 'keeprun-desktop.exe') {
             $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target/release/$f"))
             if ($text -match '(?i)(vcruntime|msvcp)1\d\d(_\d)?\.dll') { throw "$f imports $($Matches[0]); link the runtime statically." }
-            Write-Host "$f: no Visual C++ runtime DLL"
+            Write-Host "${f}: no Visual C++ runtime DLL"
           }
 
       - name: Verify update manifest and signatures
