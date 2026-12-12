@@ -76,6 +76,17 @@ jobs:
           if ($env:KEEPRUN_SIGN_COMMAND) { cargo install trusted-signing-cli --version 0.11.0 --locked }
           ./scripts/build.ps1
 
+      - name: Binaries do not need the Visual C++ runtime
+        # A clean Windows install has no vcruntime140.dll: an agent that needs it cannot start,
+        # and the MSI rolls back (.cargo/config.toml links the runtime statically).
+        shell: pwsh
+        run: |
+          foreach ($f in 'keeprun-agent.exe', 'keeprun.exe', 'keeprun-desktop.exe') {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target/release/$f"))
+            if ($text -match '(?i)(vcruntime|msvcp)1\d\d(_\d)?\.dll') { throw "$f imports $($Matches[0]); link the runtime statically." }
+            Write-Host "$f: no Visual C++ runtime DLL"
+          }
+
       - name: Verify update manifest and signatures
         if: startsWith(github.ref, 'refs/tags/')
         env:
