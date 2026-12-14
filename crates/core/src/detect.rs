@@ -52,6 +52,14 @@ pub struct Detection {
     /// when the project has none and everything was detected.
     #[serde(default)]
     pub source: Option<String>,
+    /// Modes the project file names commands for, e.g. "demo" and "production", in the
+    /// order of the file. Empty when every command is a plain string.
+    #[serde(default)]
+    pub modes: Vec<String>,
+    /// The mode whose commands were used. None when the project file names no modes, or
+    /// names several and none was chosen: then nothing may pick a run command for the user.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -187,7 +195,15 @@ pub fn port_in(text: &str) -> Option<u16> {
     None
 }
 
+/// What the folder holds, with the project file's commands for no mode in particular. A
+/// project file that names several modes then sets no run command: see [`detect_in_mode`].
 pub fn detect(dir: &Path) -> Result<Detection, String> {
+    detect_in_mode(dir, None)
+}
+
+/// What the folder holds, with the project file's commands for `mode` (e.g. "demo"), when
+/// it names commands per mode.
+pub fn detect_in_mode(dir: &Path, mode: Option<&str>) -> Result<Detection, String> {
     if !dir.is_dir() {
         return Err(format!(
             "Folder {} does not exist. Pick an existing folder.",
@@ -216,7 +232,7 @@ pub fn detect(dir: &Path) -> Result<Detection, String> {
         _ => d.port.or(env_port),
     };
     d.env_files = env_files;
-    apply_project_file(dir, &mut d);
+    apply_project_file(dir, &mut d, mode.map(str::trim).filter(|m| !m.is_empty()));
     Ok(d)
 }
 
@@ -228,12 +244,85 @@ pub const PROJECT_FILE: &str = "keeprun.json";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectFile {
-    /// The command that starts the app.
-    pub run: Option<String>,
+    /// The command that starts the app, one for every mode or one per mode.
+    pub run: Option<Commands>,
     /// Task name to command. Shown as buttons and run on demand only.
     #[serde(default)]
-    pub tasks: Option<BTreeMap<String, String>>,
+    pub tasks: Option<BTreeMap<String, Commands>>,
     pub port: Option<u16>,
+}
+
+/// A command in the project file: one string for every mode, or one per mode, such as
+/// `{ "demo": "npm run dev", "production": "start.cmd" }`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Commands {
+    One(String),
+    /// Mode name to command, in the order of the file.
+    PerMode(Vec<(String, String)>),
+}
+
+impl Commands {
+    /// The command for `mode`, matched without regard to case. A plain string is every
+    /// mode's.
+    fn for_mode(&self, mode: Option<&str>) -> Option<(&str, Option<&str>)> {
+        match self {
+            Commands::One(c) => Some((c, None)),
+            Commands::PerMode(v) => {
+                let mode = mode?;
+                v.iter()
+                    .find(|(m, _)| m.trim().eq_ignore_ascii_case(mode.trim()))
+                    .map(|(m, c)| (c.as_str(), Some(m.as_str())))
+            }
+        }
+    }
+
+    fn modes(&self) -> impl Iterator<Item = &str> {
+        let v: &[(String, String)] = match self {
+            Commands::One(_) => &[],
+            Commands::PerMode(v) => v,
+        };
+        v.iter().map(|(m, _)| m.trim())
+    }
+}
+
+impl<'de> Deserialize<'de> for Commands {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Commands;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#"a command, or an object of mode to command such as {"demo": "npm run dev", "production": "start.cmd"}"#)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Commands, E> {
+                Ok(Commands::One(v.to_string()))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Commands, A::Error> {
+                let mut v: Vec<(String, String)> = vec![];
+                while let Some((mode, command)) = map.next_entry::<String, String>()? {
+                    if mode.trim().is_empty() {
+                        return Err(serde::de::Error::custom("a mode name is empty"));
+                    }
+                    if v.iter()
+                        .any(|(m, _)| m.trim().eq_ignore_ascii_case(mode.trim()))
+                    {
+                        return Err(serde::de::Error::custom(format!(
+                            "mode \"{}\" is given twice",
+                            mode.trim()
+                        )));
+                    }
+                    v.push((mode, command));
+                }
+                if v.is_empty() {
+                    return Err(serde::de::Error::custom("no command in the object"));
+                }
+                Ok(Commands::PerMode(v))
+            }
+        }
+        d.deserialize_any(V)
+    }
 }
 
 /// Read the project's settings: `keeprun.json` first, then the `"keeprun"` key of
@@ -321,29 +410,95 @@ fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> Str
 
 /// Put the project file's settings over what was detected: its run command first (the
 /// detected ones stay as alternatives), its tasks in place of the detected ones, its port.
-fn apply_project_file(dir: &Path, d: &mut Detection) {
+/// Commands given per mode are taken for `mode`. A file that names one mode needs none.
+fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
     let (file, notes) = read_project_file(dir);
     d.warnings.extend(notes);
     let Some((p, source)) = file else {
         return;
     };
     d.source = Some(source.to_string());
-    if let Some(run) = p.run.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        let command = resolve_command(dir, run, &mut d.warnings);
-        d.suggestions.retain(|s| s.command != command);
-        d.suggestions.insert(
-            0,
-            Suggestion {
-                label: run.to_string(),
-                command,
-                detail: Some(format!("From {source}")),
-                name: String::new(),
-            },
-        );
+    let mut modes: Vec<String> = vec![];
+    for m in p
+        .run
+        .iter()
+        .chain(p.tasks.iter().flat_map(|t| t.values()))
+        .flat_map(Commands::modes)
+    {
+        if !modes.iter().any(|k| k.eq_ignore_ascii_case(m)) {
+            modes.push(m.to_string());
+        }
+    }
+    let chosen = match mode {
+        Some(m) => modes.iter().find(|k| k.eq_ignore_ascii_case(m)).cloned(),
+        None if modes.len() == 1 => Some(modes[0].clone()),
+        None => None,
+    };
+    if !modes.is_empty() {
+        match (mode, &chosen) {
+            (Some(m), None) => d.warnings.push(format!(
+                "{source} names no mode \"{m}\". Its modes: {}.",
+                modes.join(", ")
+            )),
+            (None, None) => d.warnings.push(format!(
+                "{source} names commands for {}. Choose one: keeprun add --mode {}, or keeprun mode <name> to set a default.",
+                modes.join(", "),
+                modes[0]
+            )),
+            _ => {}
+        }
+    }
+    if let Some(run) = &p.run {
+        let mut picked = vec![];
+        match (run, &chosen) {
+            (Commands::One(c), _) => picked.push((c.as_str(), None)),
+            (Commands::PerMode(_), Some(m)) => picked.extend(run.for_mode(Some(m))),
+            (Commands::PerMode(_), None) => {}
+        }
+        // The other modes' commands are offered too, after the one in use.
+        if let Commands::PerMode(v) = run {
+            for (m, c) in v {
+                if !chosen
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case(m.trim()))
+                {
+                    picked.push((c.as_str(), Some(m.trim())));
+                }
+            }
+        }
+        // Inserted last first, so the one in use ends up at the top.
+        for (run, m) in picked.into_iter().rev() {
+            let run = run.trim();
+            if run.is_empty() {
+                continue;
+            }
+            let command = resolve_command(dir, run, &mut d.warnings);
+            d.suggestions.retain(|s| s.command != command);
+            d.suggestions.insert(
+                0,
+                Suggestion {
+                    label: run.to_string(),
+                    command,
+                    detail: Some(match m {
+                        Some(m) => format!("From {source}, mode {m}"),
+                        None => format!("From {source}"),
+                    }),
+                    name: String::new(),
+                },
+            );
+        }
     }
     if let Some(tasks) = p.tasks {
+        let mut skipped = vec![];
         d.tasks = tasks
             .into_iter()
+            .filter_map(|(name, cmds)| match cmds.for_mode(chosen.as_deref()) {
+                Some((cmd, _)) => Some((name, cmd.to_string())),
+                None => {
+                    skipped.push(name);
+                    None
+                }
+            })
             .filter(|(name, cmd)| !name.trim().is_empty() && !cmd.trim().is_empty())
             .map(|(name, cmd)| Suggestion {
                 label: cmd.trim().to_string(),
@@ -352,10 +507,19 @@ fn apply_project_file(dir: &Path, d: &mut Detection) {
                 name: name.trim().to_string(),
             })
             .collect();
+        if !skipped.is_empty() && chosen.is_some() {
+            d.warnings.push(format!(
+                "Left out tasks with no command for mode {}: {}.",
+                chosen.as_deref().unwrap_or_default(),
+                skipped.join(", ")
+            ));
+        }
     }
     if p.port.is_some() {
         d.port = p.port;
     }
+    d.modes = modes;
+    d.mode = chosen;
     d.warnings.dedup();
 }
 
@@ -475,6 +639,8 @@ fn detect_node(dir: &Path) -> Detection {
         env_files: vec![],
         warnings,
         source: None,
+        modes: vec![],
+        mode: None,
     }
 }
 
@@ -617,6 +783,8 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         env_files: vec![],
         warnings,
         source: None,
+        modes: vec![],
+        mode: None,
     }
 }
 
@@ -735,6 +903,8 @@ fn detect_python(dir: &Path) -> Detection {
         env_files: vec![],
         warnings,
         source: None,
+        modes: vec![],
+        mode: None,
     }
 }
 
@@ -780,6 +950,8 @@ fn detect_custom(dir: &Path) -> Detection {
         env_files: vec![],
         warnings: vec![],
         source: None,
+        modes: vec![],
+        mode: None,
     }
 }
 
@@ -997,6 +1169,82 @@ mod tests {
                 format!("{} /c echo hi", quote(&cmd))
             );
         }
+    }
+
+    #[test]
+    fn project_file_commands_per_mode() {
+        let d = tmp("project-modes");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"dev":"next dev","start":"next start"},"dependencies":{"next":"1"}}"#,
+        )
+        .unwrap();
+        std::fs::write(d.join("start.cmd"), "").unwrap();
+        std::fs::write(
+            d.join(PROJECT_FILE),
+            r#"{
+                "run": { "production": "start.cmd", "demo": "start.cmd dev" },
+                "tasks": {
+                    "setup": "start.cmd setup",
+                    "seed": { "demo": "start.cmd seed" }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        // No mode: nothing chosen, both offered, and a warning says how to choose.
+        let r = detect(&d).unwrap();
+        assert_eq!(r.modes, ["production", "demo"]);
+        assert_eq!(r.mode, None);
+        assert!(r.warnings.iter().any(|w| w.contains("--mode production")));
+        let tasks: Vec<&str> = r.tasks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(tasks, ["setup"]);
+
+        // Demo, in any case: its command first, production's still offered after it.
+        let r = detect_in_mode(&d, Some("Demo")).unwrap();
+        assert_eq!(r.mode.as_deref(), Some("demo"));
+        assert_eq!(r.suggestions[0].command, "start.cmd dev");
+        assert_eq!(
+            r.suggestions[0].detail.as_deref(),
+            Some("From keeprun.json, mode demo")
+        );
+        assert_eq!(r.suggestions[1].command, "start.cmd");
+        let tasks: Vec<(&str, &str)> = r
+            .tasks
+            .iter()
+            .map(|t| (t.name.as_str(), t.command.as_str()))
+            .collect();
+        assert_eq!(
+            tasks,
+            [("seed", "start.cmd seed"), ("setup", "start.cmd setup")]
+        );
+        assert!(!r.warnings.iter().any(|w| w.contains("mode")));
+
+        // Production has no seed task: left out, and said so.
+        let r = detect_in_mode(&d, Some("production")).unwrap();
+        assert_eq!(r.suggestions[0].command, "start.cmd");
+        assert!(r.warnings.iter().any(|w| w.contains("seed")));
+
+        // A mode the file does not name.
+        let r = detect_in_mode(&d, Some("staging")).unwrap();
+        assert_eq!(r.mode, None);
+        assert!(r.warnings.iter().any(|w| w.contains("no mode \"staging\"")));
+
+        // One mode only: used without asking. A plain string still works for every mode.
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":{"demo":"start.cmd dev"}}"#).unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.mode.as_deref(), Some("demo"));
+        assert_eq!(r.suggestions[0].command, "start.cmd dev");
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"start.cmd"}"#).unwrap();
+        let r = detect_in_mode(&d, Some("demo")).unwrap();
+        assert!(r.modes.is_empty());
+        assert_eq!(r.suggestions[0].command, "start.cmd");
+
+        // A mode named twice is an error in the file.
+        std::fs::write(d.join(PROJECT_FILE), r#"{"run":{"demo":"a","Demo":"b"}}"#).unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.source, None);
+        assert!(r.warnings.iter().any(|w| w.contains("given twice")));
     }
 
     #[test]

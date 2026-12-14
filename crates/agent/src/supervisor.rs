@@ -49,6 +49,16 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// "45s", "13 min", "2 h 5 min".
+fn human_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{} min", s / 60),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// Delay before restart number `n` (1 based): 1s, 2s, 4s ... capped at 60s.
 pub fn backoff(n: u32) -> Duration {
     let secs = 1u64.checked_shl(n.saturating_sub(1)).unwrap_or(u64::MAX);
@@ -157,6 +167,8 @@ struct Runtime {
     job: Option<Arc<Job>>,
     /// Increments on every spawn and on cancel, so stale exits and timers are ignored.
     generation: u64,
+    /// Counts runs whose process started. Output read for an older run is marked as such.
+    run: u64,
     restarts: u32,
     next_restart_at: Option<u64>,
     /// The port picked for `PORT=auto` on the current or last run. Saved next to the logs, so
@@ -214,17 +226,26 @@ impl LogHub {
     }
 
     pub fn push(&self, stream: Stream, text: String) {
-        self.push_line(stream, text, false);
+        self.push_line(stream, text, false, false);
     }
 
-    fn push_line(&self, stream: Stream, text: String, task: bool) {
+    /// Add a line of output. `stale` marks output of an earlier run that arrives after the
+    /// next run has started, e.g. from a pipe a crashed tree still held. It is shown with a
+    /// "(previous run)" prefix and does not count towards the new run's errors or phase.
+    fn push_line(&self, stream: Stream, text: String, task: bool, stale: bool) {
         // Terminal codes such as colors or `ESC[?25h` (show the cursor) mean nothing here.
         let text = if text.contains('\u{1b}') {
             issue::strip_ansi(&text)
         } else {
             text
         };
+        let text = if stale {
+            format!("(previous run) {text}")
+        } else {
+            text
+        };
         let level = match stream {
+            _ if stale => None,
             Stream::System => None,
             _ => {
                 let mut levels = self.levels.lock().unwrap();
@@ -246,7 +267,7 @@ impl LogHub {
             }
             buf.push_back(line.clone());
         }
-        if !task && stream != Stream::System {
+        if !task && !stale && stream != Stream::System {
             self.issue.lock().unwrap().feed(&line.text, line.ts);
             self.phase.lock().unwrap().feed(&line.text, line.ts);
             if migrate::is_pending(&line.text) {
@@ -418,8 +439,17 @@ impl Managed {
         let (wanted, port_mismatch) = self.port_mismatch(&spec, state, stats.as_ref());
         // Set to a port it does not listen on yet: still starting, or about to be reported.
         // Until then the app has no URL of its own, and its other ports are not taken for one.
+        // Without a set port the app's own is a guess, and while its first build runs the
+        // only ports open are usually the build tool's (a Next.js build worker, say). No URL
+        // until it has been ready once; later recompiles keep the URL it has.
+        let compiling = state == AppState::Running && {
+            let t = self.logs.phase.lock().unwrap();
+            t.compiling(now_ms()) && !t.ready()
+        };
         if let Some(s) = stats.as_mut() {
-            if wanted.is_some() && s.main_port != wanted && port_mismatch.is_none() {
+            if (wanted.is_some() && s.main_port != wanted && port_mismatch.is_none())
+                || (wanted.is_none() && compiling)
+            {
                 s.main_port = None;
                 s.lan_ip = None;
                 for u in s.uses.iter_mut().filter(|u| u.kind == PortKind::App) {
@@ -777,6 +807,9 @@ impl Supervisor {
         if let Ok(m) = self.get(&id) {
             self.check_migrations(&m);
             self.check_build(&m);
+            // A copy already running from the folder is ended by the first start. Report it
+            // now, so the client can say so before it starts the app.
+            self.record_copies(std::slice::from_ref(&m));
         }
         self.event(&id, EventKind::Added, "App added");
         tracing::info!(app = %id, "app added");
@@ -1148,8 +1181,13 @@ impl Supervisor {
         rt.state = Some(AppState::Starting);
         rt.exit_code = None;
         rt.next_restart_at = None;
-        if reset_restarts {
+        if reset_restarts && rt.restarts > 0 {
+            let n = rt.restarts;
             rt.restarts = 0;
+            m.logs.push(
+                Stream::System,
+                format!("Started by hand: the restart count ({n} in a row) starts over."),
+            );
         }
         Some(rt.generation)
     }
@@ -1245,8 +1283,14 @@ impl Supervisor {
             }
         };
 
-        // A new run starts clean. Errors from the previous one may already be fixed.
-        m.logs.clear_issue();
+        // A run the user starts begins clean: errors from the previous one may already be
+        // fixed. An automatic restart keeps them until its own output says otherwise, so the
+        // reason the last run failed still shows while the next attempt runs.
+        if trigger == Trigger::Restart {
+            m.logs.issue.lock().unwrap().carry_over();
+        } else {
+            m.logs.clear_issue();
+        }
         m.logs.clear_migration();
         *m.health.lock().unwrap() = None;
         m.logs.push(
@@ -1254,7 +1298,7 @@ impl Supervisor {
             format!("Started: {} (in {})", spec.command, spec.cwd.display()),
         );
         let pid = child.id();
-        let restarts = {
+        let (restarts, run) = {
             let mut rt = m.rt.lock().unwrap();
             if rt.generation != generation || rt.state != Some(AppState::Starting) {
                 // A stop arrived while the process was being created. End it right away.
@@ -1275,7 +1319,8 @@ impl Supervisor {
             rt.job = Some(Arc::new(job));
             rt.cpu_sample = None;
             rt.cpu_percent = 0.0;
-            rt.restarts
+            rt.run += 1;
+            (rt.restarts, rt.run)
         };
         let pid_s = pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
         match trigger {
@@ -1294,10 +1339,10 @@ impl Supervisor {
         tracing::info!(app = %id, pid = ?pid, "started");
 
         if let Some(out) = child.stdout.take() {
-            tokio::spawn(pump(out, m.clone(), Stream::Stdout, false));
+            tokio::spawn(pump(out, m.clone(), Stream::Stdout, Some(run)));
         }
         if let Some(err) = child.stderr.take() {
-            tokio::spawn(pump(err, m.clone(), Stream::Stderr, false));
+            tokio::spawn(pump(err, m.clone(), Stream::Stderr, Some(run)));
         }
         let sup = self.clone();
         let m2 = m.clone();
@@ -1346,6 +1391,9 @@ impl Supervisor {
             return;
         }
 
+        // A run that lasted counts as a success for the restart limit, even if it then
+        // failed: the limit is for crash loops. Say so, or "attempt 1" twice reads as a bug.
+        let count_reset = ran >= STABLE_RUN && rt.restarts > 0;
         if ran >= STABLE_RUN {
             rt.restarts = 0;
         }
@@ -1386,8 +1434,17 @@ impl Supervisor {
         } else {
             String::new()
         };
+        let reset = if count_reset {
+            format!(
+                " The count starts over: this run lasted {}, longer than {}s.",
+                human_duration(ran),
+                STABLE_RUN.as_secs()
+            )
+        } else {
+            String::new()
+        };
         let msg = format!(
-            "Exited with {code_s}. Restarting in {}s (attempt {n}{of}).",
+            "Exited with {code_s}. Restarting in {}s (attempt {n}{of}).{reset}",
             delay.as_secs()
         );
         m.logs.push(Stream::System, msg.clone());
@@ -1559,8 +1616,12 @@ impl Supervisor {
                     r.running = false;
                     r.finished_at = Some(now_ms());
                 }
-                m.logs
-                    .push_line(Stream::System, format!("Task did not start: {msg}"), true);
+                m.logs.push_line(
+                    Stream::System,
+                    format!("Task did not start: {msg}"),
+                    true,
+                    false,
+                );
                 self.event(
                     id,
                     EventKind::TaskFailed,
@@ -1570,17 +1631,21 @@ impl Supervisor {
             }
         };
         m.task.lock().unwrap().job = Some(Arc::new(job));
-        m.logs
-            .push_line(Stream::System, format!("Task started: {command}"), true);
+        m.logs.push_line(
+            Stream::System,
+            format!("Task started: {command}"),
+            true,
+            false,
+        );
         self.event(id, EventKind::TaskStarted, format!("Task {label} started"));
         tracing::info!(app = %id, task = %label, "task started");
 
         let mut pumps = vec![];
         if let Some(out) = child.stdout.take() {
-            pumps.push(tokio::spawn(pump(out, m.clone(), Stream::Stdout, true)));
+            pumps.push(tokio::spawn(pump(out, m.clone(), Stream::Stdout, None)));
         }
         if let Some(err) = child.stderr.take() {
-            pumps.push(tokio::spawn(pump(err, m.clone(), Stream::Stderr, true)));
+            pumps.push(tokio::spawn(pump(err, m.clone(), Stream::Stderr, None)));
         }
         let sup = self.clone();
         let m2 = m.clone();
@@ -1629,7 +1694,7 @@ impl Supervisor {
                     format!("Task failed with {code_s}"),
                 )
             };
-            m2.logs.push_line(Stream::System, line, true);
+            m2.logs.push_line(Stream::System, line, true, false);
             sup.event_by(&id2, kind, msg, if stopped { by } else { None });
             if stopped || code != Some(0) {
                 return;
@@ -1984,21 +2049,26 @@ impl Supervisor {
                         sup.check_migrations(m);
                         sup.check_build(m);
                     }
-                    for (m, found) in sup.find_copies(&apps) {
-                        *m.outside.lock().unwrap() = found
-                            .iter()
-                            .filter(|(_, _, known)| *known)
-                            .map(|(c, ports, _)| OutsideCopy {
-                                pid: c.root,
-                                name: c.name.clone(),
-                                ports: ports.clone(),
-                            })
-                            .collect();
-                    }
+                    sup.record_copies(&apps);
                 })
                 .await;
             }
         });
+    }
+
+    /// Look for copies of these apps running outside Keeprun and show them on each app.
+    fn record_copies(&self, targets: &[Arc<Managed>]) {
+        for (m, found) in self.find_copies(targets) {
+            *m.outside.lock().unwrap() = found
+                .iter()
+                .filter(|(_, _, known)| *known)
+                .map(|(c, ports, _)| OutsideCopy {
+                    pid: c.root,
+                    name: c.name.clone(),
+                    ports: ports.clone(),
+                })
+                .collect();
+        }
     }
 
     fn fingerprint_path(&self, id: &str) -> PathBuf {
@@ -2422,7 +2492,10 @@ async fn wait_until_done(m: &Managed, generation: u64, timeout: Duration) -> boo
     }
 }
 
-async fn pump<R: AsyncRead + Unpin>(reader: R, m: Arc<Managed>, stream: Stream, task: bool) {
+/// Read one stream of a process into the app's log. `run` is the app run the process belongs
+/// to; None for task output.
+async fn pump<R: AsyncRead + Unpin>(reader: R, m: Arc<Managed>, stream: Stream, run: Option<u64>) {
+    let task = run.is_none();
     use tokio::io::AsyncReadExt;
     // Cap line length so output without newlines cannot grow memory without bound.
     const MAX_LINE: u64 = 64 * 1024;
@@ -2438,10 +2511,12 @@ async fn pump<R: AsyncRead + Unpin>(reader: R, m: Arc<Managed>, stream: Stream, 
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 let text = String::from_utf8_lossy(&buf);
+                let stale = run.is_some_and(|r| m.rt.lock().unwrap().run != r);
                 m.logs.push_line(
                     stream,
                     text.trim_end_matches(['\r', '\n']).to_string(),
                     task,
+                    stale,
                 );
             }
         }
@@ -2890,6 +2965,13 @@ mod tests {
         assert_eq!(backoff(4), Duration::from_secs(8));
         assert_eq!(backoff(7), Duration::from_secs(60));
         assert_eq!(backoff(200), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn durations_read_as_text() {
+        assert_eq!(human_duration(Duration::from_secs(45)), "45s");
+        assert_eq!(human_duration(Duration::from_secs(13 * 60 + 5)), "13 min");
+        assert_eq!(human_duration(Duration::from_secs(7500)), "2 h 5 min");
     }
 
     #[test]

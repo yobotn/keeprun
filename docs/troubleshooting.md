@@ -43,6 +43,16 @@ dependencies.
 It crashed more times in a row than "Max restarts" allows. Read the Logs tab, fix the cause,
 then click Start. To retry forever, set Max restarts to 0.
 
+**The restart count starts over ("attempt 1 of 5" again).**
+A run that lasted more than 60 seconds resets the count, even if it then failed: the limit is
+for crash loops. A start or restart by hand resets it too. The log says which one happened.
+
+**A first `npm ci` or `npm install` fails with ECONNRESET.**
+The service runs apps as LocalSystem, whose npm cache starts empty, so the first install
+downloads every package. Keeprun gives npm more retries with longer waits
+(`npm_config_fetch_retries=6`, timeouts of 20 to 120 seconds) unless the app's environment sets
+them. On a slow or flaky connection, run the install once as a task before starting the app.
+
 **A secret shows an error after moving the database.**
 DPAPI secrets can only be decrypted by the account (and machine) that encrypted them. Enter
 the value again in the Environment tab.

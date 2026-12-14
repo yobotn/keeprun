@@ -44,7 +44,7 @@ without naming it.
 | `start_app` | Start, end copies running outside Keeprun, and wait until it runs |
 | `stop_app` | Stop the app and its process tree |
 | `restart_app` | Restart and wait until it runs. Returns the first output of the new run |
-| `add_app` | Add an app from a folder, or clone a Git URL first (`dir`, `branch`). Uses the project's `keeprun.json` or detection. Never prompts for credentials. `start` defaults to false. Only with `--allow-tasks` |
+| `add_app` | Add an app from a folder, or clone a Git URL first (`dir`, `branch`). Uses the project's `keeprun.json` or detection; `mode` picks its commands when it names them per mode (default: the user's `keeprun mode`). Never prompts for credentials. `start` defaults to false, and is skipped when a copy of the app already runs outside Keeprun. Only with `--allow-tasks` |
 | `migrate_app` | Run the app's migrate task, then restart it. Returns the task output and the new run |
 | `run_task` | Run a saved task and return its output. Only with `--allow-tasks` |
 

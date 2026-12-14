@@ -3,7 +3,7 @@
 //! bound to 127.0.0.1 is out of reach of the rest of the network. Keeprun cannot change that
 //! from outside, so it says so and writes a prompt a coding agent can fix it with.
 
-use crate::model::{AppState, AppView, Pinned, PortKind};
+use crate::model::{AppState, AppView, Pinned, PortKind, RunPhase};
 use std::net::{IpAddr, UdpSocket};
 use std::path::Path;
 
@@ -127,11 +127,17 @@ pub fn kind(port: u16, process: &str, main: Option<(u16, &str)>) -> PortKind {
 }
 
 /// The port to open a running app at: its own port, or for an agent before 0.7.2, the first.
+/// While it is starting or compiling and the agent names no port, None: the ports open then
+/// are often a build tool's, such as a Next.js build worker, not the app's.
 pub fn main_port(app: &AppView) -> Option<u16> {
     let s = app
         .stats
         .as_ref()
         .filter(|_| app.state == AppState::Running)?;
+    if s.main_port.is_none() && matches!(app.phase, Some(RunPhase::Starting | RunPhase::Compiling))
+    {
+        return None;
+    }
     s.main_port.or_else(|| s.ports.first().copied())
 }
 
@@ -323,6 +329,29 @@ mod tests {
         assert_eq!(kind(50243, "node.exe", main), PortKind::Internal);
         assert_eq!(kind(9000, "caddy.exe", main), PortKind::Other);
         assert_eq!(kind(9000, "", main), PortKind::Other);
+    }
+
+    #[test]
+    fn no_url_guessed_while_starting() {
+        let mut app: AppView = serde_json::from_value(serde_json::json!({
+            "id": "web", "name": "web", "cwd": "C:\\apps\\web",
+            "command": "start.cmd", "state": "running", "pid": 1, "exit_code": null,
+            "started_at": null, "next_restart_at": null,
+            "stats": {"cpu_percent": 1.0, "memory_bytes": 1, "processes": 2, "ports": [61708]}
+        }))
+        .unwrap();
+        // A build worker's port while the app, set to 3000, still builds: no URL.
+        app.phase = Some(RunPhase::Starting);
+        assert_eq!(main_port(&app), None);
+        app.phase = Some(RunPhase::Compiling);
+        assert_eq!(main_port(&app), None);
+        // Once the agent names the app's own port, a recompile keeps the URL.
+        app.stats.as_mut().unwrap().main_port = Some(3000);
+        assert_eq!(main_port(&app), Some(3000));
+        // An older agent without phases: the first port, as before.
+        app.phase = None;
+        app.stats.as_mut().unwrap().main_port = None;
+        assert_eq!(main_port(&app), Some(61708));
     }
 
     #[test]

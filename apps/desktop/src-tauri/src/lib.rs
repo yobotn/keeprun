@@ -168,7 +168,9 @@ fn enc(id: &str) -> String {
 
 #[tauri::command(async)]
 fn detect(path: PathBuf) -> Result<Detection, String> {
-    keeprun_core::detect::detect(&path)
+    // keeprun.json may name commands per mode: those of the mode set with `keeprun mode`.
+    let user = keeprun_core::user::UserSettings::load();
+    keeprun_core::detect::detect_in_mode(&path, user.mode())
 }
 
 /// Whether the Add dialog's folder field holds a Git URL.

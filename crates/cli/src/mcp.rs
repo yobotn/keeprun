@@ -235,7 +235,8 @@ impl Server {
                         "dir": { "type": "string", "description": "With a Git URL: the folder to clone into. Defaults to <clone folder>\\<repo name>." },
                         "branch": { "type": "string", "description": "With a Git URL: the branch to check out. Defaults to the remote's default branch." },
                         "name": { "type": "string", "description": "App name. Defaults to the detected name." },
-                        "start": { "type": "boolean", "default": false, "description": "Start the app after adding it." }
+                        "mode": { "type": "string", "description": "When the project's keeprun.json names commands per mode (e.g. demo, production): the mode to add the app in. Defaults to the user's mode set with `keeprun mode`. Without either, such a project is refused with the list of its modes: ask the user which one, never guess." },
+                        "start": { "type": "boolean", "default": false, "description": "Start the app after adding it. Not done when a copy of the app already runs outside Keeprun, since starting would end that copy." }
                     }
                 },
                 "annotations": { "destructiveHint": false, "openWorldHint": true },
@@ -537,7 +538,7 @@ impl Server {
                     }
                     None => self.cwd.clone(),
                 };
-                let added = match crate::detected_app(&cwd, text("name")) {
+                let added = match crate::detected_app(&cwd, text("name"), text("mode")) {
                     Ok(body) => self.client.send(Method::POST, "/apps", &body).await,
                     Err(e) => Err(e),
                 };
@@ -552,7 +553,13 @@ impl Server {
                     }
                 })?;
                 notes.push(format!("Added {} ({}).", a.spec.id, a.spec.command));
-                if args.get("start").and_then(Value::as_bool).unwrap_or(false) {
+                let start = args.get("start").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(o) = a.outside.first().filter(|_| start) {
+                    notes.push(format!(
+                        "Not started: a copy of this app already runs outside Keeprun, {} (PID {}), and starting it in Keeprun would end that copy. Ask the user before calling start_app, which ends it.",
+                        o.name, o.pid
+                    ));
+                } else if start {
                     notes.push(self.start(&a.spec.id, "start").await?);
                 } else {
                     notes.push(to_text(&detail(&a)));

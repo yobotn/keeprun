@@ -11,6 +11,11 @@ pub struct UserSettings {
     /// None: the default, `%USERPROFILE%\apps`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone_dir: Option<PathBuf>,
+    /// The mode whose commands new apps get when a project's keeprun.json names commands per
+    /// mode, e.g. "demo" on a developer's machine and "production" on a server. None: such
+    /// a project needs a mode each time it is added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Where the file lives. `KEEPRUN_USER_SETTINGS` names another file, for tests.
@@ -38,6 +43,14 @@ impl UserSettings {
         }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&p, text).map_err(|e| format!("Cannot write {}: {e}", p.display()))
+    }
+
+    /// The saved mode, if one is set.
+    pub fn mode(&self) -> Option<&str> {
+        self.mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
     }
 
     /// The folder new clones go in: the saved one, or `%USERPROFILE%\apps`.

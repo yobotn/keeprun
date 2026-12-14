@@ -569,6 +569,24 @@ pub fn system_tool(name: &str) -> std::path::PathBuf {
 
 const NO_CWD_IN_PATH: &str = "NoDefaultCurrentDirectoryInExePath";
 
+/// npm settings that make installs ride out a flaky connection: more retries, with longer
+/// waits between them, than npm's 2 retries of at most 60 seconds. Under the service the npm
+/// cache starts empty, so a first `npm ci` downloads every package and one ECONNRESET late
+/// in a long download used to fail the whole run. Only what the app's env and the agent's
+/// own environment leave unset.
+fn npm_retries(env: &BTreeMap<String, String>) -> Vec<(&'static str, &'static str)> {
+    [
+        ("npm_config_fetch_retries", "6"),
+        ("npm_config_fetch_retry_mintimeout", "20000"),
+        ("npm_config_fetch_retry_maxtimeout", "120000"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| {
+        !env.keys().any(|e| e.eq_ignore_ascii_case(k)) && std::env::var_os(k).is_none()
+    })
+    .collect()
+}
+
 pub fn spawn_in_job(
     cwd: &Path,
     command: &str,
@@ -604,6 +622,9 @@ pub fn spawn_in_job(
         {
             cmd.env("ASPNETCORE_URLS", format!("http://*:{port}"));
         }
+    }
+    for (k, v) in npm_retries(env) {
+        cmd.env(k, v);
     }
     if let Some(path) = path_with_tool_dir(command, env) {
         cmd.env("PATH", path);
@@ -723,6 +744,18 @@ mod tests {
             .unwrap();
         child.wait().await.unwrap();
         assert_eq!(out.trim(), "http://*:4567");
+    }
+
+    #[test]
+    fn npm_retries_leave_the_apps_own_settings() {
+        let none = npm_retries(&BTreeMap::new());
+        if std::env::var_os("npm_config_fetch_retries").is_none() {
+            assert!(none.contains(&("npm_config_fetch_retries", "6")));
+        }
+        let env = BTreeMap::from([("NPM_CONFIG_FETCH_RETRIES".to_string(), "1".to_string())]);
+        assert!(!npm_retries(&env)
+            .iter()
+            .any(|(k, _)| *k == "npm_config_fetch_retries"));
     }
 
     #[tokio::test]

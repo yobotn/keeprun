@@ -309,6 +309,9 @@ pub struct IssueTracker {
     head: usize,
     /// The last few lines, for context before an error.
     recent: VecDeque<String>,
+    /// The issue is from an earlier run: kept until this run prints an error of its own,
+    /// which then starts a new issue instead of counting as more of the old one.
+    carried: bool,
 }
 
 impl IssueTracker {
@@ -346,6 +349,10 @@ impl IssueTracker {
 
     fn error(&mut self, line: &str, text: String, now: u64) {
         let sig = signature(line);
+        if std::mem::take(&mut self.carried) {
+            self.issue = None;
+            self.collecting = 0;
+        }
         if let Some(i) = self
             .issue
             .as_mut()
@@ -404,6 +411,16 @@ impl IssueTracker {
         self.issue = None;
         self.collecting = 0;
         self.recent.clear();
+        self.carried = false;
+    }
+
+    /// A new run begins after an automatic restart. The last run's issue stays until this run
+    /// prints an error of its own (a new issue) or settles (the usual quiet clear), so a crash
+    /// loop keeps showing why it crashes while the next attempt starts.
+    pub fn carry_over(&mut self) {
+        self.collecting = 0;
+        self.recent.clear();
+        self.carried = self.issue.is_some();
     }
 }
 
@@ -646,6 +663,28 @@ mod tests {
         assert_eq!(i.summary, "TypeError: y is undefined");
         t.clear();
         assert!(t.current(STALE_MS + 1).is_none());
+    }
+
+    #[test]
+    fn carried_issue_shows_until_the_next_run_has_its_own() {
+        let mut t = IssueTracker::default();
+        t.feed("npm error code ECONNRESET", 1_000);
+        // Restarted: the last run's error still shows while the new run starts.
+        t.carry_over();
+        t.feed("> npm ci", 2_000);
+        let i = t.current(2_000).unwrap();
+        assert_eq!(i.summary, "npm error code ECONNRESET");
+        // An error of the new run starts a new issue instead of adding to the old one.
+        t.feed("TypeError: x is undefined", 3_000);
+        let i = t.current(3_000).unwrap();
+        assert_eq!(i.summary, "TypeError: x is undefined");
+        assert_eq!(i.count, 1);
+        assert_eq!(i.first_at, 3_000);
+        // Nothing to carry over: nothing changes.
+        let mut t = IssueTracker::default();
+        t.carry_over();
+        t.feed("TypeError: y is undefined", 1_000);
+        assert_eq!(t.current(1_000).unwrap().count, 1);
     }
 
     #[test]

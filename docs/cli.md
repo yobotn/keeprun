@@ -13,21 +13,28 @@ keeprun status [app]                   The app here: state, URL, errors, and whe
                                        database needs migrating. Elsewhere: agent,
                                        environment and data folder
 keeprun list                           Apps with status, PID, CPU, memory and ports
-keeprun detect [folder]                What Keeprun would run in a folder
+keeprun detect [folder] [--mode m]     What Keeprun would run in a folder
 
 keeprun add [name] [--cwd <folder>]    Add an app. Without a command, the best detected one.
+                                       A folder in place of the name (keeprun add .) is --cwd.
+                                       If a copy of the app already runs outside Keeprun, it
+                                       says so, and --start then leaves the app stopped.
     [-e KEY=VALUE]... [--env-file f]   Variables, and an env file read on every start. Without
     [--no-env-file]                    --env-file the folder's .env is linked, else its first
                                        .env.* file that is not a template like .env.example.
     [-t tag]... [--restart never|on-failure|always] [--no-autostart] [--start]
     [--port n|auto]                    Sets PORT. auto picks a free port on every start.
                                        Defaults to the detected port.
+    [--mode m]                         The mode, when keeprun.json names commands per mode.
+                                       Defaults to the one set with keeprun mode.
     [-- <command line>]
 keeprun add <git url> [name]           Clone the repository, then add it as above. Git uses
     [--dir <folder>] [--branch <b>]    this computer's credentials and may prompt. The clone
                                        goes to <clone folder>\<repo name> unless --dir is given.
 keeprun clone-dir [folder|default]     Show or set the clone folder (default %USERPROFILE%\apps).
                                        The desktop app's Preferences set the same folder.
+keeprun mode [name|none]               Show or set the mode new apps are added in, e.g. demo on
+                                       a developer's machine and production on a server.
 
 keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [--watch-errors false]
                   [--autostart true|false] [--tags a,b] [--port n|auto, 0 removes it]
@@ -125,6 +132,28 @@ project root, or a `"keeprun"` key in `package.json`:
 | `run` | The command that starts the app. It is offered first. The detected commands stay as alternatives. |
 | `tasks` | Task name to command. When present, these are the app's tasks instead of the detected ones. |
 | `port` | The port the app listens on. Sets PORT, unless the linked env file sets PORT: the file wins, so editing it there takes effect. |
+
+### Commands per mode
+
+The same project often runs one way on a developer's machine and another on a server. `run`, and
+any task, can name a command per mode instead of one for all:
+
+```json
+{
+  "run": { "demo": "npm run dev", "production": "start.cmd" },
+  "tasks": { "setup": "start.cmd setup", "seed": { "demo": "npm run seed" } }
+}
+```
+
+Mode names are yours: `demo`, `production`, `staging`. Keeprun takes the commands of the mode
+given with `keeprun add --mode <name>`, or else of the mode set once for your account with
+`keeprun mode <name>` (also used by the desktop app and the MCP server). A plain string is the
+command for every mode. A task with no command for the mode is left out, and `keeprun add` says
+so. When the file names several modes and none is chosen, `keeprun add` stops and lists them: it
+never picks one for you, because the wrong one can, say, point an app at its production
+database. A file that names only one mode needs no choice. `keeprun detect` shows the modes and
+the one in use. Keeprun 0.10 and older read only plain strings and report such a file as not
+valid.
 
 All fields are optional. `keeprun.json` wins over the `package.json` key, and the Add dialog says
 when both exist. A file that does not parse is reported and ignored. A command whose first word is

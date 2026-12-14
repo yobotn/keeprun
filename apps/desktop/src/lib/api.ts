@@ -46,9 +46,13 @@ export interface PortUse {
   local_only: boolean;
 }
 
-/** The port to open a running app at: its own port, or for an older agent, the first. */
+/** The port to open a running app at: its own port, or for an older agent, the first. While
+ * it is starting or compiling and the agent names no port, none: the ports open then are
+ * often a build tool's. */
 export function mainPort(app: AppView): number | null {
   if (app.state !== "running") return null;
+  const main = app.stats?.main_port ?? null;
+  if (main === null && (app.phase === "starting" || app.phase === "compiling")) return null;
   return app.stats?.main_port ?? app.stats?.ports[0] ?? null;
 }
 
@@ -361,6 +365,11 @@ export interface Detection {
   warnings: string[];
   /** The project file whose settings were used: "keeprun.json" or "package.json". */
   source: string | null;
+  /** Modes the project file names commands for, e.g. "demo" and "production". */
+  modes?: string[];
+  /** The mode whose commands were used: the one set with `keeprun mode`. None when the
+   * project file names several and no mode is set. */
+  mode?: string | null;
 }
 
 export interface EnvFile {

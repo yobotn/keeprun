@@ -79,6 +79,10 @@ enum Cmd {
     Detect {
         /// Folder. Defaults to the current folder.
         dir: Option<PathBuf>,
+        /// Mode to show the commands of, when keeprun.json names commands per mode.
+        /// Defaults to the mode set with `keeprun mode`.
+        #[arg(long)]
+        mode: Option<String>,
     },
     /// Add an app from a folder, or clone it from a Git URL first. Without a command, the
     /// project's keeprun.json or the best detected command is used.
@@ -132,6 +136,10 @@ enum Cmd {
         /// Defaults to the detected port.
         #[arg(long, value_parser = parse_port)]
         port: Option<PortArg>,
+        /// When keeprun.json names commands per mode, e.g. demo and production: the mode to
+        /// add the app in. Defaults to the mode set with `keeprun mode`.
+        #[arg(long)]
+        mode: Option<String>,
         /// Command line that starts the app.
         #[arg(last = true)]
         command: Vec<String>,
@@ -412,6 +420,17 @@ enum Cmd {
     CloneDir {
         /// New folder. "default" goes back to %USERPROFILE%\apps.
         dir: Option<String>,
+    },
+    /// Show or set the mode new apps are added in when a project's keeprun.json names
+    /// commands per mode, e.g. "run": {"demo": "npm run dev", "production": "start.cmd"}.
+    /// Shared with the desktop app and the MCP server.
+    ///
+    /// Examples:
+    ///   keeprun mode demo
+    ///   keeprun mode none
+    Mode {
+        /// Mode name. "none" removes it: such projects then need --mode each time.
+        mode: Option<String>,
     },
     /// Run a saved task of the app in the current folder, as `kr run <task>` does.
     #[command(external_subcommand)]
@@ -889,9 +908,13 @@ async fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Cmd::Detect { dir } => {
+        Cmd::Detect { dir, mode } => {
             let dir = dir.clone().map_or_else(std::env::current_dir, Ok)?;
-            let d = detect::detect(&std::path::absolute(&dir)?).map_err(anyhow::Error::msg)?;
+            let d = detect::detect_in_mode(
+                &std::path::absolute(&dir)?,
+                mode_or_saved(mode.clone()).as_deref(),
+            )
+            .map_err(anyhow::Error::msg)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&d)?);
                 return Ok(());
@@ -904,14 +927,27 @@ async fn run() -> Result<()> {
             if let Some(p) = d.port {
                 println!("Port     {p}");
             }
+            if !d.modes.is_empty() {
+                match &d.mode {
+                    Some(m) => println!("Modes    {} (using {m})", d.modes.join(", ")),
+                    None => println!("Modes    {} (none chosen)", d.modes.join(", ")),
+                }
+            }
             println!("Commands");
             for (i, s) in d.suggestions.iter().enumerate() {
                 println!(
                     "  {}{}  {}",
-                    if i == 0 { "* " } else { "  " },
+                    if i == 0 && (d.modes.is_empty() || d.mode.is_some()) {
+                        "* "
+                    } else {
+                        "  "
+                    },
                     s.label,
                     s.command
                 );
+                if let Some(m) = s.detail.as_deref().and_then(|d| d.split_once(", mode ")) {
+                    println!("      mode {}", m.1);
+                }
             }
             if !d.tasks.is_empty() {
                 println!("Tasks (saved with the app, run on demand)");
@@ -937,6 +973,22 @@ async fn run() -> Result<()> {
             guide(check.as_deref());
             return Ok(());
         }
+        Cmd::Mode { mode } => {
+            let mut user = keeprun_core::user::UserSettings::load();
+            if let Some(m) = mode {
+                let m = m.trim();
+                if m.is_empty() {
+                    bail!("Give a mode name, or none.");
+                }
+                user.mode = (!m.eq_ignore_ascii_case("none")).then(|| m.to_string());
+                user.save().map_err(anyhow::Error::msg)?;
+            }
+            match user.mode() {
+                Some(m) => println!("{m}"),
+                None => println!("none (a project whose keeprun.json names modes needs --mode)"),
+            }
+            return Ok(());
+        }
         Cmd::CloneDir { dir } => {
             let mut user = keeprun_core::user::UserSettings::load();
             if let Some(dir) = dir {
@@ -959,7 +1011,11 @@ async fn run() -> Result<()> {
 
     let c = Client::new(settings)?;
     match cli.cmd {
-        Cmd::Status { .. } | Cmd::Detect { .. } | Cmd::CloneDir { .. } | Cmd::Guide { .. } => {
+        Cmd::Status { .. }
+        | Cmd::Detect { .. }
+        | Cmd::CloneDir { .. }
+        | Cmd::Mode { .. }
+        | Cmd::Guide { .. } => {
             unreachable!()
         }
         Cmd::Task(words) => {
@@ -1019,8 +1075,17 @@ async fn run() -> Result<()> {
             no_autostart,
             start,
             port,
+            mode,
             command,
         } => {
+            // `kr add .` or `kr add ..\web`: a folder, not a name.
+            let (name, cwd) = match (name, cwd) {
+                (Some(n), None) if url_name.is_none() && looks_like_path(&n) => {
+                    (None, Some(PathBuf::from(n)))
+                }
+                (n, c) => (n, c),
+            };
+            let mode = mode_or_saved(mode);
             let url = name.clone().filter(|n| keeprun_core::git::is_url(n));
             let name = match (&url, url_name) {
                 (Some(_), n) => n,
@@ -1042,7 +1107,13 @@ async fn run() -> Result<()> {
             let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
             let mut env = BTreeMap::new();
             // Detected one-off commands (install, migrate, build) are saved as tasks, never run.
-            let detected = detect::detect(&cwd).ok();
+            let detected = detect::detect_in_mode(&cwd, mode.as_deref()).ok();
+            if let Some(d) = detected.as_ref() {
+                check_mode(d, mode.as_deref(), command.is_empty())?;
+                if let Some(m) = &d.mode {
+                    println!("Mode: {m}.");
+                }
+            }
             let detected_port = detected.as_ref().and_then(|d| d.port);
             if let Some(src) = detected.as_ref().and_then(|d| d.source.as_ref()) {
                 println!("Using the settings in {src}.");
@@ -1079,7 +1150,8 @@ async fn run() -> Result<()> {
             let (name, command) = match (name, command.is_empty()) {
                 (Some(name), false) => (name, join_command(&command)),
                 (name, _) => {
-                    let d = detect::detect(&cwd).map_err(anyhow::Error::msg)?;
+                    let d = detect::detect_in_mode(&cwd, mode.as_deref())
+                        .map_err(anyhow::Error::msg)?;
                     for w in &d.warnings {
                         eprintln!("Warning: {w}");
                     }
@@ -1133,6 +1205,20 @@ async fn run() -> Result<()> {
                     names.join(", "),
                     app.spec.id
                 );
+            }
+            if let Some(o) = app.outside.first() {
+                // Starting ends that copy. Never without the user knowing.
+                println!(
+                    "A copy of this app already runs outside Keeprun: {} (PID {}). Starting the app in Keeprun ends that copy.",
+                    o.name, o.pid
+                );
+                if start {
+                    println!(
+                        "Not started, so that copy keeps running. Stop it yourself, or run: keeprun start {}",
+                        app.spec.id
+                    );
+                    return Ok(());
+                }
             }
             if start {
                 action(&c, &app.spec.id, "start").await?;
@@ -1616,11 +1702,53 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
+/// A name given to `kr add` that is a folder: ".", "..", or anything with a path separator.
+fn looks_like_path(name: &str) -> bool {
+    let n = name.trim();
+    n == "." || n == ".." || n.contains(['\\', '/']) || (n.len() >= 2 && n.as_bytes()[1] == b':')
+}
+
+/// The mode given, or else the one saved with `kr mode`.
+pub(crate) fn mode_or_saved(mode: Option<String>) -> Option<String> {
+    mode.map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .or_else(|| {
+            keeprun_core::user::UserSettings::load()
+                .mode()
+                .map(str::to_string)
+        })
+}
+
+/// Refuse to add a project whose keeprun.json names commands per mode when no mode applies:
+/// picking one for the user is how a developer machine once ran the production launcher.
+/// A command given on the command line needs no mode for the run, only for the tasks.
+pub(crate) fn check_mode(d: &detect::Detection, mode: Option<&str>, need_run: bool) -> Result<()> {
+    if d.modes.is_empty() || d.mode.is_some() {
+        return Ok(());
+    }
+    let src = d.source.as_deref().unwrap_or(detect::PROJECT_FILE);
+    let list = d.modes.join(", ");
+    match mode {
+        Some(m) => bail!("{src} has no mode \"{m}\". Its modes: {list}."),
+        None if need_run => bail!(
+            "{src} names commands for {list}. Choose one: keeprun add --mode {first}, or set a default with keeprun mode {first}.",
+            first = d.modes[0]
+        ),
+        None => Ok(()),
+    }
+}
+
 /// An app with what was detected in `cwd`: the project file's or the best command, the
 /// default env file, the detected port when the env file sets none, and the tasks. Used by
 /// the MCP server's add_app.
-pub(crate) fn detected_app(cwd: &std::path::Path, name: Option<String>) -> Result<NewApp> {
-    let d = detect::detect(cwd).map_err(anyhow::Error::msg)?;
+pub(crate) fn detected_app(
+    cwd: &std::path::Path,
+    name: Option<String>,
+    mode: Option<String>,
+) -> Result<NewApp> {
+    let mode = mode_or_saved(mode);
+    let d = detect::detect_in_mode(cwd, mode.as_deref()).map_err(anyhow::Error::msg)?;
+    check_mode(&d, mode.as_deref(), true)?;
     let command = d
         .suggestions
         .first()
@@ -2075,6 +2203,17 @@ mod tests {
         assert!(lines[2].contains("kr restart hr-portal"));
         let none = super::ports_text(&PortsReport::default(), Some(5173), 0);
         assert_eq!(none, ["Nothing listens on port 5173, and it is not held."]);
+    }
+
+    #[test]
+    fn add_takes_a_path_as_the_folder() {
+        use super::looks_like_path;
+        for p in [".", "..", r"..\web", "./web", r"C:\apps\web", "C:"] {
+            assert!(looks_like_path(p), "{p}");
+        }
+        for n in ["web", "hr-portal", "my app"] {
+            assert!(!looks_like_path(n), "{n}");
+        }
     }
 
     #[test]
