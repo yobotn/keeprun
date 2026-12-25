@@ -196,6 +196,13 @@ enum Cmd {
         /// false. For apps whose build writes over the files they serve, such as Next.js.
         #[arg(long)]
         stop_to_build: Option<bool>,
+        /// Saved task that is the project's own update command. An update pulls, then runs it
+        /// in place of the install, build and migrate tasks. "none" goes back to those.
+        #[arg(long, value_name = "TASK")]
+        update_task: Option<String>,
+        /// The update command restarts the app itself, so Keeprun does not: true or false.
+        #[arg(long)]
+        update_self_restart: Option<bool>,
     },
     /// Show, set or remove environment variables.
     Env {
@@ -848,13 +855,31 @@ fn read_env_file(p: &PathBuf) -> Result<BTreeMap<String, String>> {
     parse_dotenv(&text).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))
 }
 
-#[tokio::main]
-async fn main() {
-    // Boxed: the future of `run` is large, and in debug builds it overflows the main
-    // thread's 1 MB stack.
-    if let Err(e) = Box::pin(run()).await {
-        eprintln!("Error: {e:#}");
-        std::process::exit(1);
+/// The future of `run` holds every command's, and grows with each option: in debug builds it
+/// overflowed the main thread's 1 MB stack on Windows. It runs on a thread with room.
+const STACK: usize = 16 * 1024 * 1024;
+
+fn main() {
+    let result = std::thread::Builder::new()
+        .name("keeprun".into())
+        .stack_size(STACK)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .context("Cannot start")?
+                .block_on(Box::pin(run()))
+        })
+        .expect("cannot start a thread")
+        .join();
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1);
+        }
+        // The panic printed its message already.
+        Err(_) => std::process::exit(101),
     }
 }
 
@@ -954,6 +979,9 @@ async fn run() -> Result<()> {
                 for t in &d.tasks {
                     println!("    {:<16}  {}", t.name, t.command);
                 }
+            }
+            if let Some(t) = &d.update_task {
+                println!("Update   {}", update_line(t, d.update_self_restart));
             }
             let default_env = d.default_env_file().map(|f| f.name.clone());
             for f in &d.env_files {
@@ -1138,6 +1166,10 @@ async fn run() -> Result<()> {
                 }
                 None => BTreeMap::new(),
             };
+            let (update_task, update_self_restart) = detected
+                .as_ref()
+                .map(|d| (d.update_task.clone(), d.update_self_restart))
+                .unwrap_or_default();
             let tasks: Vec<TaskSpec> = detected
                 .map(|d| d.tasks)
                 .unwrap_or_default()
@@ -1195,6 +1227,8 @@ async fn run() -> Result<()> {
                 tasks,
                 watch_errors: true,
                 env_file,
+                update_task,
+                update_self_restart,
             };
             let app: AppView = c.send(Method::POST, "/apps", &body).await?;
             println!("Added {} ({}).", app.spec.id, app.spec.command);
@@ -1205,6 +1239,9 @@ async fn run() -> Result<()> {
                     names.join(", "),
                     app.spec.id
                 );
+            }
+            if let Some(t) = &app.spec.update_task {
+                println!("Updates: {}", update_line(t, app.spec.update_self_restart));
             }
             if let Some(o) = app.outside.first() {
                 // Starting ends that copy. Never without the user knowing.
@@ -1243,6 +1280,8 @@ async fn run() -> Result<()> {
             before_start,
             auto_update,
             stop_to_build,
+            update_task,
+            update_self_restart,
         } => {
             let app = one(&c, &app).await?.spec.id;
             let needs_restart =
@@ -1292,6 +1331,14 @@ async fn run() -> Result<()> {
                     }
                 }),
                 stop_to_build,
+                update_task: update_task.map(|t| {
+                    if t.eq_ignore_ascii_case("none") {
+                        String::new()
+                    } else {
+                        t
+                    }
+                }),
+                update_self_restart,
                 auto_update: auto_update.map(|t| {
                     if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") {
                         String::new()
@@ -1305,6 +1352,9 @@ async fn run() -> Result<()> {
             println!("Saved {}.", v.spec.id);
             if let Some(t) = &v.spec.before_start {
                 println!("Task {t} runs before every start. The app starts only when it succeeds.");
+            }
+            if let Some(t) = &v.spec.update_task {
+                println!("Updates: {}", update_line(t, v.spec.update_self_restart));
             }
             if needs_restart && v.state.is_active() {
                 println!("Restart to apply: keeprun restart {}", v.spec.id);
@@ -1558,6 +1608,9 @@ async fn run() -> Result<()> {
             if let Some(t) = &v.spec.before_start {
                 println!("Runs before every start: {t}");
             }
+            if let Some(t) = &v.spec.update_task {
+                println!("Updates: {}", update_line(t, v.spec.update_self_restart));
+            }
             if let Some(r) = &v.task {
                 let what = r.name.as_deref().unwrap_or(&r.command);
                 let state = match (r.running, r.exit_code) {
@@ -1578,6 +1631,15 @@ async fn run() -> Result<()> {
         } => {
             let v = one(&c, &app).await?;
             let id = v.spec.id.clone();
+            // The project's own command decides these. Refused before the pull, not ignored.
+            if let Some(t) = &v.spec.update_task {
+                if no_migrate {
+                    bail!("{id} updates with its own {t} task, which decides about migrations. Run the update without --no-migrate.");
+                }
+                if no_restart && v.spec.update_self_restart {
+                    bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
+                }
+            }
             let r = keeprun_core::git::pull(&v.spec.cwd, true).map_err(|e| match e.as_str() {
                 "no-git" => anyhow::anyhow!("Git is not installed or not on PATH."),
                 _ => anyhow::anyhow!("git pull in {}: {e}", v.spec.cwd.display()),
@@ -1624,6 +1686,9 @@ async fn run() -> Result<()> {
                 done.push(step.clone());
             }
             println!("{}", update::summary(r.commits, &done));
+            if v.spec.update_self_restart && done.iter().any(|s| s.kind() == "update") {
+                println!("The update command puts the new code live itself: Keeprun did not restart {id}.");
+            }
         }
         Cmd::Run {
             words,
@@ -1768,6 +1833,7 @@ pub(crate) fn detected_app(
     }) {
         env.insert("PORT".to_string(), p.to_string());
     }
+    let (update_task, update_self_restart) = (d.update_task.clone(), d.update_self_restart);
     Ok(NewApp {
         name: name.unwrap_or_else(|| d.name.clone()),
         cwd: cwd.to_path_buf(),
@@ -1788,6 +1854,8 @@ pub(crate) fn detected_app(
             .collect(),
         watch_errors: true,
         env_file,
+        update_task,
+        update_self_restart,
     })
 }
 
@@ -2101,6 +2169,18 @@ fn agent_setup(a: &AppView, no_mcp: bool) -> Result<()> {
         println!("Could not add the MCP server. Add it yourself: claude mcp add --scope user keeprun -- keeprun mcp");
     }
     Ok(())
+}
+
+/// How an app with its own update command updates, in one line.
+fn update_line(task: &str, self_restart: bool) -> String {
+    format!(
+        "pull, then the {task} task, then {}.",
+        if self_restart {
+            "the task restarts the app itself"
+        } else {
+            "a restart"
+        }
+    )
 }
 
 /// Run one step of an update. A task step fails on a non-zero exit code.

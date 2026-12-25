@@ -259,6 +259,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "依存関係が変わりました。アプリが必要とする前にインストールしてください。",
   "git.restarted": "再起動しました。",
   "git.migrated": "マイグレーションが変わったため migrate タスクを実行しました。",
+  "git.updateRan": "プロジェクトの更新コマンドを実行しました。",
   "git.noMigrateTask": "マイグレーションが変わりました。アプリが必要とする前に適用してください。",
   "git.inSync": "同期済み",
   "git.inSyncHint": "前回の確認時点で {upstream} と同じコミットです。",
@@ -284,6 +285,7 @@ const catalog: Catalog = {
   "git.stepStop": "停止中",
   "git.stepBuild": "ビルド中",
   "git.stepMigrate": "マイグレーション中",
+  "git.stepUpdate": "更新コマンドを実行中",
   "git.stepStart": "起動中",
   "git.stepRestart": "再起動中",
   "git.blocked": "Git はプルしませんでした。プルすると、このコンピューターでこれらのファイルに加えた変更が上書きされます。",
@@ -307,6 +309,7 @@ const catalog: Catalog = {
   "notify.installed": "インストール済み",
   "notify.built": "ビルド済み",
   "notify.migrated": "マイグレーション済み",
+  "notify.updateRan": "更新コマンド完了",
   "notify.restarted": "再起動済み",
   "sidebar.behind": "プルするコミット: {count}",
 
@@ -424,6 +427,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "デスクトップアプリの実行中は、ウィンドウを閉じていても15分ごとにリモートブランチを確認します。更新では pull（fast-forward のみ）を行い、変更に必要な install、build、migrate タスクを実行して再起動します。最初の失敗で止まり、通知します。マージ、コミット、プッシュはしません。",
   "settings.stopToBuild": "更新がビルドする間アプリを停止する",
   "settings.stopToBuildHint": "ビルドが配信中のファイルを上書きするアプリ（Next.js など）向けです。実行中のアプリの横でビルドすると、ビルドが終わるまでアプリが壊れます。ビルド中はアプリを停止し、ビルドが失敗しても後で起動します。",
+  "settings.updateHow": "更新の実行方法",
+  "settings.updateHowSteps": "必要に応じてインストール、ビルド、マイグレーション",
+  "settings.updateHowTask": "プロジェクト独自のタスク: {task}",
+  "settings.updateHowHint": "更新では最初に新しいコミットを取得します。その後、Keeprun が見つけた手順か、代わりにプロジェクトのタスクを 1 つ実行します。",
+  "settings.updateSelf": "タスク自身がアプリを再起動する",
+  "settings.updateSelfHint": "実行中のアプリの横でビルドして切り替えるなど、新しいコードを自分で公開するタスク向けです。その後 Keeprun はアプリを再起動しません。",
   "settings.tags": "タグ",
   "settings.tagsPlaceholder": "経理, 社内",
   "settings.tagsHint": "コンマ区切りで入力します。アプリは最初のタグでグループ化されます。",
@@ -435,7 +444,10 @@ const catalog: Catalog = {
 
   // アプリの追加ダイアログ
   "add.title": "アプリを追加",
-  "add.source": "フォルダーまたは Git URL",
+  "add.fromFolder": "このコンピューターのフォルダー",
+  "add.fromGit": "Git リポジトリ",
+  "add.folder": "フォルダー",
+  "add.repoUrl": "リポジトリの URL",
   "add.cloneTo": "クローン先",
   "add.branch": "ブランチ",
   "add.branchDefault": "既定のブランチ",
@@ -462,7 +474,8 @@ const catalog: Catalog = {
   "add.envTemplate": "テンプレート",
   "add.envHint": "アプリの起動のたびに読み込まれます。ファイルを編集したら、再起動して反映してください。",
   "add.startNow": "今すぐ開始",
-  "add.chooseSource": "フォルダーを選択するか、Git URL を貼り付けてください。",
+  "add.updateCommand": "更新ではプロジェクト独自のタスクを実行します: {task}。",
+  "add.chooseFolder": "アプリのあるフォルダーを選択してください。",
   "add.saveAndStart": "保存して開始",
 
   // エージェント ダイアログ

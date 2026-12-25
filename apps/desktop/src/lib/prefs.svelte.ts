@@ -70,6 +70,7 @@ export function syncGitWatch() {
       install: t("notify.installed"),
       build: t("notify.built"),
       migrate: t("notify.migrated"),
+      update: t("notify.updateRan"),
       restart: t("notify.restarted"),
       up_to_date: t("git.upToDate"),
     },

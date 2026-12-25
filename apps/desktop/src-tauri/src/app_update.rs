@@ -1,6 +1,6 @@
 //! Bringing an app to the newest code from the desktop: the Update button, and the schedule
 //! an app opts into. The pull runs here, as the signed-in user with their Git credentials;
-//! the install, build and migrate tasks and the restart run in the agent, so they show in the
+//! the install, build and migrate tasks (or the project's own update command) and the restart run in the agent, so they show in the
 //! app's task log. The chain stops at the first step that fails, and the app keeps running on
 //! what it has. Progress goes to the UI as `app-update` events.
 
@@ -18,7 +18,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 pub struct Progress {
     pub id: String,
     pub running: bool,
-    /// The step running now: "pull", "install", "build", "migrate" or "restart".
+    /// The step running now: "pull", "install", "build", "migrate", "update" or
+    /// "restart".
     pub step: Option<String>,
     /// Unix time in milliseconds.
     pub started_at: u64,
@@ -27,7 +28,7 @@ pub struct Progress {
     pub automatic: bool,
     /// New commits the pull brought.
     pub commits: u32,
-    /// Steps that ran: "install", "build", "migrate", "restart".
+    /// Steps that ran: "install", "build", "migrate", "update", "restart".
     pub done: Vec<String>,
     /// Changes no task of the app takes care of.
     pub notes: Vec<Note>,
@@ -253,6 +254,7 @@ pub fn summary(p: &Progress, words: &HashMap<String, String>) -> String {
                 "install" => Step::Install(String::new()),
                 "build" => Step::Build(String::new()),
                 "migrate" => Step::Migrate(String::new()),
+                "update" => Step::Update(String::new()),
                 _ => Step::Restart,
             })
             .collect();

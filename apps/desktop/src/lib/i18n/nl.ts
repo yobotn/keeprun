@@ -260,6 +260,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "Afhankelijkheden gewijzigd. Installeer ze voordat de app ze nodig heeft.",
   "git.restarted": "Herstart.",
   "git.migrated": "Migraties gewijzigd, de migrate-taak is gedraaid.",
+  "git.updateRan": "De updateopdracht van het project is gedraaid.",
   "git.noMigrateTask": "Migraties gewijzigd. Pas ze toe voordat de app ze nodig heeft.",
   "git.inSync": "Gesynchroniseerd",
   "git.inSyncHint": "Zelfde commit als {upstream} bij de laatste controle.",
@@ -285,6 +286,7 @@ const catalog: Catalog = {
   "git.stepStop": "Stoppen",
   "git.stepBuild": "Bouwen",
   "git.stepMigrate": "Migreren",
+  "git.stepUpdate": "Updateopdracht draait",
   "git.stepStart": "Starten",
   "git.stepRestart": "Herstarten",
   "git.blocked": "Git heeft niet gepulld: de pull zou wijzigingen in deze bestanden op deze computer overschrijven.",
@@ -308,6 +310,7 @@ const catalog: Catalog = {
   "notify.installed": "geïnstalleerd",
   "notify.built": "gebouwd",
   "notify.migrated": "gemigreerd",
+  "notify.updateRan": "updateopdracht klaar",
   "notify.restarted": "herstart",
   "sidebar.behind": "Commits om te pullen: {count}",
 
@@ -426,6 +429,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "Controleert de remote branch elke 15 minuten zolang de desktop-app draait, ook met het venster gesloten. Een update doet een pull (alleen fast-forward), voert de taken install, build en migrate uit die de wijziging nodig heeft, en herstart. Stopt bij de eerste fout en meldt dat. Nooit mergen, committen of pushen.",
   "settings.stopToBuild": "App stoppen terwijl een update hem bouwt",
   "settings.stopToBuildHint": "Voor apps waarvan de build de bestanden overschrijft die ze serveren, zoals Next.js: bouwen naast de draaiende app breekt hem tot de build klaar is. De app staat stil tijdens de build en start daarna weer, ook als de build mislukt.",
+  "settings.updateHow": "Hoe een update verloopt",
+  "settings.updateHowSteps": "Installeren, bouwen en migreren waar nodig",
+  "settings.updateHowTask": "Eigen taak van het project: {task}",
+  "settings.updateHowHint": "Een update haalt eerst de nieuwe commits op. Daarna draaien de stappen die Keeprun vindt, of in plaats daarvan één taak van het project.",
+  "settings.updateSelf": "De taak herstart de app zelf",
+  "settings.updateSelfHint": "Voor een taak die de nieuwe code zelf live zet, bijvoorbeeld door naast de draaiende app te bouwen en dan te wisselen. Keeprun herstart de app daarna niet.",
   "settings.tags": "Tags",
   "settings.tagsPlaceholder": "financiën, intern",
   "settings.tagsHint": "Gescheiden door komma's. Apps worden gegroepeerd op hun eerste tag.",
@@ -437,7 +446,10 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "App toevoegen",
-  "add.source": "Map of Git-URL",
+  "add.fromFolder": "Map op deze computer",
+  "add.fromGit": "Git-repository",
+  "add.folder": "Map",
+  "add.repoUrl": "Repository-URL",
   "add.cloneTo": "Klonen naar",
   "add.branch": "Branch",
   "add.branchDefault": "Standaardbranch",
@@ -466,7 +478,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Sjabloon",
   "add.envHint": "Wordt bij elke start van de app gelezen. Bewerk het bestand en start opnieuw om toe te passen.",
   "add.startNow": "Nu starten",
-  "add.chooseSource": "Kies een map of plak een Git-URL.",
+  "add.updateCommand": "Updates draaien de eigen taak van het project: {task}.",
+  "add.chooseFolder": "Kies de map waarin de app staat.",
   "add.saveAndStart": "Opslaan en starten",
 
   // Agent dialog

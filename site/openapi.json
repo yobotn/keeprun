@@ -337,6 +337,8 @@
           "max_restarts": { "type": "integer", "minimum": 0, "default": 5, "description": "Restarts in a row before the app is marked failed. 0 means no limit." },
           "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
           "watch_errors": { "type": "boolean", "default": true, "description": "Watch the output for errors while the app runs, and report them as issue." },
+          "update_task": { "type": ["string", "null"], "description": "Saved task that is the project's own update command. An update pulls, then runs it in place of the install, build and migrate tasks.", "examples": ["update"] },
+          "update_self_restart": { "type": "boolean", "default": false, "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." },
           "env_file": { "type": ["string", "null"], "description": "Env file the agent reads on every start, such as .env.local. Relative to cwd, or absolute. Variables in env override it.", "examples": [".env.local"] }
         }
       },
@@ -361,7 +363,9 @@
           "health_restart": { "type": "boolean", "description": "Restart the app when the health check fails 3 times in a row." },
           "before_start": { "type": "string", "description": "Saved task to run before every start, restart and agent start, e.g. migrate. The app starts only when it succeeds. Not run on restarts after a crash. An empty string turns it off." },
           "auto_update": { "type": "string", "description": "Update the app on new commits without being asked: now, or a time of day such as 03:00. The desktop app does it, as the signed-in user. An empty string turns it off.", "examples": ["now", "03:00"] },
-          "stop_to_build": { "type": "boolean", "description": "Stop the app while an update builds it, and start it again afterwards. For apps whose build writes over the files they serve, such as Next.js." }
+          "stop_to_build": { "type": "boolean", "description": "Stop the app while an update builds it, and start it again afterwards. For apps whose build writes over the files they serve, such as Next.js." },
+          "update_task": { "type": "string", "description": "Saved task that is the project's own update command. An update pulls, then runs it in place of the install, build and migrate tasks. An empty string turns it off.", "examples": ["update"] },
+          "update_self_restart": { "type": "boolean", "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." }
         }
       },
       "RunTask": {
@@ -439,6 +443,8 @@
           "before_start": { "type": "string", "description": "Saved task run before every start. Absent when there is none." },
           "auto_update": { "type": "string", "description": "now, or a time of day such as 03:00. Absent when automatic updates are off." },
           "stop_to_build": { "type": "boolean" },
+          "update_task": { "type": "string", "description": "Saved task an update runs in place of install, build and migrate. Absent when there is none." },
+          "update_self_restart": { "type": "boolean" },
           "restart": { "$ref": "#/components/schemas/RestartPolicy" },
           "max_restarts": { "type": "integer" },
           "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },

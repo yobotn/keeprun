@@ -277,6 +277,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "Les dépendances ont changé. Installez-les avant que l'app en ait besoin.",
   "git.restarted": "Redémarrée.",
   "git.migrated": "Les migrations ont changé, la tâche de migration a tourné.",
+  "git.updateRan": "La commande de mise à jour du projet a tourné.",
   "git.noMigrateTask": "Les migrations ont changé. Appliquez-les avant que l'app en ait besoin.",
   "git.inSync": "Synchronisé",
   "git.inSyncHint": "Même commit que {upstream} lors de la dernière vérification.",
@@ -302,6 +303,7 @@ const catalog: Catalog = {
   "git.stepStop": "Arrêt",
   "git.stepBuild": "Build en cours",
   "git.stepMigrate": "Migration",
+  "git.stepUpdate": "Commande de mise à jour en cours",
   "git.stepStart": "Démarrage",
   "git.stepRestart": "Redémarrage",
   "git.blocked": "Git n'a pas fait le pull : il écraserait des modifications faites à ces fichiers sur cet ordinateur.",
@@ -325,6 +327,7 @@ const catalog: Catalog = {
   "notify.installed": "installée",
   "notify.built": "construite",
   "notify.migrated": "migrée",
+  "notify.updateRan": "commande de mise à jour terminée",
   "notify.restarted": "redémarrée",
   "sidebar.behind": "Commits à récupérer : {count}",
 
@@ -445,6 +448,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "Vérifie la branche distante toutes les 15 minutes tant que l'app de bureau tourne, fenêtre fermée comprise. Une mise à jour fait un pull (avance rapide seulement), lance les tâches install, build et migrate dont le changement a besoin, et redémarre. Elle s'arrête au premier échec et vous prévient. Jamais de merge, de commit ni de push.",
   "settings.stopToBuild": "Arrêter l'app pendant qu'une mise à jour la construit",
   "settings.stopToBuildHint": "Pour les apps dont le build écrase les fichiers qu'elles servent, comme Next.js : construire à côté de l'app en marche la casse jusqu'à la fin du build. L'app est arrêtée pendant le build et redémarre ensuite, même si le build échoue.",
+  "settings.updateHow": "Déroulement d'une mise à jour",
+  "settings.updateHowSteps": "Installer, construire et migrer selon les besoins",
+  "settings.updateHowTask": "Tâche propre au projet : {task}",
+  "settings.updateHowHint": "Une mise à jour récupère d'abord les nouveaux commits. Elle lance ensuite les étapes que Keeprun trouve, ou une tâche du projet à leur place.",
+  "settings.updateSelf": "La tâche redémarre l'app elle-même",
+  "settings.updateSelfHint": "Pour une tâche qui met elle-même le nouveau code en service, par exemple en construisant à côté de l'app en marche puis en basculant. Keeprun ne redémarre alors pas l'app.",
   "settings.tags": "Étiquettes",
   "settings.tagsPlaceholder": "finance, interne",
   "settings.tagsHint": "Séparées par des virgules. Les applications sont regroupées selon leur première étiquette.",
@@ -458,7 +467,10 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "Ajouter une application",
-  "add.source": "Dossier ou URL Git",
+  "add.fromFolder": "Dossier sur cet ordinateur",
+  "add.fromGit": "Dépôt Git",
+  "add.folder": "Dossier",
+  "add.repoUrl": "URL du dépôt",
   "add.cloneTo": "Cloner dans",
   "add.branch": "Branche",
   "add.branchDefault": "Branche par défaut",
@@ -490,7 +502,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Modèle",
   "add.envHint": "Lu à chaque démarrage de l’app. Modifiez le fichier, puis redémarrez pour appliquer.",
   "add.startNow": "Démarrer maintenant",
-  "add.chooseSource": "Choisissez un dossier ou collez une URL Git.",
+  "add.updateCommand": "Les mises à jour lancent la tâche propre au projet : {task}.",
+  "add.chooseFolder": "Choisissez le dossier où se trouve l'application.",
   "add.saveAndStart": "Enregistrer et démarrer",
 
   // Agent dialog

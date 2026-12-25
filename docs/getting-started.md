@@ -26,9 +26,10 @@ For silent installs, see [deployment.md](deployment.md).
 ## Add your first app
 
 1. Open Keeprun and click **Add app** (Ctrl+N).
-2. Pick the app folder, or paste a Git URL (https or `git@`). For a URL, Keeprun shows where it
-   will clone to (`<clone folder>\<repo name>`, the clone folder is set in Preferences) and an
-   optional branch, clones with this computer's Git credentials, and then detects the clone. A
+2. Choose where the app comes from. **Folder on this computer**: pick the app folder. **Git
+   repository**: paste the repository URL (https or `git@`). Keeprun shows where it will clone to
+   (`<clone folder>\<repo name>`, the clone folder is set in Preferences) and an optional
+   branch, clones with this computer's Git credentials, and then detects the clone. A
    project with a `keeprun.json` (see [Project settings file](cli.md#project-settings-file)) gets
    its own run command, tasks and port. Otherwise Keeprun detects the stack:
    - **Node.js**: scripts from `package.json`, package manager from the lock file (npm, pnpm,
@@ -98,6 +99,10 @@ work when the service runs as LocalSystem, which does not see per-user tools on 
   Overview tab says the build is behind the code and offers **Build and restart**. To update an
   app without clicking, set **Automatic updates** in its Settings: as soon as new commits are
   found, or every day at a set time. See [Updates](cli.md#updates).
+- A project with its own way to update names its command in `keeprun.json`, or you pick one of its
+  tasks under **How an update runs** in Settings. Keeprun then watches for new commits, pulls and
+  runs that command, in place of its own steps. See
+  [Your own update command](cli.md#your-own-update-command).
 - The status says In sync, Needs pull, Needs push, Diverged, Merged into main, or Remote branch
   deleted (common after a pull request merges and GitHub deletes the branch). Keeprun never
   acts on your repository by itself: reading the status writes nothing, and it fetches only

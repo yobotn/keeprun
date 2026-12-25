@@ -258,6 +258,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "종속성이 바뀌었습니다. 앱에 필요하기 전에 설치하세요.",
   "git.restarted": "재시작했습니다.",
   "git.migrated": "마이그레이션이 바뀌어 migrate 작업을 실행했습니다.",
+  "git.updateRan": "프로젝트의 업데이트 명령을 실행했습니다.",
   "git.noMigrateTask": "마이그레이션이 바뀌었습니다. 앱에 필요해지기 전에 적용하세요.",
   "git.inSync": "동기화됨",
   "git.inSyncHint": "마지막 확인 시 {upstream}와 같은 커밋입니다.",
@@ -283,6 +284,7 @@ const catalog: Catalog = {
   "git.stepStop": "중지 중",
   "git.stepBuild": "빌드 중",
   "git.stepMigrate": "마이그레이션 중",
+  "git.stepUpdate": "업데이트 명령 실행 중",
   "git.stepStart": "시작 중",
   "git.stepRestart": "다시 시작 중",
   "git.blocked": "Git이 풀하지 않았습니다. 풀하면 이 컴퓨터에서 이 파일들에 한 변경이 덮어써집니다.",
@@ -306,6 +308,7 @@ const catalog: Catalog = {
   "notify.installed": "설치됨",
   "notify.built": "빌드됨",
   "notify.migrated": "마이그레이션됨",
+  "notify.updateRan": "업데이트 명령 완료",
   "notify.restarted": "다시 시작됨",
   "sidebar.behind": "풀할 커밋: {count}",
 
@@ -423,6 +426,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "데스크톱 앱이 실행 중인 동안 창이 닫혀 있어도 15분마다 원격 브랜치를 확인합니다. 업데이트는 pull(fast-forward만)을 하고, 변경에 필요한 install, build, migrate 작업을 실행한 뒤 다시 시작합니다. 첫 실패에서 멈추고 알려 줍니다. 병합, 커밋, 푸시는 하지 않습니다.",
   "settings.stopToBuild": "업데이트가 빌드하는 동안 앱 중지",
   "settings.stopToBuildHint": "빌드가 제공 중인 파일을 덮어쓰는 앱(예: Next.js)용입니다. 실행 중인 앱 옆에서 빌드하면 빌드가 끝날 때까지 앱이 깨집니다. 빌드 동안 앱을 중지하고, 빌드가 실패해도 이후 다시 시작합니다.",
+  "settings.updateHow": "업데이트 실행 방법",
+  "settings.updateHowSteps": "필요에 따라 설치, 빌드, 마이그레이션",
+  "settings.updateHowTask": "프로젝트 자체 작업: {task}",
+  "settings.updateHowHint": "업데이트는 먼저 새 커밋을 가져옵니다. 그런 다음 Keeprun이 찾은 단계를 실행하거나, 그 대신 프로젝트의 작업 하나를 실행합니다.",
+  "settings.updateSelf": "작업이 앱을 직접 다시 시작함",
+  "settings.updateSelfHint": "실행 중인 앱 옆에서 빌드한 뒤 교체하는 것처럼 새 코드를 직접 적용하는 작업용입니다. 이후 Keeprun은 앱을 다시 시작하지 않습니다.",
   "settings.tags": "태그",
   "settings.tagsPlaceholder": "재무, 내부",
   "settings.tagsHint": "쉼표로 구분합니다. 앱은 첫 번째 태그별로 그룹화됩니다.",
@@ -434,7 +443,10 @@ const catalog: Catalog = {
 
   // 앱 추가 대화 상자
   "add.title": "앱 추가",
-  "add.source": "폴더 또는 Git URL",
+  "add.fromFolder": "이 컴퓨터의 폴더",
+  "add.fromGit": "Git 저장소",
+  "add.folder": "폴더",
+  "add.repoUrl": "저장소 URL",
   "add.cloneTo": "복제 위치",
   "add.branch": "브랜치",
   "add.branchDefault": "기본 브랜치",
@@ -461,7 +473,8 @@ const catalog: Catalog = {
   "add.envTemplate": "템플릿",
   "add.envHint": "앱이 시작될 때마다 읽습니다. 파일을 수정한 뒤 다시 시작하면 적용됩니다.",
   "add.startNow": "지금 시작",
-  "add.chooseSource": "폴더를 선택하거나 Git URL을 붙여 넣으세요.",
+  "add.updateCommand": "업데이트는 프로젝트 자체 작업을 실행합니다: {task}.",
+  "add.chooseFolder": "앱이 있는 폴더를 선택하세요.",
   "add.saveAndStart": "저장 후 시작",
 
   // 에이전트 대화 상자

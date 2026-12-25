@@ -224,8 +224,9 @@
       migrationError = (e as Error).message;
     }
   }
-  // The code moved on since the last build: run the build task, and the agent restarts the
-  // app when it succeeds.
+  // The code moved on since the last build: run the build task, or the project's own update
+  // command, and the agent restarts the app when it succeeds, unless that command does.
+  const ownUpdate = $derived(!!app.update_task && app.update_task === app.build?.task);
   let buildFor = $state({ id: "", since: 0, task: "" });
   let buildError = $state("");
   const buildRun = $derived(buildFor.id === app.id && app.task && app.task.started_at >= buildFor.since ? app.task : null);
@@ -235,7 +236,7 @@
     buildError = "";
     buildFor = { id: app.id, since: Date.now() - 1000, task };
     try {
-      await api.runTask(app.id, { name: task, restart: true });
+      await api.runTask(app.id, { name: task, restart: !(ownUpdate && app.update_self_restart) });
     } catch (e) {
       buildFor = { id: "", since: 0, task: "" };
       buildError = (e as Error).message;
@@ -285,6 +286,7 @@
     stop: "git.stepStop",
     build: "git.stepBuild",
     migrate: "git.stepMigrate",
+    update: "git.stepUpdate",
     start: "git.stepStart",
     restart: "git.stepRestart",
   };
@@ -379,8 +381,8 @@
         {#if buildError}<p class="selectable mt-2 text-xs text-danger" role="alert">{buildError}</p>{/if}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1.5">
-        <button class="btn btn-primary" onclick={() => build(b.task)} title={t("overview.buildRunHint", { task: b.task })}>
-          {t("overview.buildRun")}
+        <button class="btn btn-primary" onclick={() => build(b.task)} title={ownUpdate ? t("add.updateCommand", { task: b.task }) : t("overview.buildRunHint", { task: b.task })}>
+          {t(ownUpdate ? "git.updateRestart" : "overview.buildRun")}
         </button>
         <button class="text-xs hover:underline" onclick={dismissBuild} title={t("overview.buildDismissHint")}>{t("overview.dismiss")}</button>
       </div>

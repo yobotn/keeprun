@@ -268,6 +268,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "As dependências mudaram. Instale-as antes que o app precise delas.",
   "git.restarted": "Reiniciado.",
   "git.migrated": "As migrações mudaram, a tarefa de migração rodou.",
+  "git.updateRan": "O comando de atualização do projeto rodou.",
   "git.noMigrateTask": "As migrações mudaram. Aplique-as antes que o app precise delas.",
   "git.inSync": "Sincronizado",
   "git.inSyncHint": "Mesmo commit que {upstream} na última verificação.",
@@ -293,6 +294,7 @@ const catalog: Catalog = {
   "git.stepStop": "Parando",
   "git.stepBuild": "Compilando",
   "git.stepMigrate": "Migrando",
+  "git.stepUpdate": "Executando o comando de atualização",
   "git.stepStart": "Iniciando",
   "git.stepRestart": "Reiniciando",
   "git.blocked": "O Git não fez o pull: ele sobrescreveria alterações feitas nestes arquivos neste computador.",
@@ -316,6 +318,7 @@ const catalog: Catalog = {
   "notify.installed": "instalado",
   "notify.built": "compilado",
   "notify.migrated": "migrado",
+  "notify.updateRan": "comando de atualização concluído",
   "notify.restarted": "reiniciado",
   "sidebar.behind": "Commits para puxar: {count}",
 
@@ -437,6 +440,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "Verifica a branch remota a cada 15 minutos enquanto o app desktop estiver aberto, mesmo com a janela fechada. Uma atualização faz pull (só fast-forward), executa as tarefas install, build e migrate que a mudança precisa, e reinicia. Para na primeira falha e avisa você. Nunca faz merge, commit nem push.",
   "settings.stopToBuild": "Parar o app enquanto uma atualização o compila",
   "settings.stopToBuildHint": "Para apps cujo build sobrescreve os arquivos que servem, como Next.js: compilar ao lado do app em execução o quebra até o build terminar. O app fica parado durante o build e inicia depois, mesmo se o build falhar.",
+  "settings.updateHow": "Como uma atualização roda",
+  "settings.updateHowSteps": "Instalar, compilar e migrar conforme necessário",
+  "settings.updateHowTask": "Tarefa do próprio projeto: {task}",
+  "settings.updateHowHint": "Uma atualização baixa primeiro os novos commits. Depois roda as etapas que o Keeprun encontra, ou uma tarefa do projeto no lugar delas.",
+  "settings.updateSelf": "A tarefa reinicia o app sozinha",
+  "settings.updateSelfHint": "Para uma tarefa que coloca o novo código no ar sozinha, por exemplo compilando ao lado do app em execução e depois trocando. O Keeprun não reinicia o app em seguida.",
   "settings.tags": "Marcas",
   "settings.tagsPlaceholder": "financeiro, interno",
   "settings.tagsHint": "Separadas por vírgula. Os aplicativos são agrupados pela primeira marca.",
@@ -448,7 +457,10 @@ const catalog: Catalog = {
 
   // Caixa de diálogo Adicionar aplicativo
   "add.title": "Adicionar aplicativo",
-  "add.source": "Pasta ou URL do Git",
+  "add.fromFolder": "Pasta neste computador",
+  "add.fromGit": "Repositório Git",
+  "add.folder": "Pasta",
+  "add.repoUrl": "URL do repositório",
   "add.cloneTo": "Clonar em",
   "add.branch": "Branch",
   "add.branchDefault": "Branch padrão",
@@ -479,7 +491,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Modelo",
   "add.envHint": "Lido sempre que o app inicia. Edite o arquivo e reinicie para aplicar.",
   "add.startNow": "Iniciar agora",
-  "add.chooseSource": "Escolha uma pasta ou cole uma URL do Git.",
+  "add.updateCommand": "As atualizações rodam a tarefa do próprio projeto: {task}.",
+  "add.chooseFolder": "Escolha a pasta onde está o aplicativo.",
   "add.saveAndStart": "Salvar e iniciar",
 
   // Caixa de diálogo Agente

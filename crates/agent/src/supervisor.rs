@@ -19,7 +19,7 @@ use keeprun_core::model::{
 };
 use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
-use keeprun_core::{build, migrate, ports};
+use keeprun_core::{build, migrate, ports, update};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -784,7 +784,19 @@ impl Supervisor {
             before_start: None,
             auto_update: None,
             stop_to_build: false,
+            update_task: new
+                .update_task
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
+            update_self_restart: new.update_self_restart,
         };
+        if let Some(task) = &spec.update_task {
+            if !spec.tasks.iter().any(|t| &t.name == task) {
+                return Err(SupError::BadRequest(format!(
+                    "The app has no task named \"{task}\" to update it with."
+                )));
+            }
+        }
         {
             let mut apps = self.apps.write().unwrap();
             Self::port_taken(&apps, &id, &Self::spec_env(&spec))?;
@@ -900,6 +912,26 @@ impl Supervisor {
         }
         if let Some(v) = u.stop_to_build {
             spec.stop_to_build = v;
+        }
+        if let Some(v) = u.update_task {
+            let v = v.trim();
+            spec.update_task = (!v.is_empty()).then(|| v.to_string());
+        }
+        if let Some(v) = u.update_self_restart {
+            spec.update_self_restart = v;
+        }
+        if let Some(task) = &spec.update_task {
+            if !spec.tasks.iter().any(|t| &t.name == task) {
+                return Err(SupError::BadRequest(
+                    if before.update_task.as_ref() == Some(task) {
+                        format!(
+                            "Task \"{task}\" is how this app updates, so it cannot be removed. Turn that off first: keeprun set {id} --update-task none"
+                        )
+                    } else {
+                        format!("App \"{id}\" has no task named \"{task}\" to update it with.")
+                    },
+                ));
+            }
         }
         if let Some(task) = &spec.before_start {
             if !spec.tasks.iter().any(|t| &t.name == task) {
@@ -1703,8 +1735,14 @@ impl Supervisor {
             if migrate::task(&spec.tasks).is_some_and(|t| Some(&t.name) == name.as_ref()) {
                 sup.accept_migrations(&m2);
             }
-            if build::task(&spec.tasks).is_some_and(|t| Some(&t.name) == name.as_ref()) {
+            let is = |t: Option<&TaskSpec>| t.is_some_and(|t| Some(&t.name) == name.as_ref());
+            if is(update::code_task(&spec)) {
                 sup.accept_build(&m2);
+            }
+            // With no migrate task, applying migrations is the update command's work. With one,
+            // only that task says they are applied.
+            if is(update::update_task(&spec)) && migrate::task(&spec.tasks).is_none() {
+                sup.accept_migrations(&m2);
             }
             if restart {
                 let state = m2.state();
@@ -1931,14 +1969,11 @@ impl Supervisor {
 
     /// Compare the checked-out commit with the one the last build came from. The first look
     /// only records the commit: Keeprun cannot know what was built before it. Nothing is
-    /// known without a build task, outside a Git repository, or for a development server.
+    /// known without a build task or update command, outside a Git repository, or for a development server.
     fn check_build(&self, m: &Managed) {
         let (id, cwd, task) = {
             let spec = m.spec.read().unwrap();
-            // A development server builds as it runs: its build is never behind.
-            let task = (!build::dev_server(&spec.cwd, &spec.command))
-                .then(|| build::task(&spec.tasks).map(|t| t.name.clone()))
-                .flatten();
+            let task = update::code_task(&spec).map(|t| t.name.clone());
             (spec.id.clone(), spec.cwd.clone(), task)
         };
         let status = task.and_then(|task| {
@@ -2444,6 +2479,18 @@ fn describe_changes(a: &AppSpec, b: &AppSpec) -> String {
             if b.stop_to_build { "on" } else { "off" }
         ));
     }
+    if a.update_task != b.update_task {
+        parts.push(match &b.update_task {
+            Some(t) => format!("update command to the {t} task"),
+            None => "update command off".into(),
+        });
+    }
+    if a.update_self_restart != b.update_self_restart {
+        parts.push(format!(
+            "update command restarts the app itself to {}",
+            if b.update_self_restart { "on" } else { "off" }
+        ));
+    }
     if a.auto_update != b.auto_update {
         parts.push(match b.auto_update.as_deref() {
             Some("now") => "automatic update to as soon as new commits are found".into(),
@@ -2555,6 +2602,8 @@ mod tests {
             }],
             watch_errors: true,
             env_file: None,
+            update_task: None,
+            update_self_restart: false,
         })
         .unwrap()
         .spec
@@ -3288,6 +3337,39 @@ mod tests {
         s.check_build(&s.get(&id).unwrap());
         assert!(s.view(&id).unwrap().build.unwrap().stale);
         assert!(!s.dismiss_build(&id).unwrap().build.unwrap().stale);
+
+        // The project's own update command says whether the app is behind, not the build task.
+        s.update(
+            &id,
+            UpdateApp {
+                update_task: Some("update".into()),
+                ..tasks(&[("build", "echo built"), ("update", "echo updated")])
+            },
+        )
+        .unwrap();
+        commit('d');
+        s.check_build(&s.get(&id).unwrap());
+        let b = s.view(&id).unwrap().build.unwrap();
+        assert_eq!((b.task.as_str(), b.stale), ("update", true));
+        let run = |name: &str| RunTask {
+            name: Some(name.into()),
+            command: None,
+            restart: false,
+        };
+        s.run_task(&id, run("update")).unwrap();
+        assert_eq!(wait_task(&s, &id, 10).await.exit_code, Some(0));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!s.view(&id).unwrap().build.unwrap().stale);
+
+        // It must exist, and cannot be removed while updates use it.
+        assert!(s.update(&id, tasks(&[("build", "echo built")])).is_err());
+        let set = |t: &str| UpdateApp {
+            update_task: Some(t.into()),
+            ..Default::default()
+        };
+        assert!(s.update(&id, set("nope")).is_err());
+        assert!(s.update(&id, set("")).unwrap().spec.update_task.is_none());
+        s.update(&id, tasks(&[("build", "echo built")])).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

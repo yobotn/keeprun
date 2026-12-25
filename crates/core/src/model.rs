@@ -104,6 +104,14 @@ pub struct AppSpec {
     /// them would break the running app for the length of the build.
     #[serde(default)]
     pub stop_to_build: bool,
+    /// The project's own update command, as a saved task. An update runs it after the pull,
+    /// in place of the install, build and migrate tasks. None: Keeprun picks those steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_task: Option<String>,
+    /// `update_task` puts the new code live itself, e.g. by swapping builds: Keeprun does not
+    /// restart the app after it.
+    #[serde(default)]
+    pub update_self_restart: bool,
 }
 
 /// Whether an `auto_update` value is "now" or a time of day "HH:MM".
@@ -172,6 +180,11 @@ pub struct NewApp {
     pub watch_errors: bool,
     #[serde(default)]
     pub env_file: Option<String>,
+    /// Saved task an update runs in place of install, build and migrate.
+    #[serde(default)]
+    pub update_task: Option<String>,
+    #[serde(default)]
+    pub update_self_restart: bool,
 }
 
 /// Body of `PATCH /apps/{id}`. Missing fields keep their value.
@@ -199,6 +212,10 @@ pub struct UpdateApp {
     /// "now", a time of day "HH:MM", or an empty string to turn automatic updates off.
     pub auto_update: Option<String>,
     pub stop_to_build: Option<bool>,
+    /// Saved task an update runs in place of install, build and migrate. An empty string goes
+    /// back to those.
+    pub update_task: Option<String>,
+    pub update_self_restart: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -34,6 +34,8 @@
       auto_mode: !a.auto_update ? "off" : a.auto_update === "now" ? "now" : "at",
       auto_time: a.auto_update && a.auto_update !== "now" ? a.auto_update : "03:00",
       stop_to_build: a.stop_to_build ?? false,
+      update_task: a.update_task ?? "",
+      update_self_restart: a.update_self_restart ?? false,
       tags: a.tags.join(", "),
       port: a.env.PORT ?? "",
     };
@@ -96,6 +98,8 @@
         before_start: form.before_start,
         auto_update: form.auto_mode === "off" ? "" : form.auto_mode === "now" ? "now" : form.auto_time,
         stop_to_build: form.stop_to_build,
+        update_task: form.update_task,
+        update_self_restart: form.update_task !== "" && form.update_self_restart,
         tags: splitTags(form.tags),
       });
       form = fresh(v);
@@ -265,6 +269,27 @@
           {/if}
         </div>
         <p class="hint">{t("settings.autoUpdateHint")}</p>
+        {#if app.tasks.length}
+          <div class="mt-3">
+            <label class="label" for="s-update">{t("settings.updateHow")}</label>
+            <select id="s-update" class="input w-72" bind:value={form.update_task}>
+              <option value="">{t("settings.updateHowSteps")}</option>
+              {#each app.tasks as task (task.name)}
+                <option value={task.name}>{t("settings.updateHowTask", { task: task.name })}</option>
+              {/each}
+            </select>
+            <p class="hint">{t("settings.updateHowHint")}</p>
+          </div>
+          {#if form.update_task}
+            <label class="mt-2 flex items-start gap-3">
+              <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.update_self_restart} />
+              <span>
+                <span class="text-[13px] font-medium">{t("settings.updateSelf")}</span>
+                <span class="hint block">{t("settings.updateSelfHint")}</span>
+              </span>
+            </label>
+          {/if}
+        {/if}
         <label class="mt-2 flex items-start gap-3">
           <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.stop_to_build} />
           <span>

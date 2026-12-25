@@ -259,6 +259,7 @@ export const en = {
   "git.noInstallTask": "Dependencies changed. Install them before the app needs them.",
   "git.restarted": "Restarted.",
   "git.migrated": "Migrations changed, the migrate task ran.",
+  "git.updateRan": "The project's update command ran.",
   "git.noMigrateTask": "Migrations changed. Apply them before the app needs them.",
   "git.inSync": "In sync",
   "git.inSyncHint": "Same commit as {upstream} at the last check.",
@@ -284,6 +285,7 @@ export const en = {
   "git.stepStop": "Stopping",
   "git.stepBuild": "Building",
   "git.stepMigrate": "Migrating",
+  "git.stepUpdate": "Running the update command",
   "git.stepStart": "Starting",
   "git.stepRestart": "Restarting",
   "git.blocked": "Git did not pull: the pull would overwrite changes made to these files on this computer.",
@@ -307,6 +309,7 @@ export const en = {
   "notify.installed": "installed",
   "notify.built": "built",
   "notify.migrated": "migrated",
+  "notify.updateRan": "update command finished",
   "notify.restarted": "restarted",
   "sidebar.behind": "Commits to pull: {count}",
 
@@ -424,6 +427,12 @@ export const en = {
   "settings.autoUpdateHint": "Checks the remote branch every 15 minutes while the desktop app runs, also with the window closed. An update pulls (fast-forward only), runs the install, build and migrate tasks the change needs, and restarts. It stops at the first failure and tells you. Never merges, commits or pushes.",
   "settings.stopToBuild": "Stop the app while an update builds it",
   "settings.stopToBuildHint": "For apps whose build writes over the files they serve, such as Next.js: building beside the running app breaks it until the build ends. The app is down for the build, and starts again afterwards, also when the build fails.",
+  "settings.updateHow": "How an update runs",
+  "settings.updateHowSteps": "Install, build and migrate as needed",
+  "settings.updateHowTask": "The project's own task: {task}",
+  "settings.updateHowHint": "An update pulls the new commits first. Then it runs the steps Keeprun finds, or one task of the project in their place.",
+  "settings.updateSelf": "The task restarts the app itself",
+  "settings.updateSelfHint": "For a task that puts the new code live on its own, such as one that builds beside the running app and swaps. Keeprun then does not restart the app after it.",
   "settings.tags": "Tags",
   "settings.tagsPlaceholder": "finance, internal",
   "settings.tagsHint": "Comma separated. Apps are grouped by their first tag.",
@@ -435,7 +444,10 @@ export const en = {
 
   // Add app dialog
   "add.title": "Add app",
-  "add.source": "Folder or Git URL",
+  "add.fromFolder": "Folder on this computer",
+  "add.fromGit": "Git repository",
+  "add.folder": "Folder",
+  "add.repoUrl": "Repository URL",
   "add.cloneTo": "Clone to",
   "add.branch": "Branch",
   "add.branchDefault": "Default branch",
@@ -464,7 +476,8 @@ export const en = {
   "add.envTemplate": "Template",
   "add.envHint": "Read every time the app starts. Edit the file, then restart to apply.",
   "add.startNow": "Start now",
-  "add.chooseSource": "Pick a folder or paste a Git URL.",
+  "add.updateCommand": "Updates run the project's own task: {task}.",
+  "add.chooseFolder": "Choose the folder your app is in.",
   "add.saveAndStart": "Save and start",
 
   // Agent dialog

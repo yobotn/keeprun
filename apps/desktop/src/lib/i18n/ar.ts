@@ -281,6 +281,7 @@ const ar: Catalog = {
   "git.noInstallTask": "تغيرت الاعتماديات. ثبّتها قبل أن يحتاجها التطبيق.",
   "git.restarted": "أُعيد التشغيل.",
   "git.migrated": "تغيرت عمليات الترحيل، وشُغّلت مهمة الترحيل.",
+  "git.updateRan": "شُغّل أمر التحديث الخاص بالمشروع.",
   "git.noMigrateTask": "تغيرت عمليات الترحيل. طبّقها قبل أن يحتاجها التطبيق.",
   "git.inSync": "متزامن",
   "git.inSyncHint": "نفس الإيداع الموجود في {upstream} عند آخر فحص.",
@@ -306,6 +307,7 @@ const ar: Catalog = {
   "git.stepStop": "جارٍ الإيقاف",
   "git.stepBuild": "جارٍ البناء",
   "git.stepMigrate": "جارٍ الترحيل",
+  "git.stepUpdate": "أمر التحديث قيد التشغيل",
   "git.stepStart": "جارٍ التشغيل",
   "git.stepRestart": "جارٍ إعادة التشغيل",
   "git.blocked": "لم يسحب Git: السحب كان سيكتب فوق تغييرات أُجريت على هذه الملفات على هذا الجهاز.",
@@ -329,6 +331,7 @@ const ar: Catalog = {
   "notify.installed": "تم التثبيت",
   "notify.built": "تم البناء",
   "notify.migrated": "تم الترحيل",
+  "notify.updateRan": "انتهى أمر التحديث",
   "notify.restarted": "تمت إعادة التشغيل",
   "sidebar.behind": "إيداعات للسحب: {count}",
 
@@ -454,6 +457,12 @@ const ar: Catalog = {
   "settings.autoUpdateHint": "يفحص الفرع البعيد كل 15 دقيقة ما دام تطبيق سطح المكتب يعمل، حتى مع إغلاق النافذة. التحديث يسحب (تقديم سريع فقط)، ويشغّل مهام install وbuild وmigrate التي يحتاجها التغيير، ثم يعيد التشغيل. يتوقف عند أول فشل ويخبرك. لا يدمج ولا يودع ولا يدفع أبدًا.",
   "settings.stopToBuild": "إيقاف التطبيق أثناء بناء التحديث له",
   "settings.stopToBuildHint": "للتطبيقات التي يكتب بناؤها فوق الملفات التي تقدّمها، مثل Next.js: البناء بجانب التطبيق العامل يعطّله حتى ينتهي البناء. يتوقف التطبيق أثناء البناء ويعود للعمل بعده، حتى لو فشل البناء.",
+  "settings.updateHow": "كيف يعمل التحديث",
+  "settings.updateHowSteps": "التثبيت والبناء والترحيل عند الحاجة",
+  "settings.updateHowTask": "مهمة المشروع نفسه: {task}",
+  "settings.updateHowHint": "يسحب التحديث الإيداعات الجديدة أولاً. ثم يشغّل الخطوات التي يجدها Keeprun، أو مهمة واحدة من المشروع بدلاً منها.",
+  "settings.updateSelf": "المهمة تعيد تشغيل التطبيق بنفسها",
+  "settings.updateSelfHint": "لمهمة تضع الكود الجديد قيد العمل بنفسها، مثل مهمة تبني بجانب التطبيق العامل ثم تبدّل. لا يعيد Keeprun تشغيل التطبيق بعدها.",
   "settings.tags": "العلامات",
   "settings.tagsPlaceholder": "مالية، داخلي",
   "settings.tagsHint": "مفصولة بفواصل. تُجمَّع التطبيقات حسب علامتها الأولى.",
@@ -465,7 +474,10 @@ const ar: Catalog = {
 
   // Add app dialog
   "add.title": "إضافة تطبيق",
-  "add.source": "مجلد أو عنوان URL لـ Git",
+  "add.fromFolder": "مجلد على هذا الكمبيوتر",
+  "add.fromGit": "مستودع Git",
+  "add.folder": "المجلد",
+  "add.repoUrl": "عنوان URL للمستودع",
   "add.cloneTo": "النسخ إلى",
   "add.branch": "الفرع",
   "add.branchDefault": "الفرع الافتراضي",
@@ -502,7 +514,8 @@ const ar: Catalog = {
   "add.envTemplate": "قالب",
   "add.envHint": "يُقرأ في كل مرة يبدأ فيها التطبيق. عدّل الملف ثم أعد التشغيل لتطبيق التغييرات.",
   "add.startNow": "البدء الآن",
-  "add.chooseSource": "يُرجى اختيار مجلد أو لصق عنوان URL لـ Git.",
+  "add.updateCommand": "تشغّل التحديثات مهمة المشروع نفسه: {task}.",
+  "add.chooseFolder": "يُرجى اختيار المجلد الذي يوجد فيه التطبيق.",
   "add.saveAndStart": "حفظ وبدء",
 
   // Agent dialog

@@ -260,6 +260,7 @@ const tr: Catalog = {
   "git.noInstallTask": "Bağımlılıklar değişti. Uygulamanın ihtiyacından önce bunları kurun.",
   "git.restarted": "Yeniden başlatıldı.",
   "git.migrated": "Taşımalar değişti, taşıma görevi çalıştı.",
+  "git.updateRan": "Projenin güncelleme komutu çalıştı.",
   "git.noMigrateTask": "Taşımalar değişti. Uygulamanın onlara ihtiyacı olmadan önce uygulayın.",
   "git.inSync": "Senkronize",
   "git.inSyncHint": "Son kontrolde {upstream} ile aynı commit.",
@@ -285,6 +286,7 @@ const tr: Catalog = {
   "git.stepStop": "Durduruluyor",
   "git.stepBuild": "Derleniyor",
   "git.stepMigrate": "Geçiriliyor",
+  "git.stepUpdate": "Güncelleme komutu çalışıyor",
   "git.stepStart": "Başlatılıyor",
   "git.stepRestart": "Yeniden başlatılıyor",
   "git.blocked": "Git çekmedi: çekme, bu bilgisayarda bu dosyalarda yapılan değişikliklerin üzerine yazardı.",
@@ -308,6 +310,7 @@ const tr: Catalog = {
   "notify.installed": "kuruldu",
   "notify.built": "derlendi",
   "notify.migrated": "geçirildi",
+  "notify.updateRan": "güncelleme komutu tamamlandı",
   "notify.restarted": "yeniden başlatıldı",
   "sidebar.behind": "Çekilecek commit: {count}",
 
@@ -426,6 +429,12 @@ const tr: Catalog = {
   "settings.autoUpdateHint": "Masaüstü uygulaması çalıştığı sürece, pencere kapalıyken de, uzak dalı 15 dakikada bir denetler. Güncelleme pull yapar (yalnızca fast-forward), değişikliğin gerektirdiği install, build ve migrate görevlerini çalıştırır ve yeniden başlatır. İlk hatada durur ve size bildirir. Asla merge, commit veya push yapmaz.",
   "settings.stopToBuild": "Güncelleme derlerken uygulamayı durdur",
   "settings.stopToBuildHint": "Derlemesi sunduğu dosyaların üzerine yazan uygulamalar için, örneğin Next.js: çalışan uygulamanın yanında derlemek onu derleme bitene kadar bozar. Uygulama derleme boyunca durur ve derleme başarısız olsa da sonra yeniden başlar.",
+  "settings.updateHow": "Güncelleme nasıl çalışır",
+  "settings.updateHowSteps": "Gerektikçe kur, derle ve taşı",
+  "settings.updateHowTask": "Projenin kendi görevi: {task}",
+  "settings.updateHowHint": "Güncelleme önce yeni commitleri çeker. Ardından Keeprun'ın bulduğu adımları ya da onların yerine projenin bir görevini çalıştırır.",
+  "settings.updateSelf": "Görev uygulamayı kendisi yeniden başlatır",
+  "settings.updateSelfHint": "Yeni kodu kendisi yayına alan görevler için, örneğin çalışan uygulamanın yanında derleyip sonra değiştiren bir görev. Keeprun ardından uygulamayı yeniden başlatmaz.",
   "settings.tags": "Etiketler",
   "settings.tagsPlaceholder": "finans, dahili",
   "settings.tagsHint": "Virgülle ayrılır. Uygulamalar ilk etiketlerine göre gruplanır.",
@@ -437,7 +446,10 @@ const tr: Catalog = {
 
   // Add app dialog
   "add.title": "Uygulama ekle",
-  "add.source": "Klasör veya Git URL'si",
+  "add.fromFolder": "Bu bilgisayardaki klasör",
+  "add.fromGit": "Git deposu",
+  "add.folder": "Klasör",
+  "add.repoUrl": "Depo URL'si",
   "add.cloneTo": "Şuraya klonla",
   "add.branch": "Dal",
   "add.branchDefault": "Varsayılan dal",
@@ -466,7 +478,8 @@ const tr: Catalog = {
   "add.envTemplate": "Şablon",
   "add.envHint": "Uygulama her başladığında okunur. Dosyayı düzenleyin, uygulamak için yeniden başlatın.",
   "add.startNow": "Şimdi başlat",
-  "add.chooseSource": "Bir klasör seçin veya bir Git URL'si yapıştırın.",
+  "add.updateCommand": "Güncellemeler projenin kendi görevini çalıştırır: {task}.",
+  "add.chooseFolder": "Uygulamanın bulunduğu klasörü seçin.",
   "add.saveAndStart": "Kaydet ve başlat",
 
   // Agent dialog

@@ -94,6 +94,10 @@ export interface AppSpec {
   auto_update?: string | null;
   /** Stop the app before an update builds it, and start it again afterwards. */
   stop_to_build?: boolean;
+  /** Saved task that is the project's own update command. An update runs it in place of install, build and migrate. */
+  update_task?: string | null;
+  /** The update command puts the new code live itself: Keeprun does not restart the app after it. */
+  update_self_restart?: boolean;
 }
 
 /** The build against the checked-out commit, for an app with a build task in a Git folder. */
@@ -308,7 +312,7 @@ export interface OutsideCopy {
 }
 
 export type NewApp = Omit<AppSpec, "id" | "disabled" | "watch_errors"> & { watch_errors?: boolean };
-/** `env_file: ""` unlinks the env file, `before_start: ""` turns it off. */
+/** `env_file: ""` unlinks the env file, `before_start: ""` and `update_task: ""` turn them off. */
 export type UpdateApp = Partial<NewApp> & { disabled?: boolean };
 
 /** PORT the app gets: set in Keeprun, else from its env file. */
@@ -370,6 +374,9 @@ export interface Detection {
   /** The mode whose commands were used: the one set with `keeprun mode`. None when the
    * project file names several and no mode is set. */
   mode?: string | null;
+  /** The task in `tasks` that is the project's own update command. */
+  update_task?: string | null;
+  update_self_restart?: boolean;
 }
 
 export interface EnvFile {
@@ -590,7 +597,7 @@ export interface GitWatchText {
   updatedTitle: string;
   /** "{name} could not be updated" */
   failedTitle: string;
-  /** Words of the update summary: commits ("New commits: {count}."), install ("installed"), build, migrate, restart, up_to_date. */
+  /** Words of the update summary: commits ("New commits: {count}."), install ("installed"), build, migrate, update, restart, up_to_date. */
   words: Record<string, string>;
 }
 

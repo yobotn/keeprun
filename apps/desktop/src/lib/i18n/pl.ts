@@ -274,6 +274,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "Zależności się zmieniły. Zainstaluj je, zanim aplikacja będzie ich potrzebować.",
   "git.restarted": "Uruchomiono ponownie.",
   "git.migrated": "Migracje się zmieniły, zadanie migracji zostało uruchomione.",
+  "git.updateRan": "Polecenie aktualizacji projektu zostało wykonane.",
   "git.noMigrateTask": "Migracje się zmieniły. Zastosuj je, zanim aplikacja będzie ich potrzebować.",
   "git.inSync": "Zsynchronizowano",
   "git.inSyncHint": "Ten sam commit co {upstream} przy ostatnim sprawdzeniu.",
@@ -299,6 +300,7 @@ const catalog: Catalog = {
   "git.stepStop": "Zatrzymywanie",
   "git.stepBuild": "Budowanie",
   "git.stepMigrate": "Migrowanie",
+  "git.stepUpdate": "Trwa polecenie aktualizacji",
   "git.stepStart": "Uruchamianie",
   "git.stepRestart": "Ponowne uruchamianie",
   "git.blocked": "Git nie wykonał pull: nadpisałby zmiany wprowadzone w tych plikach na tym komputerze.",
@@ -322,6 +324,7 @@ const catalog: Catalog = {
   "notify.installed": "zainstalowano",
   "notify.built": "zbudowano",
   "notify.migrated": "zmigrowano",
+  "notify.updateRan": "polecenie aktualizacji zakończone",
   "notify.restarted": "uruchomiono ponownie",
   "sidebar.behind": "Commity do pobrania: {count}",
 
@@ -445,6 +448,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "Sprawdza zdalną gałąź co 15 minut, dopóki działa aplikacja desktopowa, także przy zamkniętym oknie. Aktualizacja robi pull (tylko fast-forward), uruchamia zadania install, build i migrate, których wymaga zmiana, i uruchamia ponownie. Zatrzymuje się na pierwszym błędzie i o tym informuje. Nigdy nie scala, nie commituje ani nie pushuje.",
   "settings.stopToBuild": "Zatrzymaj aplikację, gdy aktualizacja ją buduje",
   "settings.stopToBuildHint": "Dla aplikacji, których build nadpisuje serwowane pliki, np. Next.js: budowanie obok działającej aplikacji psuje ją do końca builda. Aplikacja jest zatrzymana na czas builda i uruchamia się potem, także gdy build się nie powiedzie.",
+  "settings.updateHow": "Jak przebiega aktualizacja",
+  "settings.updateHowSteps": "Instalacja, budowanie i migracja w razie potrzeby",
+  "settings.updateHowTask": "Własne zadanie projektu: {task}",
+  "settings.updateHowHint": "Aktualizacja najpierw pobiera nowe commity. Potem wykonuje kroki znalezione przez Keeprun albo zamiast nich jedno zadanie projektu.",
+  "settings.updateSelf": "Zadanie samo uruchamia aplikację ponownie",
+  "settings.updateSelfHint": "Dla zadania, które samo wdraża nowy kod, na przykład buduje obok działającej aplikacji i podmienia build. Keeprun nie uruchamia wtedy aplikacji ponownie.",
   "settings.tags": "Tagi",
   "settings.tagsPlaceholder": "finanse, wewnętrzne",
   "settings.tagsHint": "Oddzielone przecinkami. Aplikacje są grupowane według pierwszego tagu.",
@@ -456,7 +465,10 @@ const catalog: Catalog = {
 
   // Add app dialog
   "add.title": "Dodaj aplikację",
-  "add.source": "Folder lub adres URL Git",
+  "add.fromFolder": "Folder na tym komputerze",
+  "add.fromGit": "Repozytorium Git",
+  "add.folder": "Folder",
+  "add.repoUrl": "Adres URL repozytorium",
   "add.cloneTo": "Klonuj do",
   "add.branch": "Gałąź",
   "add.branchDefault": "Gałąź domyślna",
@@ -489,7 +501,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Szablon",
   "add.envHint": "Odczytywany przy każdym uruchomieniu aplikacji. Edytuj plik i uruchom ponownie, aby zastosować.",
   "add.startNow": "Uruchom teraz",
-  "add.chooseSource": "Wybierz folder lub wklej adres URL Git.",
+  "add.updateCommand": "Aktualizacje uruchamiają własne zadanie projektu: {task}.",
+  "add.chooseFolder": "Wybierz folder, w którym znajduje się aplikacja.",
   "add.saveAndStart": "Zapisz i uruchom",
 
   // Agent dialog

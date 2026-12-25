@@ -259,6 +259,7 @@ const catalog: Catalog = {
   "git.noInstallTask": "依赖有变化。请在应用需要之前安装它们。",
   "git.restarted": "已重启。",
   "git.migrated": "迁移有变化，已运行迁移任务。",
+  "git.updateRan": "已运行项目的更新命令。",
   "git.noMigrateTask": "迁移有变化。请在应用需要之前应用它们。",
   "git.inSync": "已同步",
   "git.inSyncHint": "上次检查时与 {upstream} 是同一提交。",
@@ -284,6 +285,7 @@ const catalog: Catalog = {
   "git.stepStop": "正在停止",
   "git.stepBuild": "正在构建",
   "git.stepMigrate": "正在迁移",
+  "git.stepUpdate": "正在运行更新命令",
   "git.stepStart": "正在启动",
   "git.stepRestart": "正在重启",
   "git.blocked": "Git 没有拉取：拉取会覆盖本机对这些文件所做的更改。",
@@ -307,6 +309,7 @@ const catalog: Catalog = {
   "notify.installed": "已安装",
   "notify.built": "已构建",
   "notify.migrated": "已迁移",
+  "notify.updateRan": "更新命令已完成",
   "notify.restarted": "已重启",
   "sidebar.behind": "待拉取提交：{count}",
 
@@ -424,6 +427,12 @@ const catalog: Catalog = {
   "settings.autoUpdateHint": "桌面应用运行期间（即使窗口已关闭）每 15 分钟检查一次远程分支。更新会拉取（仅快进），运行此次变更需要的 install、build 和 migrate 任务，然后重启。遇到第一个失败就停止并通知你。从不合并、提交或推送。",
   "settings.stopToBuild": "更新构建时停止应用",
   "settings.stopToBuildHint": "适用于构建会覆盖其所提供文件的应用，例如 Next.js：在运行中的应用旁构建会让它在构建结束前无法正常工作。构建期间应用会停止，构建结束后再启动，构建失败时也会启动。",
+  "settings.updateHow": "更新的运行方式",
+  "settings.updateHowSteps": "按需安装、构建和迁移",
+  "settings.updateHowTask": "项目自己的任务：{task}",
+  "settings.updateHowHint": "更新会先拉取新提交，然后运行 Keeprun 找到的步骤，或改为运行项目的一个任务。",
+  "settings.updateSelf": "该任务会自行重启应用",
+  "settings.updateSelfHint": "适用于自行让新代码上线的任务，例如在运行中的应用旁构建然后切换。之后 Keeprun 不会再重启应用。",
   "settings.tags": "标记",
   "settings.tagsPlaceholder": "财务, 内部",
   "settings.tagsHint": "以逗号分隔。应用按第一个标记分组。",
@@ -435,7 +444,10 @@ const catalog: Catalog = {
 
   // 添加应用对话框
   "add.title": "添加应用",
-  "add.source": "文件夹或 Git URL",
+  "add.fromFolder": "这台电脑上的文件夹",
+  "add.fromGit": "Git 仓库",
+  "add.folder": "文件夹",
+  "add.repoUrl": "仓库 URL",
   "add.cloneTo": "克隆到",
   "add.branch": "分支",
   "add.branchDefault": "默认分支",
@@ -462,7 +474,8 @@ const catalog: Catalog = {
   "add.envTemplate": "模板",
   "add.envHint": "每次启动应用时读取。编辑文件后重启即可生效。",
   "add.startNow": "立即启动",
-  "add.chooseSource": "选择一个文件夹，或粘贴 Git URL。",
+  "add.updateCommand": "更新会运行项目自己的任务：{task}。",
+  "add.chooseFolder": "选择应用所在的文件夹。",
   "add.saveAndStart": "保存并启动",
 
   // 代理对话框

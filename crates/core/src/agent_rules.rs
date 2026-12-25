@@ -39,8 +39,8 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         shell: "New commits on the remote: `kr update` pulls (fast-forward only), then runs the\n  \
-                install, build and migrate tasks the change needs, and restarts. `kr status` says\n  \
-                when the build is behind the code.",
+                project's own update command, or else the install, build and migrate tasks the\n  \
+                change needs, and restarts. `kr status` says when the build is behind the code.",
         mcp: "When it shows build_needed, the code changed since the last build: run_task with \
               the build task, then restart_app, or `kr update` in a shell, which also pulls.",
     },

@@ -784,10 +784,17 @@ fn summary(a: &AppView) -> Value {
         v["build_needed"] = json!({
             "built_commit": keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("")),
             "commit": keeprun_core::build::short(&b.commit),
-            "fix": format!(
-                "The code changed since the last build. Call run_task with \"{}\", then restart_app.                  Or ask the user to run `keeprun update {}`, which pulls, installs, builds, migrates and restarts.",
-                b.task, a.spec.id
-            ),
+            "fix": if a.spec.update_task.as_ref() == Some(&b.task) {
+                format!(
+                    "The code changed since the app was last updated. Ask the user to run `keeprun update {}`, which pulls and runs the project's own \"{}\" task.",
+                    a.spec.id, b.task
+                )
+            } else {
+                format!(
+                    "The code changed since the last build. Call run_task with \"{}\", then restart_app. Or ask the user to run `keeprun update {}`, which pulls, installs, builds, migrates and restarts.",
+                    b.task, a.spec.id
+                )
+            },
         });
     }
     v
@@ -826,6 +833,10 @@ fn detail(a: &AppView) -> Value {
     }
     if let Some(t) = &a.spec.before_start {
         v["task_before_start"] = json!(t);
+    }
+    if let Some(t) = &a.spec.update_task {
+        v["update_command"] =
+            json!({ "task": t, "restarts_app_itself": a.spec.update_self_restart });
     }
     if !a.spec.tasks.is_empty() {
         v["tasks"] = json!(a

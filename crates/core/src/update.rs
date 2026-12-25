@@ -11,10 +11,14 @@
 //!
 //! A development server builds as it runs: its update never runs the build task.
 //!
+//! A project that knows better how it updates says so with its own command, `update` in
+//! keeprun.json or the app's `update_task`. Keeprun then pulls and runs that one command in
+//! place of install, build and migrate, and restarts the app unless the command does.
+//!
 //! This module only plans. The clients run the steps, each with its own agent connection.
 
 use crate::git::Pulled;
-use crate::model::{AppView, TaskSpec};
+use crate::model::{AppSpec, AppView, TaskSpec};
 use crate::{build, migrate};
 use serde::Serialize;
 
@@ -30,6 +34,8 @@ pub enum Step {
     Build(String),
     /// Run the saved task that applies migrations.
     Migrate(String),
+    /// Run the project's own update command, in place of the three above.
+    Update(String),
     /// Start the app again after a stop.
     Start,
     /// Restart the app, which runs.
@@ -37,13 +43,15 @@ pub enum Step {
 }
 
 impl Step {
-    /// The kind of step: "install", "stop", "build", "migrate", "start" or "restart".
+    /// The kind of step: "install", "stop", "build", "migrate", "update", "start" or
+    /// "restart".
     pub fn kind(&self) -> &'static str {
         match self {
             Step::Install(_) => "install",
             Step::Stop => "stop",
             Step::Build(_) => "build",
             Step::Migrate(_) => "migrate",
+            Step::Update(_) => "update",
             Step::Start => "start",
             Step::Restart => "restart",
         }
@@ -52,7 +60,7 @@ impl Step {
     /// The saved task the step runs, if it runs one.
     pub fn task(&self) -> Option<&str> {
         match self {
-            Step::Install(t) | Step::Build(t) | Step::Migrate(t) => Some(t),
+            Step::Install(t) | Step::Build(t) | Step::Migrate(t) | Step::Update(t) => Some(t),
             Step::Stop | Step::Start | Step::Restart => None,
         }
     }
@@ -65,6 +73,7 @@ impl Step {
             Step::Stop => None,
             Step::Build(_) => Some("built"),
             Step::Migrate(_) => Some("migrated"),
+            Step::Update(_) => Some("update command finished"),
             Step::Start | Step::Restart => Some("restarted"),
         }
     }
@@ -163,12 +172,25 @@ pub fn install_task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
         })
 }
 
+/// The project's own update command, when the app has one.
+pub fn update_task(spec: &AppSpec) -> Option<&TaskSpec> {
+    let name = spec.update_task.as_ref()?;
+    spec.tasks.iter().find(|t| &t.name == name)
+}
+
+/// The task that brings the app to the checked-out code, which says whether the app is behind
+/// it: the project's own update command, else the build task. None for a development server,
+/// which builds as it runs, unless its project has an update command.
+pub fn code_task(spec: &AppSpec) -> Option<&TaskSpec> {
+    update_task(spec).or_else(|| build_task(spec))
+}
+
 /// The build task an update runs: none for a development server, which builds as it runs.
-pub fn build_task(app: &AppView) -> Option<&TaskSpec> {
-    if build::dev_server(&app.spec.cwd, &app.spec.command) {
+pub fn build_task(spec: &AppSpec) -> Option<&TaskSpec> {
+    if build::dev_server(&spec.cwd, &spec.command) {
         return None;
     }
-    build::task(&app.spec.tasks)
+    build::task(&spec.tasks)
 }
 
 /// The steps after a pull of `app`. With no pull (`None`), only a stale build counts: the
@@ -182,13 +204,28 @@ pub fn plan(app: &AppView, pulled: Option<&Pulled>, opts: Options) -> Plan {
     }
     let tasks = &app.spec.tasks;
     let active = app.state.is_active();
+    // The project's own command decides what the new code needs: nothing is guessed, and
+    // nothing is missing.
+    if let Some(t) = update_task(&app.spec) {
+        let stop = active && app.spec.stop_to_build;
+        if stop {
+            plan.steps.push(Step::Stop);
+        }
+        plan.steps.push(Step::Update(t.name.clone()));
+        if stop {
+            plan.steps.push(Step::Start);
+        } else if opts.restart && active && !app.spec.update_self_restart {
+            plan.steps.push(Step::Restart);
+        }
+        return plan;
+    }
     if pulled.is_some_and(|p| p.dependencies) {
         match install_task(tasks) {
             Some(t) => plan.steps.push(Step::Install(t.name.clone())),
             None => plan.notes.push(Note::NoInstallTask),
         }
     }
-    let build = build_task(app);
+    let build = build_task(&app.spec);
     let stop = build.is_some() && active && app.spec.stop_to_build;
     if stop {
         plan.steps.push(Step::Stop);
@@ -234,7 +271,7 @@ pub fn summary(commits: u32, done: &[Step]) -> String {
 mod tests {
     use super::*;
     use crate::git::GitStatus;
-    use crate::model::{AppSpec, AppState, BuildStatus};
+    use crate::model::{AppState, BuildStatus};
 
     fn app(tasks: &[(&str, &str)], state: AppState, stale: Option<bool>) -> AppView {
         let spec: AppSpec = serde_json::from_value(serde_json::json!({
@@ -393,6 +430,59 @@ mod tests {
         a.state = AppState::Stopped;
         let p = plan(&a, Some(&pulled(1, false, false)), Options::default());
         assert_eq!(p.steps, [Step::Build("build".into())]);
+    }
+
+    #[test]
+    fn the_projects_own_command_replaces_the_steps() {
+        let mut a = app(
+            &[
+                ("install", "npm ci"),
+                ("build", "npm run build"),
+                ("update", "start.cmd update"),
+            ],
+            AppState::Running,
+            Some(false),
+        );
+        // A task that is only named update is never run by an update.
+        let p = plan(&a, Some(&pulled(2, true, true)), Options::default());
+        assert!(!p.steps.iter().any(|s| s.kind() == "update"));
+
+        a.spec.update_task = Some("update".into());
+        let update = Step::Update("update".into());
+        let p = plan(&a, Some(&pulled(2, true, true)), Options::default());
+        assert_eq!(p.steps, [update.clone(), Step::Restart]);
+        // No migrate task, and no note about it: the command takes care of it.
+        assert!(p.notes.is_empty());
+        assert_eq!(
+            summary(2, &p.steps),
+            "New commits: 2. Update command finished, restarted."
+        );
+
+        // The command puts the new code live: no restart, and none is claimed.
+        a.spec.update_self_restart = true;
+        let p = plan(&a, Some(&pulled(2, true, true)), Options::default());
+        assert_eq!(p.steps, [update.clone()]);
+        assert_eq!(
+            summary(2, &p.steps),
+            "New commits: 2. Update command finished."
+        );
+
+        // Stopped for the update: it starts again whoever restarts it otherwise.
+        a.spec.stop_to_build = true;
+        let p = plan(&a, Some(&pulled(1, false, false)), Options::default());
+        assert_eq!(p.steps, [Step::Stop, update.clone(), Step::Start]);
+
+        // Nothing new: nothing runs. Pulled another way: the command runs.
+        a.spec.stop_to_build = false;
+        assert!(plan(&a, Some(&pulled(0, false, false)), Options::default()).is_empty());
+        a.build.as_mut().unwrap().stale = true;
+        assert_eq!(plan(&a, None, Options::default()).steps, [update.clone()]);
+
+        // A stopped app is updated and stays stopped.
+        a.state = AppState::Stopped;
+        a.spec.update_self_restart = false;
+        let p = plan(&a, Some(&pulled(1, false, false)), Options::default());
+        assert_eq!(p.steps, [update]);
     }
 
     #[test]

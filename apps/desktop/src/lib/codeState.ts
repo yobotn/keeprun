@@ -17,7 +17,7 @@ export type CodeState =
   | { kind: "other" };
 
 export interface CodeInputs {
-  app: Pick<AppView, "task" | "build" | "migration">;
+  app: Pick<AppView, "task" | "build" | "migration" | "update_task">;
   /** Null until read, or outside a Git repository. */
   git: Pick<GitStatus, "sync" | "behind"> | null;
   /** The shell's last update of this app. */
@@ -27,7 +27,7 @@ export interface CodeInputs {
   now: number;
 }
 
-/** After an update that built, the app list can be one poll behind: do not show its old build state. */
+/** After an update that built, or ran the project's own update command, the app list can be one poll behind: do not show its old build state. */
 export const SETTLE_MS = 3000;
 
 export function codeState({ app, git, progress, pending, now }: CodeInputs): CodeState {
@@ -40,11 +40,12 @@ export function codeState({ app, git, progress, pending, now }: CodeInputs): Cod
   if (task || (pending && !(app.task && app.task.started_at >= pending.since))) {
     const name = task?.name ?? pending?.task ?? null;
     const step =
-      name && name === app.build?.task ? "build" : name && name === app.migration?.task ? "migrate" : "task";
+      name && name === app.update_task ? "update" : name && name === app.build?.task ? "build" : name && name === app.migration?.task ? "migrate" : "task";
     return { kind: "busy", step, task: name, since: task?.started_at ?? pending?.since ?? now };
   }
   if (git?.sync === "behind" && git.behind > 0) return { kind: "behind", commits: git.behind };
-  const settling = !!progress?.finishedAt && progress.done.includes("build") && now - progress.finishedAt < SETTLE_MS;
+  const brought = !!progress && (progress.done.includes("build") || progress.done.includes("update"));
+  const settling = brought && !!progress?.finishedAt && now - progress.finishedAt < SETTLE_MS;
   if (app.build?.stale && !settling) return { kind: "build-stale" };
   if (git?.sync === "in_sync") return { kind: "up-to-date" };
   return { kind: "other" };

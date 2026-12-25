@@ -20,43 +20,61 @@
   let startNow = $state(true);
   let error = $state("");
   let busy = $state(false);
-  /** The folder field holds a Git URL: clone it first, then detect the clone. */
-  let url = $state(false);
+  /** Where the app comes from. A Git repository is cloned first, then its clone is detected. */
+  let mode = $state<"folder" | "git">("folder");
+  let repo = $state("");
+  let repoInput = $state<HTMLInputElement>();
   let cloneTo = $state("");
+  /** The user typed a clone folder: stop filling it in from the URL. */
+  let cloneToEdited = $state(false);
   let branch = $state("");
   let cloning = $state(false);
 
   $effect(() => {
     dialog.showModal();
-    // Open the folder picker right away: it is the first step for almost everyone.
+    // `folder` comes from the Explorer menu. Otherwise the user picks the source first.
     if (folder) useFolder(folder);
-    else pickFolder();
   });
+
+  $effect(() => {
+    if (mode === "git") repoInput?.focus();
+  });
+
+  function setMode(m: "folder" | "git") {
+    mode = m;
+    error = "";
+  }
 
   async function pickFolder() {
     const dir = await open({ directory: true, multiple: false, title: t("common.chooseFolder") });
     if (typeof dir === "string") await useFolder(dir);
   }
 
-  /** Typed or pasted text: a Git URL switches to cloning, a folder is detected on change. */
-  async function sourceInput() {
+  /** A Git URL pasted into the folder field moves to the Git tab. */
+  async function folderInput() {
     const text = cwd.trim();
-    const isUrl = text !== "" && (await desktop.isGitUrl(text));
+    if (text === "" || !(await desktop.isGitUrl(text))) return;
     if (text !== cwd.trim()) return; // The field changed while this ran.
-    if (isUrl && !url) {
-      detection = null;
-      error = "";
-    }
-    url = isUrl;
-    if (isUrl) cloneTo = (await desktop.cloneDest(text)) ?? cloneTo;
+    cwd = "";
+    detection = null;
+    repo = text;
+    setMode("git");
+    await repoChanged();
+  }
+
+  /** Suggest the clone folder from the URL, until the user types one. */
+  async function repoChanged() {
+    if (cloneToEdited) return;
+    const text = repo.trim();
+    const dest = text ? await desktop.cloneDest(text) : null;
+    if (text === repo.trim() && !cloneToEdited) cloneTo = dest ?? "";
   }
 
   async function clone() {
     error = "";
     cloning = true;
     try {
-      const dir = await desktop.cloneRepo(cwd.trim(), cloneTo.trim(), branch.trim() || null);
-      url = false;
+      const dir = await desktop.cloneRepo(repo.trim(), cloneTo.trim(), branch.trim() || null);
       await useFolder(dir);
     } catch (e) {
       error = String(e);
@@ -66,7 +84,7 @@
   }
 
   async function useFolder(dir: string) {
-    url = false;
+    mode = "folder";
     cwd = dir;
     error = "";
     detection = null;
@@ -95,7 +113,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (url) return clone();
+    if (mode === "git") return clone();
     if (!cwd) return pickFolder();
     error = "";
     busy = true;
@@ -119,6 +137,8 @@
         max_restarts: 5,
         // One-off commands (install, migrate, build) are saved, never run on start.
         tasks: (detection?.tasks ?? []).map((t) => ({ name: t.name || t.label, command: t.command })),
+        update_task: detection?.update_task ?? null,
+        update_self_restart: detection?.update_self_restart ?? false,
       });
       if (startNow) {
         try {
@@ -145,28 +165,48 @@
       <button type="button" class="btn-icon" onclick={() => dialog.close()} title={t("common.close")}><X size={16} /></button>
     </div>
 
-    <div>
-      <label class="label" for="a-cwd">{t("add.source")}</label>
-      <div class="flex gap-2">
-        <input
-          id="a-cwd"
-          class="input font-mono"
-          bind:value={cwd}
-          placeholder="C:\Users\me\apps\hr-portal"
-          spellcheck="false"
+    <div class="flex gap-1 rounded-md border border-border p-1" role="tablist">
+      {#each [["folder", FolderOpen, "add.fromFolder"], ["git", GitBranch, "add.fromGit"]] as const as [m, Icon, label]}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === m}
           disabled={cloning}
-          oninput={sourceInput}
-          onchange={() => cwd && !url && useFolder(cwd)}
-        />
-        <button type="button" class="btn" onclick={pickFolder}><FolderOpen size={14} /> {t("common.browse")}</button>
-      </div>
+          class="flex flex-1 items-center justify-center gap-1.5 rounded px-3 py-1.5 text-[13px] {mode === m
+            ? 'bg-bg-hover font-medium text-fg'
+            : 'text-fg-muted hover:text-fg'}"
+          onclick={() => setMode(m)}><Icon size={14} /> {t(label)}</button
+        >
+      {/each}
     </div>
 
-    {#if url}
+    {#if mode === "git"}
+      <div>
+        <label class="label" for="a-repo">{t("add.repoUrl")}</label>
+        <input
+          id="a-repo"
+          class="input font-mono"
+          bind:this={repoInput}
+          bind:value={repo}
+          placeholder="https://github.com/acme/hr-portal.git"
+          spellcheck="false"
+          required
+          disabled={cloning}
+          oninput={repoChanged}
+        />
+      </div>
       <div class="flex gap-3">
         <div class="min-w-0 flex-1">
           <label class="label" for="a-clone-to">{t("add.cloneTo")}</label>
-          <input id="a-clone-to" class="input font-mono" bind:value={cloneTo} required spellcheck="false" disabled={cloning} />
+          <input
+            id="a-clone-to"
+            class="input font-mono"
+            bind:value={cloneTo}
+            oninput={() => (cloneToEdited = cloneTo.trim() !== "")}
+            required
+            spellcheck="false"
+            disabled={cloning}
+          />
         </div>
         <div class="w-40">
           <label class="label" for="a-branch">{t("add.branch")}</label>
@@ -181,7 +221,25 @@
         </div>
       </div>
       <p class="hint -mt-2 flex items-start gap-1.5"><GitBranch size={13} class="mt-0.5 shrink-0" />{t("add.cloneHint")}</p>
-    {:else if detection}
+    {:else}
+      <div>
+        <label class="label" for="a-cwd">{t("add.folder")}</label>
+        <div class="flex gap-2">
+          <input
+            id="a-cwd"
+            class="input font-mono"
+            bind:value={cwd}
+            placeholder="C:\Users\me\apps\hr-portal"
+            spellcheck="false"
+            oninput={folderInput}
+            onchange={() => cwd && mode === "folder" && useFolder(cwd)}
+          />
+          <button type="button" class="btn" onclick={pickFolder}><FolderOpen size={14} /> {t("common.browse")}</button>
+        </div>
+      </div>
+    {/if}
+
+    {#if mode === "folder" && detection}
       <p class="-mt-1 text-xs text-fg-muted">
         {detection.port
           ? t("add.detectedPort", { kind: kindLabel[detection.kind], port: detection.port })
@@ -257,6 +315,7 @@
             count: detection.tasks.length,
             names: detection.tasks.map((task) => task.name || task.label).join(", "),
           })}
+          {#if detection.update_task}{t("add.updateCommand", { task: detection.update_task })}{/if}
         </p>
       {/if}
 
@@ -298,16 +357,16 @@
         <input type="checkbox" class="accent-[var(--accent)]" bind:checked={startNow} />
         {t("add.startNow")}
       </label>
-    {:else if !error}
-      <p class="py-4 text-center text-sm text-fg-muted">{t("add.chooseSource")}</p>
+    {:else if mode === "folder" && !error}
+      <p class="py-4 text-center text-sm text-fg-muted">{t("add.chooseFolder")}</p>
     {/if}
 
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
     <div class="flex justify-end gap-2">
       <button type="button" class="btn" onclick={() => dialog.close()}>{t("common.cancel")}</button>
-      {#if url}
-        <button type="submit" class="btn btn-primary" disabled={cloning || !cloneTo.trim()}>
+      {#if mode === "git"}
+        <button type="submit" class="btn btn-primary" disabled={cloning || !repo.trim() || !cloneTo.trim()}>
           {t(cloning ? "add.cloning" : "add.clone")}
         </button>
       {:else}

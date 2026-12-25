@@ -34,8 +34,9 @@ can roll back with one click or one command.
 The Git part has shipped: **Update and restart** on the Overview tab and `keeprun update <app>`
 fast-forward the app's Git branch, run its install, build and migrate tasks when the change
 needs them, and restart it. Keeprun tells you when the build is behind the code, and an app can
-update on its own as soon as new commits are found or every day at a set time. Still planned:
-zip files and network shares, webhook-triggered updates, and rollback to the previous version.
+update on its own as soon as new commits are found or every day at a set time. A project can name
+[its own update command](cli.md#your-own-update-command) in place of those steps. Still planned:
+updates while the desktop app is closed, zip files and network shares, webhook-triggered updates, and rollback to the previous version.
 
 ## Several servers, directory sign-in and an audit log
 

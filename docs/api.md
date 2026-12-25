@@ -55,6 +55,9 @@ NewApp = {
   watch_errors?: boolean;                            // default true
   env_file?: string | null;                          // e.g. ".env.local", read on every start;
                                                      // env overrides it. PATCH "" unlinks it.
+  update_task?: string | null;                       // saved task an update runs in place of install,
+                                                     // build and migrate. PATCH "" turns it off.
+  update_self_restart?: boolean;                     // that task restarts the app itself; default false
 }
 AppView = NewApp & {
   id: string;
@@ -73,7 +76,7 @@ AppView = NewApp & {
   auto_update?: string;                              // "now" or "03:00": update on new commits; PATCH "" turns it off
   stop_to_build: boolean;                            // stop the app while an update builds it
   migration: MigrationStatus | null;                 // the database seems to need migrating
-  build: BuildStatus | null;                         // null without a build task, a Git folder, or for a dev server
+  build: BuildStatus | null;                         // null without a build task or update_task, or a Git folder
 }
 // stale: the checked-out commit is not the one the last build through Keeprun came from.
 BuildStatus = { task: string; commit: string; built_commit: string | null; built_at: number | null; stale: boolean }

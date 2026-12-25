@@ -109,6 +109,18 @@ Silent MSI for Intune and SCCM, repair and in-place upgrades, signed updates you
 with Group Policy.
 </td>
 </tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/icons/git-branch.svg" width="20" align="left">&nbsp;<b>Deploys new commits</b><br>
+Opt in per app: as soon as new commits are found, or every day at a set time. Keeprun pulls as you
+(fast-forward only), updates the app, and a notification says how it went.
+</td>
+<td valign="top">
+<img src="docs/assets/icons/workflow.svg" width="20" align="left">&nbsp;<b>Your way to update, or ours</b><br>
+Name your own update command in <code>keeprun.json</code> and Keeprun runs exactly that. Without one, it
+runs the install, build and migrate tasks the change needs.
+</td>
+</tr>
 </table>
 
 <picture>

@@ -269,6 +269,7 @@ const he: Catalog = {
   "git.noInstallTask": "התלויות השתנו. התקן אותן לפני שהאפליקציה תצטרך אותן.",
   "git.restarted": "הופעל מחדש.",
   "git.migrated": "ההגירות השתנו, משימת ההגירה רצה.",
+  "git.updateRan": "פקודת העדכון של הפרויקט רצה.",
   "git.noMigrateTask": "ההגירות השתנו. החל אותן לפני שהאפליקציה תצטרך אותן.",
   "git.inSync": "מסונכרן",
   "git.inSyncHint": "אותו קומיט כמו {upstream} בבדיקה האחרונה.",
@@ -294,6 +295,7 @@ const he: Catalog = {
   "git.stepStop": "עוצר",
   "git.stepBuild": "בונה",
   "git.stepMigrate": "מבצע מיגרציה",
+  "git.stepUpdate": "פקודת העדכון רצה",
   "git.stepStart": "מפעיל",
   "git.stepRestart": "מפעיל מחדש",
   "git.blocked": "Git לא משך: המשיכה הייתה דורסת שינויים שנעשו בקבצים האלה במחשב הזה.",
@@ -317,6 +319,7 @@ const he: Catalog = {
   "notify.installed": "הותקן",
   "notify.built": "נבנה",
   "notify.migrated": "בוצעה מיגרציה",
+  "notify.updateRan": "פקודת העדכון הסתיימה",
   "notify.restarted": "הופעל מחדש",
   "sidebar.behind": "קומיטים למשיכה: {count}",
 
@@ -435,6 +438,12 @@ const he: Catalog = {
   "settings.autoUpdateHint": "בודק את הענף המרוחק כל 15 דקות כל עוד אפליקציית שולחן העבודה רצה, גם כשהחלון סגור. עדכון מושך (fast-forward בלבד), מריץ את משימות install, build ו-migrate שהשינוי דורש, ומפעיל מחדש. נעצר בכישלון הראשון ומודיע לך. לעולם לא ממזג, לא מבצע קומיט ולא דוחף.",
   "settings.stopToBuild": "לעצור את האפליקציה בזמן שעדכון בונה אותה",
   "settings.stopToBuildHint": "לאפליקציות שהבנייה שלהן כותבת מעל הקבצים שהן מגישות, כמו Next.js: בנייה לצד האפליקציה הרצה שוברת אותה עד סוף הבנייה. האפליקציה עוצרת בזמן הבנייה ומופעלת שוב אחריה, גם אם הבנייה נכשלה.",
+  "settings.updateHow": "איך עדכון רץ",
+  "settings.updateHowSteps": "התקנה, בנייה והגירה לפי הצורך",
+  "settings.updateHowTask": "משימה של הפרויקט עצמו: {task}",
+  "settings.updateHowHint": "עדכון מושך קודם את הקומיטים החדשים. אחר כך רצים השלבים ש-Keeprun מוצא, או משימה אחת של הפרויקט במקומם.",
+  "settings.updateSelf": "המשימה מפעילה מחדש את האפליקציה בעצמה",
+  "settings.updateSelfHint": "למשימה שמעלה את הקוד החדש לאוויר בעצמה, למשל בונה לצד האפליקציה הרצה ואז מחליפה. Keeprun לא מפעיל מחדש את האפליקציה אחריה.",
   "settings.tags": "תגיות",
   "settings.tagsPlaceholder": "כספים, פנימי",
   "settings.tagsHint": "מופרדות בפסיקים. האפליקציות מקובצות לפי התגית הראשונה שלהן.",
@@ -446,7 +455,10 @@ const he: Catalog = {
 
   // Add app dialog
   "add.title": "הוספת אפליקציה",
-  "add.source": "תיקייה או כתובת Git",
+  "add.fromFolder": "תיקייה במחשב הזה",
+  "add.fromGit": "מאגר Git",
+  "add.folder": "תיקייה",
+  "add.repoUrl": "כתובת המאגר",
   "add.cloneTo": "שכפול אל",
   "add.branch": "ענף",
   "add.branchDefault": "ענף ברירת המחדל",
@@ -477,7 +489,8 @@ const he: Catalog = {
   "add.envTemplate": "תבנית",
   "add.envHint": "נקרא בכל הפעלה של האפליקציה. ערכו את הקובץ והפעילו מחדש כדי להחיל.",
   "add.startNow": "הפעלה עכשיו",
-  "add.chooseSource": "בחרו תיקייה או הדביקו כתובת Git.",
+  "add.updateCommand": "עדכונים מריצים את המשימה של הפרויקט עצמו: {task}.",
+  "add.chooseFolder": "בחרו את התיקייה שבה נמצאת האפליקציה.",
   "add.saveAndStart": "שמירה והפעלה",
 
   // Agent dialog

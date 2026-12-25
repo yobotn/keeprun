@@ -207,6 +207,7 @@
     install: "git.installed",
     build: "git.built",
     migrate: "git.migrated",
+    update: "git.updateRan",
     start: "git.restarted",
     restart: "git.restarted",
   };

@@ -60,6 +60,13 @@ pub struct Detection {
     /// names several and none was chosen: then nothing may pick a run command for the user.
     #[serde(default)]
     pub mode: Option<String>,
+    /// The task in `tasks` that is the project's own update command, from `update` in the
+    /// project file. None: an update runs the install, build and migrate tasks.
+    #[serde(default)]
+    pub update_task: Option<String>,
+    /// The update command puts the new code live itself, so Keeprun does not restart the app.
+    #[serde(default)]
+    pub update_self_restart: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -249,7 +256,64 @@ pub struct ProjectFile {
     /// Task name to command. Shown as buttons and run on demand only.
     #[serde(default)]
     pub tasks: Option<BTreeMap<String, Commands>>,
+    /// How the project updates itself, in place of Keeprun's install, build and migrate.
+    pub update: Option<UpdateCommand>,
     pub port: Option<u16>,
+}
+
+/// `update` in the project file: a command, or an object that also says who restarts the app,
+/// such as `{ "command": "start.cmd update", "restart": "self" }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateCommand {
+    pub command: Commands,
+    pub restart: UpdateRestart,
+}
+
+/// Who restarts the app after its update command succeeded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateRestart {
+    #[default]
+    Keeprun,
+    /// The command itself, e.g. by swapping builds under the running app.
+    #[serde(rename = "self")]
+    Itself,
+}
+
+impl<'de> Deserialize<'de> for UpdateCommand {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            command: Commands,
+            #[serde(default)]
+            restart: UpdateRestart,
+        }
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = UpdateCommand;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#"a command, or an object such as {"command": "start.cmd update", "restart": "self"}"#)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<UpdateCommand, E> {
+                Ok(UpdateCommand {
+                    command: Commands::One(v.to_string()),
+                    restart: UpdateRestart::default(),
+                })
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<UpdateCommand, A::Error> {
+                let f = Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(UpdateCommand {
+                    command: f.command,
+                    restart: f.restart,
+                })
+            }
+        }
+        d.deserialize_any(V)
+    }
 }
 
 /// A command in the project file: one string for every mode, or one per mode, such as
@@ -339,7 +403,7 @@ pub fn read_project_file(dir: &Path) -> (Option<(ProjectFile, &'static str)>, Ve
                 Ok(p) => Some(p),
                 Err(e) => {
                     notes.push(format!(
-                        "The \"keeprun\" key in package.json was ignored: {e}. Use run, tasks and port."
+                        "The \"keeprun\" key in package.json was ignored: {e}. Use run, tasks, update and port."
                     ));
                     None
                 }
@@ -423,6 +487,7 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
         .run
         .iter()
         .chain(p.tasks.iter().flat_map(|t| t.values()))
+        .chain(p.update.iter().map(|u| &u.command))
         .flat_map(Commands::modes)
     {
         if !modes.iter().any(|k| k.eq_ignore_ascii_case(m)) {
@@ -513,6 +578,44 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
                 chosen.as_deref().unwrap_or_default(),
                 skipped.join(", ")
             ));
+        }
+    }
+    if let Some(u) = &p.update {
+        match u.command.for_mode(chosen.as_deref()) {
+            Some((cmd, _)) if !cmd.trim().is_empty() => {
+                let command = resolve_command(dir, cmd, &mut d.warnings);
+                let name = match d.tasks.iter().find(|t| t.command == command) {
+                    // Saved as a task already, under the project's own name for it.
+                    Some(t) => t.name.clone(),
+                    None => {
+                        let name = "update".to_string();
+                        if d.tasks.iter().any(|t| t.name == name) {
+                            d.warnings.push(format!(
+                                "{source} names two update commands. The task is left out, and \"update\" is used: {}.",
+                                cmd.trim()
+                            ));
+                            d.tasks.retain(|t| t.name != name);
+                        }
+                        d.tasks.push(Suggestion {
+                            label: cmd.trim().to_string(),
+                            command,
+                            detail: Some(format!("From {source}")),
+                            name: name.clone(),
+                        });
+                        name
+                    }
+                };
+                d.update_task = Some(name);
+                d.update_self_restart = u.restart == UpdateRestart::Itself;
+            }
+            Some(_) => {}
+            None => {
+                if let Some(m) = &chosen {
+                    d.warnings.push(format!(
+                        "{source} has no update command for mode {m}. Updates run the install, build and migrate tasks."
+                    ));
+                }
+            }
         }
     }
     if p.port.is_some() {
@@ -641,6 +744,8 @@ fn detect_node(dir: &Path) -> Detection {
         source: None,
         modes: vec![],
         mode: None,
+        update_task: None,
+        update_self_restart: false,
     }
 }
 
@@ -785,6 +890,8 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         source: None,
         modes: vec![],
         mode: None,
+        update_task: None,
+        update_self_restart: false,
     }
 }
 
@@ -905,6 +1012,8 @@ fn detect_python(dir: &Path) -> Detection {
         source: None,
         modes: vec![],
         mode: None,
+        update_task: None,
+        update_self_restart: false,
     }
 }
 
@@ -952,6 +1061,8 @@ fn detect_custom(dir: &Path) -> Detection {
         source: None,
         modes: vec![],
         mode: None,
+        update_task: None,
+        update_self_restart: false,
     }
 }
 
@@ -1114,6 +1225,85 @@ mod tests {
         );
         assert_eq!(r.port, Some(3100));
         assert!(!r.warnings.iter().any(|w| w.contains("keeprun")));
+    }
+
+    #[test]
+    fn project_file_names_its_own_update_command() {
+        let d = tmp("project-update");
+        std::fs::write(d.join("start.cmd"), "").unwrap();
+        let with = |json: &str, mode: Option<&str>| {
+            std::fs::write(d.join(PROJECT_FILE), json).unwrap();
+            detect_in_mode(&d, mode).unwrap()
+        };
+        let update = |r: &Detection| {
+            let name = r.update_task.clone()?;
+            let t = r.tasks.iter().find(|t| t.name == name)?;
+            Some((name, t.command.clone(), r.update_self_restart))
+        };
+
+        // A string: Keeprun restarts the app after it.
+        let r = with(r#"{"run":"start.cmd","update":"start.cmd update"}"#, None);
+        assert_eq!(
+            update(&r),
+            Some(("update".into(), "start.cmd update".into(), false))
+        );
+        // "command" and "restart" are fields, not modes.
+        let r = with(
+            r#"{"update":{"command":"start.cmd update","restart":"self"}}"#,
+            None,
+        );
+        assert_eq!(
+            update(&r),
+            Some(("update".into(), "start.cmd update".into(), true))
+        );
+        assert!(
+            r.modes.is_empty() && r.warnings.is_empty(),
+            "{:?}",
+            r.warnings
+        );
+
+        // A task named update alone stays a task: run on demand only.
+        let r = with(r#"{"tasks":{"update":"start.cmd update"}}"#, None);
+        assert_eq!(r.update_task, None);
+        // The same command saved as a task is used under its name. A different one gives way.
+        let r = with(
+            r#"{"tasks":{"deploy":"start.cmd go"},"update":"start.cmd go"}"#,
+            None,
+        );
+        assert_eq!(r.update_task.as_deref(), Some("deploy"));
+        assert_eq!(r.tasks.len(), 1);
+        let r = with(
+            r#"{"tasks":{"update":"start.cmd a"},"update":"start.cmd b"}"#,
+            None,
+        );
+        assert_eq!(update(&r).unwrap().1, "start.cmd b");
+        assert_eq!(r.tasks.len(), 1);
+        assert!(r.warnings.iter().any(|w| w.contains("two update commands")));
+
+        // Per mode, inside command. A mode without one says what happens instead.
+        let json = r#"{"run":{"demo":"start.cmd dev","production":"start.cmd"},"update":{"command":{"production":"start.cmd update"}}}"#;
+        assert_eq!(
+            update(&with(json, Some("production"))).unwrap().1,
+            "start.cmd update"
+        );
+        let r = with(json, Some("demo"));
+        assert_eq!(r.update_task, None);
+        assert!(r.warnings.iter().any(|w| w.contains("no update command")));
+
+        // Mistakes are reported by name, not guessed at.
+        for (json, says) in [
+            (r#"{"update":{"command":"x","restart":"never"}}"#, "never"),
+            (r#"{"update":{"production":"x"}}"#, "production"),
+            (r#"{"update":{"restart":"self"}}"#, "command"),
+        ] {
+            let r = with(json, None);
+            assert_eq!(r.source, None);
+            assert!(
+                r.warnings.iter().any(|w| w.contains(says)),
+                "{json}: {:?}",
+                r.warnings
+            );
+        }
     }
 
     #[test]

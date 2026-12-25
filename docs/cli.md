@@ -41,6 +41,8 @@ keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [-
                   [--env-file .env.local, none unlinks it]
                   [--health /health, none removes it] [--health-restart true|false]
                   [--before-start <task>, none turns it off]
+                  [--auto-update now|03:00|none] [--stop-to-build true|false]
+                  [--update-task <task>, none turns it off] [--update-self-restart true|false]
 keeprun env <app>                      Show variables (secrets masked, --reveal to show), the
                                        env file keys, and keys changed since the app started
 keeprun env <app> -e K=V [--secret]    Set variables
@@ -66,7 +68,8 @@ keeprun logs <app> [-n 200] [-f]       Recent lines, -f to follow
 keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward its Git
     [--no-migrate]                     branch, then run its install task when dependencies
                                        changed, its build task when it has one, its migrate
-                                       task when migrations changed, and restart it. Never
+                                       task when migrations changed, and restart it. An app
+                                       with its own update command runs that instead. Never
                                        merges. `keeprun pull` is the same command.
 keeprun issue <app>                    Errors the app printed while running, as a prompt for a coding agent
 keeprun issue <app> --clear            Dismiss them
@@ -124,19 +127,20 @@ A project can tell Keeprun how to run it, so detection does not guess. Put `keep
 project root, or a `"keeprun"` key in `package.json`:
 
 ```json
-{ "run": "start.cmd", "tasks": { "update": "start.cmd update", "setup": "start.cmd setup" }, "port": 3000 }
+{ "run": "start.cmd", "update": "deploy.cmd", "tasks": { "setup": "start.cmd setup" }, "port": 3000 }
 ```
 
 | Field | Meaning |
 |---|---|
 | `run` | The command that starts the app. It is offered first. The detected commands stay as alternatives. |
 | `tasks` | Task name to command. When present, these are the app's tasks instead of the detected ones. |
+| `update` | The project's own update command. An update runs it in place of the install, build and migrate tasks. See [Your own update command](#your-own-update-command). |
 | `port` | The port the app listens on. Sets PORT, unless the linked env file sets PORT: the file wins, so editing it there takes effect. |
 
 ### Commands per mode
 
-The same project often runs one way on a developer's machine and another on a server. `run`, and
-any task, can name a command per mode instead of one for all:
+The same project often runs one way on a developer's machine and another on a server. `run`,
+any task, and the `command` of `update` can name a command per mode instead of one for all:
 
 ```json
 {
@@ -158,8 +162,12 @@ valid.
 All fields are optional. `keeprun.json` wins over the `package.json` key, and the Add dialog says
 when both exist. A file that does not parse is reported and ignored. A command whose first word is
 a file in the project folder (`start.cmd`) is kept as written, any other is resolved to a full path
-on PATH, as detected commands are. Tasks run only on demand: Keeprun never runs a task named
-`update` on a timer. The file is read when the app is added, from a folder or a fresh clone.
+on PATH, as detected commands are. Tasks run only on demand, also one named `update`: only
+the `update` field makes a command part of an update. The file is read when the app is added, from
+a folder or a fresh clone. For an app added before, use `keeprun set` or Settings.
+
+Keeprun 0.10 and older do not know `update` and report a file that has it as not valid, so update
+Keeprun first.
 
 ## Tasks
 
@@ -211,6 +219,9 @@ reported, not touched.
   when the app has one, the migrate task when a migration changed, and restart the app when it
   runs. Each task shows in the app's task log. Git runs as you, with your credentials: in the
   desktop app or the CLI, never in the agent.
+- **Your own command instead.** A project that knows how it updates names one command, and
+  Keeprun runs that in place of install, build and migrate. See
+  [Your own update command](#your-own-update-command).
 - **The build task** is the saved task named `build`, or else the first one whose name or
   command builds: `npm run build`, `tsc`, `dotnet build`, `vite build` and similar. Watchers,
   dev servers and checks (`build:watch`, `build:dev`, `lint`) are never picked. The Add app
@@ -242,6 +253,40 @@ reported, not touched.
   update stops the app before the build and starts it again afterwards, also when the build
   fails. The app is down for the build, so pair it with a timed update at a quiet hour. A build
   task that writes next to the running build (Next.js: `NEXT_DIST_DIR`) avoids the downtime.
+
+### Your own update command
+
+Keeprun decides when an update runs, and the project can decide how. Name the command in
+`keeprun.json`:
+
+```json
+{ "run": "start.cmd", "update": { "command": "start.cmd update --no-pull", "restart": "self" } }
+```
+
+| Field | Meaning |
+|---|---|
+| `command` | Runs after the pull, in place of the install, build and migrate tasks. One command, or one [per mode](#commands-per-mode). |
+| `restart` | `keeprun` (the default): Keeprun restarts the app when the command succeeded. `self`: the command puts the new code live itself, such as a build beside the running app that is then swapped in. Keeprun does not restart the app. |
+
+`"update": "deploy.cmd"` is short for a command after which Keeprun restarts the app. For an app
+that is in Keeprun already, pick one of its saved tasks under **How an update runs** in Settings, or:
+
+```powershell
+keeprun set hr-portal --update-task update --update-self-restart true
+```
+
+- **Same triggers, same log.** `keeprun update`, **Update and restart** and automatic updates all
+  run it. Its output is in the app's log, and a notification says how an automatic update ended.
+  When it exits with an error, the update stops there and Keeprun does not restart the app.
+- **Leave the pull to Keeprun.** Keeprun pulls first, as you, with your Git credentials. The
+  command then runs in the agent, as LocalSystem, where Git has no credentials and refuses
+  repositories another account owns. A script that also pulls needs a way to skip that part.
+- **Behind the code.** Keeprun remembers the commit the command last succeeded on. When the
+  checkout moves on another way, the app shows as behind, as with a build task.
+- **Nothing is guessed.** No install, build or migrate step is added, and none is reported as
+  missing. `--no-migrate` is refused, and `--no-restart` too with `"restart": "self"`, since the
+  command decides both. **Stop the app while an update builds it** still works: the app is
+  stopped for the command and started afterwards.
 
 Exit code is 1 on any error, with the message on stderr. `keeprun run` exits with the task's
 exit code.

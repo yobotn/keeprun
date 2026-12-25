@@ -50,6 +50,16 @@ test("a build run from the Tasks tab is busy too", () => {
   });
 });
 
+test("the project's own update command is an update, not a build", () => {
+  const own = { update_task: "update", build: { ...build, task: "update" } };
+  assert.equal(codeState({ app: app({ ...own, task: task("update") }), git: inSync, progress: null, now }).step, "update");
+  // A task only named update is any other task.
+  assert.equal(codeState({ app: app({ task: task("update") }), git: inSync, progress: null, now }).step, "task");
+  // It just ended: the app list may still say the app is behind.
+  const ended = update({ running: false, finishedAt: now - 100, done: ["update"] });
+  assert.equal(codeState({ app: app(own), git: inSync, progress: ended, now }).kind, "up-to-date");
+});
+
 test("behind only when nothing runs and the remote has commits", () => {
   assert.deepEqual(codeState({ app: app(), git: behind, progress: null, now }), { kind: "behind", commits: 3 });
   // The update covers the build, so behind wins over a stale build.
