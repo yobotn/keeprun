@@ -573,10 +573,10 @@
   <AddAppDialog
     folder={addFolder}
     onclose={() => ((adding = false), (addFolder = undefined))}
-    onadded={(app) => {
+    onadded={(app, to) => {
       adding = false;
       addFolder = undefined;
-      select(app.id, "logs");
+      select(app.id, to ?? "logs");
       refresh();
     }}
   />

@@ -489,6 +489,8 @@ const he: Catalog = {
   "add.envTemplate": "תבנית",
   "add.envHint": "נקרא בכל הפעלה של האפליקציה. ערכו את הקובץ והפעילו מחדש כדי להחיל.",
   "add.startNow": "הפעלה עכשיו",
+  "add.installFirst": "התקנת התלויות תחילה ({command})",
+  "add.cmdDetected": "זוהו",
   "add.updateCommand": "עדכונים מריצים את המשימה של הפרויקט עצמו: {task}.",
   "add.chooseFolder": "בחרו את התיקייה שבה נמצאת האפליקציה.",
   "add.saveAndStart": "שמירה והפעלה",

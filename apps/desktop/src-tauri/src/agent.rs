@@ -47,6 +47,7 @@ impl Agent {
             name: Some(name.to_string()),
             command: None,
             restart: false,
+            start: false,
         };
         self.call(
             Method::POST,

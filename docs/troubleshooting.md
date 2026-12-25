@@ -35,9 +35,10 @@ The service runs as LocalSystem with the machine PATH. Use full paths in the com
 detector does this), and set variables your terminal profile normally sets in the
 Environment tab. `keeprun detect <folder>` shows the paths Keeprun would use.
 
-**"node_modules is missing."**
-Run `npm install` (or `pnpm install`, `yarn`) in the app folder once. Keeprun does not install
-dependencies.
+**Dependencies are not installed (no `node_modules`).**
+The Add dialog offers "Install dependencies first": it runs the app's `install` task, then
+starts the app when the install succeeds. For an app already added, run the `install` task in
+the Tasks tab. When the project's `keeprun.json` names its own tasks, run the one that installs.
 
 **An app is Failed.**
 It crashed more times in a row than "Max restarts" allows. Read the Logs tab, fix the cause,

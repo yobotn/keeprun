@@ -474,6 +474,8 @@ const catalog: Catalog = {
   "add.envTemplate": "テンプレート",
   "add.envHint": "アプリの起動のたびに読み込まれます。ファイルを編集したら、再起動して反映してください。",
   "add.startNow": "今すぐ開始",
+  "add.installFirst": "先に依存関係をインストールする ({command})",
+  "add.cmdDetected": "検出",
   "add.updateCommand": "更新ではプロジェクト独自のタスクを実行します: {task}。",
   "add.chooseFolder": "アプリのあるフォルダーを選択してください。",
   "add.saveAndStart": "保存して開始",

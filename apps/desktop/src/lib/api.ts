@@ -377,6 +377,10 @@ export interface Detection {
   /** The task in `tasks` that is the project's own update command. */
   update_task?: string | null;
   update_self_restart?: boolean;
+  /** How many of the first `suggestions` come from the project file. The rest were detected. */
+  own_commands?: number;
+  /** Set when the dependencies are not installed yet: the task in `tasks` that installs them. */
+  install_task?: string | null;
 }
 
 export interface EnvFile {
@@ -516,8 +520,9 @@ export const api = {
   start: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/start`),
   stop: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/stop`),
   restart: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/restart`),
-  /** With `restart`, the agent restarts the app once the task succeeds, or starts it if it ended or failed. */
-  runTask: (id: string, task: { name?: string; command?: string; restart?: boolean }) =>
+  /** With `restart`, the agent restarts the app once the task succeeds, or starts it if it ended or failed.
+   * With `start`, it starts an app that is not running once the task succeeds, also one never started. */
+  runTask: (id: string, task: { name?: string; command?: string; restart?: boolean; start?: boolean }) =>
     call<AppView>("POST", `/apps/${enc(id)}/tasks/run`, task),
   stopTask: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/tasks/stop`),
   issue: (id: string) => call<IssueReport>("GET", `/apps/${enc(id)}/issue`),

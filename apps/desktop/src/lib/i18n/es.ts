@@ -496,6 +496,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Plantilla",
   "add.envHint": "Se lee cada vez que se inicia la app. Edita el archivo y reinicia para aplicar los cambios.",
   "add.startNow": "Iniciar ahora",
+  "add.installFirst": "Instalar primero las dependencias ({command})",
+  "add.cmdDetected": "Detectados",
   "add.updateCommand": "Las actualizaciones usan la tarea propia del proyecto: {task}.",
   "add.chooseFolder": "Elige la carpeta donde está la aplicación.",
   "add.saveAndStart": "Guardar e iniciar",

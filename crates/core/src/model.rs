@@ -141,6 +141,10 @@ pub struct RunTask {
     /// When the task succeeds, restart the app, or start it if it ended or failed.
     #[serde(default)]
     pub restart: bool,
+    /// When the task succeeds, start the app if it is not running, also one that was
+    /// stopped or never started. For an install before the first start.
+    #[serde(default)]
+    pub start: bool,
 }
 
 /// The running or most recent task of an app.

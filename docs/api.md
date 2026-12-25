@@ -24,7 +24,7 @@ The full API is described in the [OpenAPI 3.1 specification](https://keeprun.app
 | POST | `/apps/{id}/stop` | | `AppView` |
 | POST | `/apps/{id}/restart` | | `AppView` |
 | POST | `/apps/{id}/outside/end` | | `AppView`. Ends the copies listed in `outside`. Starting the app ends them too. |
-| POST | `/apps/{id}/tasks/run` | `{name}` (saved task) or `{command}`, and `restart: true` to restart the app when it succeeds | `AppView` with `task`. Returns once started. 409 if a task is running. |
+| POST | `/apps/{id}/tasks/run` | `{name}` (saved task) or `{command}`, `restart: true` to restart the app when it succeeds, `start: true` to start an app that is not running when it succeeds | `AppView` with `task`. Returns once started. 409 if a task is running. |
 | DELETE | `/apps/{id}/migration` | | `AppView`. The database is up to date: clears `migration` without running anything. |
 | DELETE | `/apps/{id}/build` | | `AppView`. The app is built, e.g. from a terminal: the checked-out commit counts as built. |
 | POST | `/apps/{id}/tasks/stop` | | `AppView`. Ends the task's process tree. |

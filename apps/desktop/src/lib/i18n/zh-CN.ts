@@ -474,6 +474,8 @@ const catalog: Catalog = {
   "add.envTemplate": "模板",
   "add.envHint": "每次启动应用时读取。编辑文件后重启即可生效。",
   "add.startNow": "立即启动",
+  "add.installFirst": "先安装依赖 ({command})",
+  "add.cmdDetected": "检测到",
   "add.updateCommand": "更新会运行项目自己的任务：{task}。",
   "add.chooseFolder": "选择应用所在的文件夹。",
   "add.saveAndStart": "保存并启动",

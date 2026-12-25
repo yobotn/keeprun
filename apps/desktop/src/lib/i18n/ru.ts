@@ -498,6 +498,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Шаблон",
   "add.envHint": "Читается при каждом запуске приложения. Измените файл и перезапустите, чтобы применить.",
   "add.startNow": "Запустить сейчас",
+  "add.installFirst": "Сначала установить зависимости ({command})",
+  "add.cmdDetected": "Найденные",
   "add.updateCommand": "Обновления запускают собственную задачу проекта: {task}.",
   "add.chooseFolder": "Выберите папку, в которой находится приложение.",
   "add.saveAndStart": "Сохранить и запустить",

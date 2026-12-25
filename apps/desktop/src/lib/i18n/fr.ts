@@ -502,6 +502,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Modèle",
   "add.envHint": "Lu à chaque démarrage de l’app. Modifiez le fichier, puis redémarrez pour appliquer.",
   "add.startNow": "Démarrer maintenant",
+  "add.installFirst": "Installer d'abord les dépendances ({command})",
+  "add.cmdDetected": "Détectées",
   "add.updateCommand": "Les mises à jour lancent la tâche propre au projet : {task}.",
   "add.chooseFolder": "Choisissez le dossier où se trouve l'application.",
   "add.saveAndStart": "Enregistrer et démarrer",

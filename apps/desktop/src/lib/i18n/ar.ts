@@ -514,6 +514,8 @@ const ar: Catalog = {
   "add.envTemplate": "قالب",
   "add.envHint": "يُقرأ في كل مرة يبدأ فيها التطبيق. عدّل الملف ثم أعد التشغيل لتطبيق التغييرات.",
   "add.startNow": "البدء الآن",
+  "add.installFirst": "تثبيت الاعتماديات أولًا ({command})",
+  "add.cmdDetected": "المكتشفة",
   "add.updateCommand": "تشغّل التحديثات مهمة المشروع نفسه: {task}.",
   "add.chooseFolder": "يُرجى اختيار المجلد الذي يوجد فيه التطبيق.",
   "add.saveAndStart": "حفظ وبدء",

@@ -1599,6 +1599,7 @@ impl Supervisor {
     ) -> Result<u64, SupError> {
         let spec = m.spec.read().unwrap().clone();
         let restart = req.restart;
+        let start = req.start;
         let (name, command) = match (req.name, req.command) {
             (Some(n), None) => {
                 let t = spec.tasks.iter().find(|t| t.name == n).ok_or_else(|| {
@@ -1744,15 +1745,18 @@ impl Supervisor {
             if is(update::update_task(&spec)) && migrate::task(&spec.tasks).is_none() {
                 sup.accept_migrations(&m2);
             }
-            if restart {
+            if restart || start {
                 let state = m2.state();
                 let result = if state.is_active() {
+                    if !restart {
+                        return;
+                    }
                     m2.logs.push(
                         Stream::System,
                         format!("Task {label} succeeded. Restarting."),
                     );
                     sup.restart(&id2).await.map(|_| ())
-                } else if matches!(state, AppState::Failed | AppState::Exited) {
+                } else if start || matches!(state, AppState::Failed | AppState::Exited) {
                     m2.logs
                         .push(Stream::System, format!("Task {label} succeeded. Starting."));
                     sup.start(&id2).map(|_| ())
@@ -1814,6 +1818,7 @@ impl Supervisor {
             name: Some(task.clone()),
             command: None,
             restart: false,
+            start: false,
         };
         let seq = match self.start_task(m, &spec.id, req) {
             Ok(seq) => seq,
@@ -2759,6 +2764,7 @@ mod tests {
                 name: Some("hello".into()),
                 command: None,
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -2781,6 +2787,7 @@ mod tests {
                 name: None,
                 command: Some("exit /b 3".into()),
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -2794,6 +2801,7 @@ mod tests {
                     name: Some("nope".into()),
                     command: None,
                     restart: false,
+                    start: false,
                 }
             ),
             Err(SupError::NotFound(_))
@@ -2804,6 +2812,7 @@ mod tests {
                 name: None,
                 command: Some("ping -n 60 127.0.0.1 >nul".into()),
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -2814,6 +2823,7 @@ mod tests {
                     name: Some("hello".into()),
                     command: None,
                     restart: false,
+                    start: false,
                 }
             ),
             Err(SupError::Conflict(_))
@@ -2892,6 +2902,7 @@ mod tests {
                 name: None,
                 command: Some("echo TypeError: from task".into()),
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -3071,6 +3082,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_task_can_start_an_app_never_started() {
+        let s = sup("task-start");
+        let id = app(
+            &s,
+            "fresh",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::Never,
+            0,
+        );
+        s.update(
+            &id,
+            tasks(&[("install", "echo installing"), ("broken", "exit /b 4")]),
+        )
+        .unwrap();
+        let run = |name: &str| RunTask {
+            name: Some(name.into()),
+            command: None,
+            restart: false,
+            start: true,
+        };
+        // A failed install leaves the app as it was.
+        s.run_task(&id, run("broken")).unwrap();
+        assert_eq!(wait_task(&s, &id, 10).await.exit_code, Some(4));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!s.view(&id).unwrap().state.is_active());
+        s.run_task(&id, run("install")).unwrap();
+        assert_eq!(
+            wait_for(&s, &id, AppState::Running, 10).await,
+            AppState::Running
+        );
+        s.stop(&id).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn task_before_start_gates_the_start() {
         let s = sup("prestart");
         let id = app(
@@ -3206,6 +3251,7 @@ mod tests {
                 name: Some("migrate".into()),
                 command: None,
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -3323,6 +3369,7 @@ mod tests {
                 name: Some("build".into()),
                 command: None,
                 restart: false,
+                start: false,
             },
         )
         .unwrap();
@@ -3355,6 +3402,7 @@ mod tests {
             name: Some(name.into()),
             command: None,
             restart: false,
+            start: false,
         };
         s.run_task(&id, run("update")).unwrap();
         assert_eq!(wait_task(&s, &id, 10).await.exit_code, Some(0));
@@ -3392,6 +3440,7 @@ mod tests {
                 name: Some("hello".into()),
                 command: None,
                 restart: true,
+                start: false,
             },
         )
         .unwrap();

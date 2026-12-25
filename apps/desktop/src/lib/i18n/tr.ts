@@ -478,6 +478,8 @@ const tr: Catalog = {
   "add.envTemplate": "Şablon",
   "add.envHint": "Uygulama her başladığında okunur. Dosyayı düzenleyin, uygulamak için yeniden başlatın.",
   "add.startNow": "Şimdi başlat",
+  "add.installFirst": "Önce bağımlılıkları yükle ({command})",
+  "add.cmdDetected": "Algılanan",
   "add.updateCommand": "Güncellemeler projenin kendi görevini çalıştırır: {task}.",
   "add.chooseFolder": "Uygulamanın bulunduğu klasörü seçin.",
   "add.saveAndStart": "Kaydet ve başlat",

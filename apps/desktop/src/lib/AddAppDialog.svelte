@@ -1,11 +1,11 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { FileCog, FolderOpen, GitBranch, TriangleAlert, X } from "@lucide/svelte";
+  import { Download, FileCog, FolderOpen, GitBranch, TriangleAlert, X } from "@lucide/svelte";
   import { api, desktop, type AppView, type Detection } from "./api";
   import { t } from "./i18n/index.svelte";
 
   // `folder` comes from the Explorer menu: skip the picker and detect it right away.
-  let { folder, onclose, onadded }: { folder?: string; onclose: () => void; onadded: (app: AppView) => void } = $props();
+  let { folder, onclose, onadded }: { folder?: string; onclose: () => void; onadded: (app: AppView, tab?: "tasks") => void } = $props();
 
   let dialog: HTMLDialogElement;
   let cwd = $state("");
@@ -18,6 +18,10 @@
   let envFile = $state("");
   let portEdited = $state(false);
   let startNow = $state(true);
+  /** Run the install task before the first start. Offered when dependencies are missing. */
+  let installFirst = $state(true);
+  /** Which commands the picker lists: the project file's own, or the detected ones. */
+  let cmdTab = $state<"own" | "detected">("own");
   let error = $state("");
   let busy = $state(false);
   /** Where the app comes from. A Git repository is cloned first, then its clone is detected. */
@@ -96,10 +100,20 @@
       pickEnv(d.env_files.find((f) => !f.template)?.name ?? "");
       command = d.suggestions[0]?.command ?? "";
       custom = d.suggestions.length === 0;
+      cmdTab = "own";
+      installFirst = true;
     } catch (e) {
       error = String(e);
     }
   }
+
+  const own = $derived(detection?.own_commands ?? 0);
+  /** Two lists only when the project file names commands and others were detected too. */
+  const split = $derived(own > 0 && own < (detection?.suggestions.length ?? 0));
+  const listed = $derived(
+    !detection ? [] : !split ? detection.suggestions : cmdTab === "own" ? detection.suggestions.slice(0, own) : detection.suggestions.slice(own),
+  );
+  const installTask = $derived(detection?.tasks.find((task) => task.name === detection?.install_task));
 
   const selectedEnv = $derived(detection?.env_files.find((f) => f.name === envFile));
 
@@ -140,7 +154,15 @@
         update_task: detection?.update_task ?? null,
         update_self_restart: detection?.update_self_restart ?? false,
       });
-      if (startNow) {
+      if (installTask && installFirst) {
+        try {
+          // The agent starts the app when the install succeeds. Its output shows in Tasks.
+          app = await api.runTask(app.id, { name: installTask.name, start: startNow });
+          return onadded(app, "tasks");
+        } catch {
+          // The app was saved. Why the task did not start shows in Logs.
+        }
+      } else if (startNow) {
         try {
           app = await api.start(app.id);
         } catch {
@@ -256,6 +278,14 @@
         <p class="alert alert-warn flex items-start gap-2"><TriangleAlert size={14} class="mt-0.5 shrink-0" />{w}</p>
       {/each}
 
+      {#if installTask}
+        <label class="alert alert-warn flex items-center gap-2">
+          <input type="checkbox" class="accent-[var(--accent)]" bind:checked={installFirst} />
+          <Download size={14} class="shrink-0" />
+          {t("add.installFirst", { command: installTask.label })}
+        </label>
+      {/if}
+
       <div class="flex gap-3">
         <div class="flex-1">
           <label class="label" for="a-name">{t("add.name")}</label>
@@ -278,8 +308,23 @@
 
       <fieldset class="min-w-0">
         <legend class="label">{t("add.command")}</legend>
+        {#if split}
+          <div class="mb-2 flex gap-1 rounded-md border border-border p-1" role="tablist">
+            {#each [["own", detection.source ?? ""], ["detected", t("add.cmdDetected")]] as const as [k, label]}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={cmdTab === k}
+                class="flex flex-1 items-center justify-center rounded px-3 py-1 text-[13px] {cmdTab === k
+                  ? 'bg-bg-hover font-medium text-fg'
+                  : 'text-fg-muted hover:text-fg'}"
+                onclick={() => (cmdTab = k)}>{label}</button
+              >
+            {/each}
+          </div>
+        {/if}
         <div class="flex max-h-56 flex-col overflow-auto rounded-md border border-border">
-          {#each detection.suggestions as s}
+          {#each listed as s}
             <label class="flex cursor-default items-start gap-3 border-b border-border px-3 py-2 last:border-0 hover:bg-bg-hover">
               <input
                 type="radio"

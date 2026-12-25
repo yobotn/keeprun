@@ -478,6 +478,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Sjabloon",
   "add.envHint": "Wordt bij elke start van de app gelezen. Bewerk het bestand en start opnieuw om toe te passen.",
   "add.startNow": "Nu starten",
+  "add.installFirst": "Eerst afhankelijkheden installeren ({command})",
+  "add.cmdDetected": "Gedetecteerd",
   "add.updateCommand": "Updates draaien de eigen taak van het project: {task}.",
   "add.chooseFolder": "Kies de map waarin de app staat.",
   "add.saveAndStart": "Opslaan en starten",

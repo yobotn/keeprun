@@ -992,7 +992,7 @@ async fn run() -> Result<()> {
                 };
                 println!("Env    {mark} {:<16}  {} variables", f.name, f.vars.len());
             }
-            for w in d.warnings {
+            for w in d.warnings.iter().cloned().chain(d.install_note()) {
                 println!("Warning  {w}");
             }
             return Ok(());
@@ -1065,6 +1065,7 @@ async fn run() -> Result<()> {
                 name: Some(word),
                 command: None,
                 restart: false,
+                start: false,
             };
             let code = run_task(&c, &app, &body, false).await?;
             if code != 0 {
@@ -1184,7 +1185,7 @@ async fn run() -> Result<()> {
                 (name, _) => {
                     let d = detect::detect_in_mode(&cwd, mode.as_deref())
                         .map_err(anyhow::Error::msg)?;
-                    for w in &d.warnings {
+                    for w in d.warnings.iter().cloned().chain(d.install_note()) {
                         eprintln!("Warning: {w}");
                     }
                     let command = if command.is_empty() {
@@ -1706,11 +1707,13 @@ async fn run() -> Result<()> {
                     name: Some(name),
                     command: None,
                     restart: false,
+                    start: false,
                 },
                 (None, false) => RunTask {
                     name: None,
                     command: Some(join_command(&command)),
                     restart: false,
+                    start: false,
                 },
                 (Some(_), false) => bail!("Give a task name or a command after --, not both."),
                 (None, true) => bail!(
@@ -1996,6 +1999,7 @@ async fn migrate(c: &Client, a: &AppView, restart: bool) -> Result<()> {
         name: Some(t.name.clone()),
         command: None,
         restart: false,
+        start: false,
     };
     let code = run_task(c, id, &body, false).await?;
     if code != 0 {
@@ -2200,6 +2204,7 @@ async fn update_step(c: &Client, id: &str, step: &update::Step) -> Result<()> {
                 name: Some(task.to_string()),
                 command: None,
                 restart: false,
+                start: false,
             };
             let code = run_task(c, id, &body, false).await?;
             if code != 0 {

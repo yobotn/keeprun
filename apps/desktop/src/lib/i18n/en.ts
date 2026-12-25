@@ -476,6 +476,8 @@ export const en = {
   "add.envTemplate": "Template",
   "add.envHint": "Read every time the app starts. Edit the file, then restart to apply.",
   "add.startNow": "Start now",
+  "add.installFirst": "Install dependencies first ({command})",
+  "add.cmdDetected": "Detected",
   "add.updateCommand": "Updates run the project's own task: {task}.",
   "add.chooseFolder": "Choose the folder your app is in.",
   "add.saveAndStart": "Save and start",

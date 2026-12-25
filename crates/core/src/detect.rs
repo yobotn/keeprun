@@ -67,6 +67,25 @@ pub struct Detection {
     /// The update command puts the new code live itself, so Keeprun does not restart the app.
     #[serde(default)]
     pub update_self_restart: bool,
+    /// How many of the first `suggestions` come from the project file. The rest were detected.
+    #[serde(default)]
+    pub own_commands: usize,
+    /// Set when the dependencies are not installed yet (no `node_modules`): the task in
+    /// `tasks` that installs them. The app cannot start before it ran.
+    #[serde(default)]
+    pub install_task: Option<String>,
+}
+
+impl Detection {
+    /// What to tell the user when the dependencies are not installed yet.
+    pub fn install_note(&self) -> Option<String> {
+        let name = self.install_task.as_ref()?;
+        let task = self.tasks.iter().find(|t| &t.name == name)?;
+        Some(format!(
+            "Dependencies are not installed. Run the task \"{name}\" ({}) before starting.",
+            task.label
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -240,6 +259,17 @@ pub fn detect_in_mode(dir: &Path, mode: Option<&str>) -> Result<Detection, Strin
     };
     d.env_files = env_files;
     apply_project_file(dir, &mut d, mode.map(str::trim).filter(|m| !m.is_empty()));
+    // The project file's tasks replace the detected ones. Without the install task, the
+    // user installs with the project's own means.
+    if let Some(t) = &d.install_task {
+        if !d.tasks.iter().any(|x| &x.name == t) {
+            d.install_task = None;
+            d.warnings.push(
+                "Dependencies are not installed. Install them in the folder before starting."
+                    .into(),
+            );
+        }
+    }
     Ok(d)
 }
 
@@ -532,12 +562,17 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
             }
         }
         // Inserted last first, so the one in use ends up at the top.
+        let mut own = 0;
         for (run, m) in picked.into_iter().rev() {
             let run = run.trim();
             if run.is_empty() {
                 continue;
             }
             let command = resolve_command(dir, run, &mut d.warnings);
+            // Two modes with the same command make one row.
+            if !d.suggestions.iter().take(own).any(|s| s.command == command) {
+                own += 1;
+            }
             d.suggestions.retain(|s| s.command != command);
             d.suggestions.insert(
                 0,
@@ -552,6 +587,7 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
                 },
             );
         }
+        d.own_commands = own;
     }
     if let Some(tasks) = p.tasks {
         let mut skipped = vec![];
@@ -661,11 +697,8 @@ fn detect_node(dir: &Path) -> Detection {
     let has_deps = ["dependencies", "devDependencies"]
         .iter()
         .any(|k| pkg[k].as_object().is_some_and(|m| !m.is_empty()));
-    if has_deps && !dir.join("node_modules").is_dir() {
-        warnings.push(format!(
-            "node_modules is missing. Run \"{pm} install\" in the folder before starting."
-        ));
-    }
+    let install_task =
+        (has_deps && !dir.join("node_modules").is_dir()).then(|| "install".to_string());
 
     // Production style scripts first: an internal app host should prefer "start".
     let order = ["start", "serve", "preview", "prod", "dev"];
@@ -746,6 +779,8 @@ fn detect_node(dir: &Path) -> Detection {
         mode: None,
         update_task: None,
         update_self_restart: false,
+        own_commands: 0,
+        install_task,
     }
 }
 
@@ -892,6 +927,8 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         mode: None,
         update_task: None,
         update_self_restart: false,
+        own_commands: 0,
+        install_task: None,
     }
 }
 
@@ -1014,6 +1051,8 @@ fn detect_python(dir: &Path) -> Detection {
         mode: None,
         update_task: None,
         update_self_restart: false,
+        own_commands: 0,
+        install_task: None,
     }
 }
 
@@ -1063,6 +1102,8 @@ fn detect_custom(dir: &Path) -> Detection {
         mode: None,
         update_task: None,
         update_self_restart: false,
+        own_commands: 0,
+        install_task: None,
     }
 }
 
@@ -1192,6 +1233,36 @@ mod tests {
             .unwrap()
             .command
             .contains("run -c Release --no-launch-profile --project Api.csproj"));
+    }
+
+    #[test]
+    fn missing_dependencies_name_the_install_task() {
+        let d = tmp("missing-deps");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"start":"node s.js"},"dependencies":{"a":"1"}}"#,
+        )
+        .unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.install_task.as_deref(), Some("install"));
+        assert!(r.install_note().unwrap().contains("npm install"));
+        assert_eq!(r.own_commands, 0);
+        // Installed: nothing to do.
+        std::fs::create_dir(d.join("node_modules")).unwrap();
+        assert_eq!(detect(&d).unwrap().install_task, None);
+        std::fs::remove_dir(d.join("node_modules")).unwrap();
+        // The project file's tasks replace the install task: a plain warning is left.
+        std::fs::write(
+            d.join(PROJECT_FILE),
+            r#"{ "run": "node s.js", "tasks": { "setup": "node setup.js" } }"#,
+        )
+        .unwrap();
+        let r = detect(&d).unwrap();
+        assert_eq!(r.install_task, None);
+        assert!(r.warnings.iter().any(|w| w.contains("not installed")));
+        // Its run command comes first and is counted as the project's own.
+        assert_eq!(r.own_commands, 1);
+        assert!(r.suggestions.len() > 1);
     }
 
     #[test]

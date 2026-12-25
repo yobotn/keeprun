@@ -671,6 +671,7 @@ impl Server {
             name: Some(task.into()),
             command: None,
             restart: false,
+            start: false,
         };
         let _: AppView = self
             .client

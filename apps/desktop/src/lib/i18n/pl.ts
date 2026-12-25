@@ -501,6 +501,8 @@ const catalog: Catalog = {
   "add.envTemplate": "Szablon",
   "add.envHint": "Odczytywany przy każdym uruchomieniu aplikacji. Edytuj plik i uruchom ponownie, aby zastosować.",
   "add.startNow": "Uruchom teraz",
+  "add.installFirst": "Najpierw zainstaluj zależności ({command})",
+  "add.cmdDetected": "Wykryte",
   "add.updateCommand": "Aktualizacje uruchamiają własne zadanie projektu: {task}.",
   "add.chooseFolder": "Wybierz folder, w którym znajduje się aplikacja.",
   "add.saveAndStart": "Zapisz i uruchom",

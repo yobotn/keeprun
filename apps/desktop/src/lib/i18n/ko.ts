@@ -473,6 +473,8 @@ const catalog: Catalog = {
   "add.envTemplate": "템플릿",
   "add.envHint": "앱이 시작될 때마다 읽습니다. 파일을 수정한 뒤 다시 시작하면 적용됩니다.",
   "add.startNow": "지금 시작",
+  "add.installFirst": "먼저 종속성 설치 ({command})",
+  "add.cmdDetected": "감지됨",
   "add.updateCommand": "업데이트는 프로젝트 자체 작업을 실행합니다: {task}.",
   "add.chooseFolder": "앱이 있는 폴더를 선택하세요.",
   "add.saveAndStart": "저장 후 시작",
