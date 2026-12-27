@@ -349,6 +349,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "有任务正在运行",
   "tasks.runName": "运行 {name}",
   "tasks.none": "没有已保存的任务。",
+  "tasks.saved": "已保存的任务",
   "tasks.available": "项目中可用",
   "tasks.saveName": "将 {name} 保存为任务",
   "tasks.add": "添加任务",

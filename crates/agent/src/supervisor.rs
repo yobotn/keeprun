@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
@@ -191,6 +192,8 @@ struct Runtime {
 pub struct LogHub {
     tx: broadcast::Sender<LogLine>,
     buffer: Mutex<VecDeque<LogLine>>,
+    /// The user started a run and its first line was not added yet.
+    fresh: AtomicBool,
     file: Mutex<Option<(PathBuf, File)>>,
     /// Errors in the app output of the current run. Task output does not count.
     issue: Mutex<IssueTracker>,
@@ -217,12 +220,21 @@ impl LogHub {
         LogHub {
             tx,
             buffer: Mutex::new(VecDeque::with_capacity(LOG_BUFFER_LINES)),
+            fresh: AtomicBool::new(false),
             file: Mutex::new(file),
             issue: Mutex::default(),
             migration: Mutex::default(),
             levels: Mutex::default(),
             phase: Mutex::default(),
         }
+    }
+
+    /// A run the user starts shows alone: the app output of earlier runs leaves the buffer,
+    /// and the next line tells open log views to drop it too. Task output stays, and the
+    /// log file keeps every run.
+    fn new_run(&self) {
+        self.buffer.lock().unwrap().retain(|l| l.task);
+        self.fresh.store(true, Ordering::Relaxed);
     }
 
     pub fn push(&self, stream: Stream, text: String) {
@@ -259,6 +271,7 @@ impl LogHub {
             text,
             task,
             level,
+            new_run: !task && !stale && self.fresh.swap(false, Ordering::Relaxed),
         };
         {
             let mut buf = self.buffer.lock().unwrap();
@@ -1213,6 +1226,9 @@ impl Supervisor {
         rt.state = Some(AppState::Starting);
         rt.exit_code = None;
         rt.next_restart_at = None;
+        if reset_restarts {
+            m.logs.new_run();
+        }
         if reset_restarts && rt.restarts > 0 {
             let n = rt.restarts;
             rt.restarts = 0;
@@ -2950,6 +2966,33 @@ mod tests {
             job::process_name(pid).is_none(),
             "process {pid} still alive after stop"
         );
+    }
+
+    #[tokio::test]
+    async fn start_by_hand_shows_the_new_run_alone() {
+        let s = sup("new-run");
+        let id = app(
+            &s,
+            "sleeper",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::OnFailure,
+            5,
+        );
+        s.start(&id).unwrap();
+        wait_for(&s, &id, AppState::Running, 5).await;
+        let logs = &s.get(&id).unwrap().logs;
+        logs.push_line(Stream::Stdout, "task output".into(), true, false);
+        s.restart(&id).await.unwrap();
+        let lines = s.recent_logs(&id, LOG_BUFFER_LINES).unwrap();
+        let own: Vec<&LogLine> = lines.iter().filter(|l| !l.task).collect();
+        // The first run's lines are gone, and one line tells open log views to drop them.
+        let started = own.iter().filter(|l| l.text.starts_with("Started:"));
+        assert_eq!(started.count(), 1, "{own:?}");
+        assert_eq!(own.iter().filter(|l| l.new_run).count(), 1, "{own:?}");
+        assert!(own[0].new_run, "{own:?}");
+        // Task output is not part of a run.
+        assert!(lines.iter().any(|l| l.task && l.text == "task output"));
+        s.stop(&id).await.unwrap();
     }
 
     #[tokio::test]

@@ -350,6 +350,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Er wordt een taak uitgevoerd",
   "tasks.runName": "{name} uitvoeren",
   "tasks.none": "Geen opgeslagen taken.",
+  "tasks.saved": "Opgeslagen taken",
   "tasks.available": "Beschikbaar in het project",
   "tasks.saveName": "{name} opslaan als taak",
   "tasks.add": "Taak toevoegen",

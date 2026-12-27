@@ -378,6 +378,7 @@ const ar: Catalog = {
   "tasks.aTaskRunning": "هناك مهمة قيد التشغيل",
   "tasks.runName": "تشغيل {name}",
   "tasks.none": "لا توجد مهام محفوظة.",
+  "tasks.saved": "المهام المحفوظة",
   "tasks.available": "المتاح في المشروع",
   "tasks.saveName": "حفظ {name} كمهمة",
   "tasks.add": "إضافة مهمة",

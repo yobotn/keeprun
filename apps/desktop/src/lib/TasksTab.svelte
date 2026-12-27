@@ -14,6 +14,7 @@
   let draft = $state<TaskSpec>({ name: "", command: "" });
 
   // Job scripts found in the app folder (build, test, migrate, install), so nobody has to guess.
+  // With a keeprun.json, its tasks come first and the scripts it replaced (package.json) follow.
   let found = $state<Suggestion[]>([]);
   // The app list is polled and each poll is a new object. Rescan only when the folder changes.
   const folder = $derived(app.cwd);
@@ -24,7 +25,7 @@
       .detect(cwd)
       .then((d) => {
         // Only one-off jobs. Server scripts (start, dev, serve) are the app's own command.
-        if (!stale) found = d.tasks;
+        if (!stale) found = [...d.tasks, ...(d.found_tasks ?? [])];
       })
       .catch(() => {
         if (!stale) found = [];
@@ -108,6 +109,7 @@
   <div class="max-h-[50%] shrink-0 overflow-auto border-b border-border px-6 py-4">
     <p class="hint !mt-0 mb-3">{t("tasks.intro")}</p>
 
+    <h3 class="mb-2 text-xs font-medium text-fg-muted">{t("tasks.saved")}</h3>
     {#if app.tasks.length || editing === -1}
       <ul class="flex flex-col overflow-hidden rounded-md border border-border">
         {#each app.tasks as task, i (task.name)}

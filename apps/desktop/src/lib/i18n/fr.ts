@@ -367,6 +367,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Une tâche est en cours d'exécution",
   "tasks.runName": "Exécuter {name}",
   "tasks.none": "Aucune tâche enregistrée.",
+  "tasks.saved": "Tâches enregistrées",
   "tasks.available": "Disponibles dans le projet",
   "tasks.saveName": "Enregistrer {name} comme tâche",
   "tasks.add": "Ajouter une tâche",

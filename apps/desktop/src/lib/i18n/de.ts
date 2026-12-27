@@ -350,6 +350,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Eine Aufgabe wird ausgeführt",
   "tasks.runName": "{name} ausführen",
   "tasks.none": "Keine gespeicherten Aufgaben.",
+  "tasks.saved": "Gespeicherte Aufgaben",
   "tasks.available": "Im Projekt verfügbar",
   "tasks.saveName": "{name} als Aufgabe speichern",
   "tasks.add": "Aufgabe hinzufügen",

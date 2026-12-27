@@ -349,6 +349,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "タスクを実行中です",
   "tasks.runName": "{name} を実行",
   "tasks.none": "保存されたタスクはありません。",
+  "tasks.saved": "保存されたタスク",
   "tasks.available": "プロジェクトで使用可能",
   "tasks.saveName": "{name} をタスクとして保存",
   "tasks.add": "タスクを追加",

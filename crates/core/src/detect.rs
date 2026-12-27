@@ -74,6 +74,11 @@ pub struct Detection {
     /// `tasks` that installs them. The app cannot start before it ran.
     #[serde(default)]
     pub install_task: Option<String>,
+    /// Detected one-off commands that the project file's tasks replaced, e.g. the scripts
+    /// of package.json next to a keeprun.json. Shown as a list of their own. Never saved
+    /// with the app and never run by an update.
+    #[serde(default)]
+    pub found_tasks: Vec<Suggestion>,
 }
 
 impl Detection {
@@ -591,6 +596,7 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
     }
     if let Some(tasks) = p.tasks {
         let mut skipped = vec![];
+        d.found_tasks = std::mem::take(&mut d.tasks);
         d.tasks = tasks
             .into_iter()
             .filter_map(|(name, cmds)| match cmds.for_mode(chosen.as_deref()) {
@@ -657,6 +663,8 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
     if p.port.is_some() {
         d.port = p.port;
     }
+    let own: Vec<&str> = d.tasks.iter().map(|t| t.command.as_str()).collect();
+    d.found_tasks.retain(|f| !own.contains(&f.command.as_str()));
     d.modes = modes;
     d.mode = chosen;
     d.warnings.dedup();
@@ -781,6 +789,7 @@ fn detect_node(dir: &Path) -> Detection {
         update_self_restart: false,
         own_commands: 0,
         install_task,
+        found_tasks: vec![],
     }
 }
 
@@ -929,6 +938,7 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         update_self_restart: false,
         own_commands: 0,
         install_task: None,
+        found_tasks: vec![],
     }
 }
 
@@ -1053,6 +1063,7 @@ fn detect_python(dir: &Path) -> Detection {
         update_self_restart: false,
         own_commands: 0,
         install_task: None,
+        found_tasks: vec![],
     }
 }
 
@@ -1104,6 +1115,7 @@ fn detect_custom(dir: &Path) -> Detection {
         update_self_restart: false,
         own_commands: 0,
         install_task: None,
+        found_tasks: vec![],
     }
 }
 
@@ -1294,6 +1306,10 @@ mod tests {
             tasks,
             [("setup", "start.cmd setup"), ("update", "start.cmd update")]
         );
+        // The detected ones are still listed, as a list of their own.
+        let found: Vec<&str> = r.found_tasks.iter().map(|t| t.label.as_str()).collect();
+        assert!(found.contains(&"npm run db:migrate"), "{found:?}");
+        assert!(!found.iter().any(|l| l.contains("start.cmd")), "{found:?}");
         assert_eq!(r.port, Some(3100));
         assert!(!r.warnings.iter().any(|w| w.contains("keeprun")));
     }

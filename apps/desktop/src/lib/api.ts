@@ -335,6 +335,8 @@ export interface LogLine {
   task?: boolean;
   /** Error or warning by the text of the line; null for other lines. Absent from older agents. */
   level?: "error" | "warn" | null;
+  /** The first line of a run the user started: the app output shown before it goes. */
+  new_run?: boolean;
 }
 
 /** An error line, or a line of the trace under one. Older agents only tell the stream. */
@@ -363,6 +365,8 @@ export interface Detection {
   name: string;
   suggestions: Suggestion[];
   tasks: Suggestion[];
+  /** Detected one-off commands that the project file's tasks replaced. Absent from older versions. */
+  found_tasks?: Suggestion[];
   port: number | null;
   /** `.env` and `.env.*` files in the folder. `.env` first, templates last. */
   env_files: EnvFile[];

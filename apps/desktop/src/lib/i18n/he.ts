@@ -359,6 +359,7 @@ const he: Catalog = {
   "tasks.aTaskRunning": "משימה רצה כעת",
   "tasks.runName": "הרצת {name}",
   "tasks.none": "אין משימות שמורות.",
+  "tasks.saved": "משימות שמורות",
   "tasks.available": "זמינות בפרויקט",
   "tasks.saveName": "שמירת {name} כמשימה",
   "tasks.add": "הוספת משימה",

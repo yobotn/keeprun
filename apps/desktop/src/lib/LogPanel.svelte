@@ -71,7 +71,12 @@
   function flush() {
     if (holding || pending.length === 0) return;
     if (replay) return;
-    const next = lines.concat(pending);
+    // A run started by hand shows alone: the app output before its first line goes. Task
+    // output stays, and the log file keeps every run.
+    let start = pending.length - 1;
+    while (start >= 0 && !pending[start].new_run) start--;
+    const next =
+      start < 0 ? lines.concat(pending) : [...lines.filter((l) => l.task), ...pending.filter((l, i) => l.task || i >= start)];
     pending = [];
     held = 0;
     lines = next.length > config.logMaxLines ? next.slice(next.length - config.logMaxLines) : next;

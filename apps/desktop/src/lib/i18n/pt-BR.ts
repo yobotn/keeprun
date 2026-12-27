@@ -362,6 +362,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Há uma tarefa em execução",
   "tasks.runName": "Executar {name}",
   "tasks.none": "Nenhuma tarefa salva.",
+  "tasks.saved": "Tarefas salvas",
   "tasks.available": "Disponíveis no projeto",
   "tasks.saveName": "Salvar {name} como tarefa",
   "tasks.add": "Adicionar tarefa",

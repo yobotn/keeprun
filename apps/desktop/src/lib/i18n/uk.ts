@@ -367,6 +367,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Виконується завдання",
   "tasks.runName": "Виконати {name}",
   "tasks.none": "Немає збережених завдань.",
+  "tasks.saved": "Збережені завдання",
   "tasks.available": "Доступно в проєкті",
   "tasks.saveName": "Зберегти {name} як завдання",
   "tasks.add": "Додати завдання",

@@ -369,6 +369,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "Trwa wykonywanie zadania",
   "tasks.runName": "Uruchom: {name}",
   "tasks.none": "Brak zapisanych zadań.",
+  "tasks.saved": "Zapisane zadania",
   "tasks.available": "Dostępne w projekcie",
   "tasks.saveName": "Zapisz {name} jako zadanie",
   "tasks.add": "Dodaj zadanie",

@@ -693,6 +693,10 @@ pub struct LogLine {
     /// client can tell it from an older agent that did not set it.
     #[serde(default)]
     pub level: Option<LogLevel>,
+    /// The first line of a run the user started. A log view drops the app output it showed
+    /// before this line. Task output stays.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub new_run: bool,
 }
 
 fn is_false(b: &bool) -> bool {

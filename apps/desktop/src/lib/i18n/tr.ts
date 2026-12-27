@@ -350,6 +350,7 @@ const tr: Catalog = {
   "tasks.aTaskRunning": "Bir görev çalışıyor",
   "tasks.runName": "Çalıştır: {name}",
   "tasks.none": "Kayıtlı görev yok.",
+  "tasks.saved": "Kayıtlı görevler",
   "tasks.available": "Projede kullanılabilir",
   "tasks.saveName": "{name} görevini kaydet",
   "tasks.add": "Görev ekle",

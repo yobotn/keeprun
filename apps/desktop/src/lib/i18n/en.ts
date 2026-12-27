@@ -349,6 +349,7 @@ export const en = {
   "tasks.aTaskRunning": "A task is running",
   "tasks.runName": "Run {name}",
   "tasks.none": "No saved tasks.",
+  "tasks.saved": "Saved tasks",
   "tasks.available": "Available in the project",
   "tasks.saveName": "Save {name} as a task",
   "tasks.add": "Add task",

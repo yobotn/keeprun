@@ -348,6 +348,7 @@ const catalog: Catalog = {
   "tasks.aTaskRunning": "작업이 실행 중입니다",
   "tasks.runName": "{name} 실행",
   "tasks.none": "저장된 작업이 없습니다.",
+  "tasks.saved": "저장된 작업",
   "tasks.available": "프로젝트에서 사용 가능",
   "tasks.saveName": "{name}을(를) 작업으로 저장",
   "tasks.add": "작업 추가",

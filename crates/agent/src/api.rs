@@ -297,6 +297,7 @@ async fn stream_logs(
                         text: format!("{n} lines skipped because the client was too slow."),
                         task: false,
                         level: None,
+                        new_run: false,
                     };
                     if send(&mut socket, &note).await.is_err() { return }
                 }
