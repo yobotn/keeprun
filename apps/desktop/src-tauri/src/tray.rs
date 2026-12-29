@@ -75,6 +75,8 @@ pub struct TrayText {
     copy_prompt: String,
     /// Notification after copying from the menu.
     copied: String,
+    /// Notification when Quit waits for an update of an app to end.
+    quit_waits: String,
 }
 
 impl Default for TrayText {
@@ -91,6 +93,7 @@ impl Default for TrayText {
             unhealthy: BTreeMap::new(),
             copy_prompt: "Copy fix prompt for {name}".into(),
             copied: "Fix prompt copied. Paste it into your coding agent.".into(),
+            quit_waits: "An app is being updated. Keeprun quits when the update ends.".into(),
         }
     }
 }
@@ -329,7 +332,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
             "show" => show_window(app),
-            "quit" => app.exit(0),
+            "quit" => crate::app_update::quit(app),
             id => {
                 if let Some(app_id) = id.strip_prefix(ISSUE_ITEM) {
                     copy_prompt(app.clone(), app_id.to_string());
@@ -443,6 +446,17 @@ fn refresh<R: Runtime>(app: &AppHandle<R>, apps: Option<&[AppView]>) {
         }
         let _ = t.set_tooltip(Some(&tip));
     }
+}
+
+/// Tell the user that Quit waits for the update of an app to end.
+pub fn notify_quit_waits<R: Runtime>(app: &AppHandle<R>) {
+    let body = app.state::<Tray>().text.lock().unwrap().quit_waits.clone();
+    let _ = app
+        .notification()
+        .builder()
+        .title("Keeprun")
+        .body(body)
+        .show();
 }
 
 /// Ids of apps whose errors wait for a coding agent to finish, as of the last poll. The UI

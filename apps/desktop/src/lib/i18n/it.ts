@@ -169,6 +169,7 @@ const catalog: Catalog = {
   },
   "tray.copyPrompt": "Copia il prompt di correzione per {name}",
   "tray.copied": "Prompt copiato. Incollalo nel tuo agente di programmazione.",
+  "tray.quitWaits": "Un'app è in aggiornamento. Keeprun si chiuderà al termine dell'aggiornamento.",
 
   // Overview
   "overview.restarting": "Terminata con codice {code}. Riavvio tra {seconds} s (tentativo {attempt}).",
@@ -205,6 +206,8 @@ const catalog: Catalog = {
   "overview.command": "Comando",
   "overview.pid": "PID",
   "overview.restart": "Riavvio",
+  "overview.settingsChanged": "Cartella, comando o ambiente sono cambiati dall'avvio dell'app. Riavvia per applicare.",
+  "overview.copyCommand": "Copia comando",
   "overview.envFileChanged": "{file} è cambiato dall’avvio dell’app. Riavvia per applicare.",
   "overview.envFileError": "File env non caricato: {error}",
   "overview.policyNever": "Mai",
@@ -237,6 +240,7 @@ const catalog: Catalog = {
   "overview.build": "La build è indietro rispetto al codice",
   "overview.buildCommits": "Compilata da {built}, estratto {commit}.",
   "overview.buildRun": "Compila e riavvia",
+  "overview.updateRun": "Esegui il comando di aggiornamento",
   "overview.buildRunHint": "Esegue l'attività {task}, poi riavvia l'app",
   "overview.buildFailed": "L'attività {task} non è riuscita. Vedi la scheda Attività.",
   "overview.buildDismissHint": "L'app è già compilata, per esempio da un terminale",
@@ -289,6 +293,7 @@ const catalog: Catalog = {
   "git.refresh": "Cerca nuovi commit",
   "git.refreshHint": "Esegue il fetch da {remote} per cercare nuovi commit. Non modifica mai i tuoi file.",
   "git.fetched": "Controllato {time}",
+  "git.notChecked": "Non ancora controllato",
   "git.fetchFailed": "Fetch non riuscito",
   "git.fetchFailedHint": "{error} Lo stato mostrato è dell'ultimo controllo riuscito.",
   "git.update": "Aggiorna",
@@ -309,6 +314,9 @@ const catalog: Catalog = {
   "git.discardHint": "Esegue git checkout -- {files}, poi rifà il pull",
   "git.built": "L'attività build è stata eseguita.",
   "git.seeTasks": "Vedi la scheda Attività.",
+  "git.notUpdated": "L'app non usa ancora il nuovo codice.",
+  "git.retry": "Riprova",
+  "git.noUpdateHint": "Gli aggiornamenti richiedono un branch che segue un branch remoto. Passa a un branch così dall'editor o dal terminale.",
   "git.autoUpdated": "Aggiornamento automatico {time}:",
   "prefs.gitFetch": "Cerca nuovi commit nei remoti Git",
   "prefs.gitFetchEvery": "Ogni {interval}",
@@ -343,6 +351,7 @@ const catalog: Catalog = {
   "logs.paused": "In pausa",
   "logs.live": "In tempo reale",
   "logs.connecting": "Connessione",
+  "logs.disconnected": "Connessione persa. Riconnessione in corso.",
   "logs.openFile": "Apri nell'editor alla riga {line}",
   "logs.fileNotFound": "Impossibile trovare {path}. Potrebbe essere stato spostato o eliminato dopo la stampa.",
   "logs.noEditor": "L'editor scelto nelle Preferenze non è installato. Scegline un altro.",
@@ -539,6 +548,8 @@ const catalog: Catalog = {
   // Errors raised in the UI
   "error.denied": "Il tuo account Windows non può usare l'agente Keeprun. Chiedi a un amministratore di aggiungerti al gruppo Keeprun Users, poi esci e accedi di nuovo.",
   "error.notAgent": "Un altro programma si spaccia per l'agente Keeprun, quindi Keeprun non si è connesso. Riavvia il servizio Keeprun Agent.",
+  "error.agentVersion": "Il servizio dell'agente è alla versione {agent} e questa finestra alla versione {desktop}. Reinstalla Keeprun o riavvia il servizio Keeprun Agent, così coincidono.",
+  "error.unreadableApps": "Salvate ma non caricate: {ids}. L'agente non è riuscito a leggerle, quindi mancano da questo elenco. Il motivo è in agent.log, nella cartella dei dati.",
   "error.unreachableDev":
     "Impossibile raggiungere l'agente di sviluppo all'indirizzo {url}. Avvialo con \"npm run dev:agent\".",
   "error.unreachableProd":

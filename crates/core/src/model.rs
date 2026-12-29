@@ -376,6 +376,44 @@ pub struct AppView {
     /// port and printed nothing that tells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<RunPhase>,
+    /// Things that will make a start or a task fail, found before anyone clicks. Checked
+    /// every 10 seconds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
+    /// Why the app is Failed when it did not crash its way there: the start itself failed, or
+    /// the task set to run before it did. None after crashes in a row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// The folder, command or environment was changed since this run started, so the app
+    /// still runs on the old ones until it restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_needed: bool,
+}
+
+/// Something about the app's folder, command or port that will make a start or a task fail.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    /// What is wrong and what to do, as a sentence or two.
+    pub text: String,
+    /// A command that fixes it, to copy into a terminal. None when there is no single one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// The app folder is gone, or the account the agent runs as cannot reach it.
+    FolderMissing,
+    /// Every user of the computer can change the folder the agent runs as LocalSystem.
+    FolderOpen,
+    /// Git refuses the repository for the account the agent runs as: another account owns it.
+    GitOwner,
+    /// The program a command starts with is not found for the account the agent runs as.
+    ProgramMissing,
+    /// Another program listens on the app's port.
+    PortInUse,
 }
 
 /// Where a running app is: its process is up, but is it serving yet?

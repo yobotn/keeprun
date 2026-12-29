@@ -82,6 +82,9 @@ pub struct Remotes {
     /// Commits behind the user was last told about, per folder. A notification goes out only
     /// when there are more.
     told: Mutex<HashMap<String, u32>>,
+    /// Why an app that updates on its own cannot, as last told per folder: the same reason
+    /// is not told again.
+    told_stuck: Mutex<HashMap<String, String>>,
 }
 
 impl Default for Remotes {
@@ -94,6 +97,7 @@ impl Default for Remotes {
             busy: Mutex::default(),
             checked: Mutex::default(),
             told: Mutex::default(),
+            told_stuck: Mutex::default(),
         }
     }
 }
@@ -175,6 +179,58 @@ impl Remotes {
         );
     }
 
+    /// The state read without a fetch. A pull by a task or from a terminal moved the branch:
+    /// the last check's record, which the sidebar counts from, follows it.
+    pub fn seen(&self, cwd: &str, status: &GitStatus) {
+        if let Some(c) = self.checked.lock().unwrap().get_mut(cwd) {
+            if c.status.as_ref() != Some(status) {
+                c.status = Some(status.clone());
+            }
+        }
+    }
+
+    /// Folders the last check found commits to pull in.
+    fn behind_folders(&self) -> Vec<String> {
+        self.checked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, c)| {
+                c.status
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.sync, Sync::Behind | Sync::Diverged))
+            })
+            .map(|(cwd, _)| cwd.clone())
+            .collect()
+    }
+
+    /// Tell the user once why an app that updates on its own cannot. `reason` None: it can
+    /// again, and the next reason is news.
+    fn stuck<R: Runtime>(&self, app: &AppHandle<R>, cwd: &str, name: &str, reason: Option<String>) {
+        let mut told = self.told_stuck.lock().unwrap();
+        let Some(reason) = reason else {
+            told.remove(cwd);
+            return;
+        };
+        if told.get(cwd) == Some(&reason) {
+            return;
+        }
+        told.insert(cwd.to_string(), reason.clone());
+        drop(told);
+        let title = self
+            .text
+            .lock()
+            .unwrap()
+            .failed_title
+            .replace("{name}", name);
+        let _ = app
+            .notification()
+            .builder()
+            .title(title)
+            .body(reason)
+            .show();
+    }
+
     pub(crate) fn checked(&self, cwd: &str) -> Option<Checked> {
         self.checked.lock().unwrap().get(cwd).cloned()
     }
@@ -235,6 +291,21 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
                 }
                 update_due(&handle, &automatic, &mut schedule).await;
             }
+            // Between fetches, read the folders that had commits to pull again without one:
+            // a pull by a task or from a terminal clears the count in the sidebar.
+            let handle2 = handle.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let state = handle2.state::<Remotes>();
+                for cwd in state.behind_folders() {
+                    if state.busy.lock().unwrap().contains(&cwd) {
+                        continue;
+                    }
+                    if let Ok(s) = keeprun_core::git::status(Path::new(&cwd)) {
+                        state.seen(&cwd, &s);
+                    }
+                }
+            })
+            .await;
             tokio::time::sleep(TICK).await;
         }
     });
@@ -262,9 +333,42 @@ async fn check_all<R: Runtime>(
             continue;
         }
         let _ = app.emit("git-checked", &checked);
-        let Ok(status) = result else { continue };
+        let auto = quiet.contains(&cwd.to_lowercase());
+        let status = match result {
+            Ok(s) => s,
+            Err(e) => {
+                // An app that updates on its own stops doing so while its remote cannot be
+                // read: nobody clicks, so nobody would see why.
+                if auto {
+                    state.stuck(app, &cwd, &name, Some(e));
+                }
+                continue;
+            }
+        };
+        if auto {
+            // Only a branch that is behind its remote, and nothing else, can fast-forward.
+            let text = state.text.lock().unwrap().clone();
+            let word = |key: &str, or: &str| {
+                text.words
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| or.to_string())
+            };
+            let reason = match status.sync {
+                Sync::Diverged => Some(word(
+                    "diverged",
+                    "This branch and its remote both have new commits, so a pull cannot \
+                     fast-forward. Merge or rebase in your editor or terminal.",
+                )),
+                Sync::Detached => Some(word("detached", "Detached HEAD")),
+                Sync::Gone => Some(word("gone", "Remote branch deleted")),
+                Sync::NoUpstream => Some(word("no_upstream", "Not tracking a remote branch")),
+                _ => None,
+            };
+            state.stuck(app, &cwd, &name, reason);
+        }
         let count = news(&mut state.told.lock().unwrap(), &cwd, &status);
-        let notify = state.notify.load(Ordering::Relaxed) && !quiet.contains(&cwd.to_lowercase());
+        let notify = state.notify.load(Ordering::Relaxed) && !auto;
         if let (Some(count), true) = (count, notify) {
             let text = state.text.lock().unwrap().clone();
             let upstream = status.upstream.as_deref().unwrap_or("");
@@ -314,6 +418,7 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
             .is_some_and(|s| s.sync == Sync::Behind && s.behind > 0);
         let at = checked.and_then(|c| c.at).unwrap_or(0);
         let stale = a.build.as_ref().is_some_and(|b| b.stale);
+        let mut timed = None;
         let go = if when == "now" {
             behind && sched.tried.get(id) != Some(&at) && {
                 sched.tried.insert(id.clone(), at);
@@ -326,10 +431,16 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
             let Some((_, day)) = in_window(now, h, m) else {
                 continue;
             };
-            (behind || stale) && sched.ran_on.get(id) != Some(&day) && {
-                sched.ran_on.insert(id.clone(), day);
-                true
-            }
+            // One try per check, so a failure is tried again after the next check within the
+            // hour, and not every half minute.
+            timed = Some(day);
+            (behind || stale)
+                && sched.ran_on.get(id) != Some(&day)
+                && sched.tried.get(id) != Some(&at)
+                && {
+                    sched.tried.insert(id.clone(), at);
+                    true
+                }
         };
         if !go {
             continue;
@@ -337,6 +448,10 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
         let Ok(p) = app_update::run(app, id, false, true).await else {
             continue;
         };
+        // Done for the day only when it worked.
+        if let (Some(day), None) = (timed, &p.error) {
+            sched.ran_on.insert(id.clone(), day);
+        }
         notify_update(app, &a.spec.name, &p, sched);
     }
 }

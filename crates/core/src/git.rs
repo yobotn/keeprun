@@ -340,7 +340,18 @@ pub fn pull(cwd: &Path, interactive: bool) -> Result<Pulled, String> {
         &["pull", "--ff-only", "--no-rebase", "--quiet", "--prune"],
         interactive,
         NETWORK,
-    )?;
+    )
+    .map_err(|e| {
+        // Killed at the time limit: most often Git waited for a sign-in nobody saw.
+        if e.contains("did not finish in") {
+            format!(
+                "{e} Git may have been waiting for a sign-in. Run git pull once in a terminal \
+                 in this folder to sign in, then update again."
+            )
+        } else {
+            e
+        }
+    })?;
     let after = git(cwd, &["rev-parse", "HEAD"], false, QUICK)?;
     let (before, after) = (before.trim(), after.trim());
     let (commits, dependencies, migrations) = if before == after {

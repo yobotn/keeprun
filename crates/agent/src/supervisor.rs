@@ -13,9 +13,9 @@ use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
     BuildStatus, EnvFileStatus, Event, EventKind, FreePort, FreePortRequest, HealthStatus,
-    IssueReport, LogLine, MigrationStatus, NewApp, OutsideCopy, PortHolder, PortKind, PortMismatch,
-    PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats, Stream, TaskRun,
-    TaskSpec, UpdateApp,
+    IssueReport, LogLine, MigrationStatus, NewApp, Notice, OutsideCopy, PortHolder, PortKind,
+    PortMismatch, PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats, Stream,
+    TaskRun, TaskSpec, UpdateApp,
 };
 use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
@@ -123,6 +123,8 @@ struct Managed {
     /// The build against the checked-out commit, from the last check. None without a build
     /// task or a Git repository.
     build: Mutex<Option<BuildStatus>>,
+    /// What will make a start or a task fail, from the last check.
+    notices: Mutex<Vec<Notice>>,
 }
 
 /// The commit the last build through Keeprun came from. Saved next to the app's logs.
@@ -133,6 +135,11 @@ struct Built {
 }
 
 type EnvVars = BTreeMap<String, String>;
+
+/// Said under a task that failed under the installed service: the usual cause nobody sees.
+const LOCAL_SYSTEM_TASK_NOTE: &str = "Keeprun runs tasks as the LocalSystem account, not as \
+    you. It has none of your account's Git sign-in, SSH keys, npm login or per-user programs. \
+    A command that works in your terminal and fails here usually needs one of them.";
 
 /// How long an app listens on other ports than its own before Keeprun says so. Dev servers
 /// can open a helper port a moment before the main one.
@@ -189,6 +196,11 @@ struct Runtime {
     prestart: bool,
     /// The account that asked to stop the app, for the event when it ends.
     stopped_by: Option<String>,
+    /// Why the app is Failed without having crashed: its start or its before-start task failed.
+    failure: Option<String>,
+    /// The folder, command or environment changed since this run started: it still runs on
+    /// the old ones.
+    restart_needed: bool,
 }
 
 pub struct LogHub {
@@ -533,6 +545,11 @@ impl Managed {
                 .flatten(),
             port_mismatch,
             phase,
+            notices: self.notices.lock().unwrap().clone(),
+            failure: (state == AppState::Failed)
+                .then(|| rt.failure.clone())
+                .flatten(),
+            restart_needed: state.is_active() && rt.restart_needed,
         }
     }
 }
@@ -616,6 +633,7 @@ impl Supervisor {
             health_restarted: Mutex::default(),
             migration_files: Mutex::default(),
             build: Mutex::default(),
+            notices: Mutex::default(),
         })
     }
 
@@ -645,6 +663,11 @@ impl Supervisor {
         {
             tracing::warn!("cannot write event: {e:#}");
         }
+    }
+
+    /// Ids of saved apps that could not be loaded, and so are missing from the list.
+    pub fn unreadable(&self) -> Vec<String> {
+        self.db.unreadable()
     }
 
     pub fn list(&self) -> Vec<AppView> {
@@ -790,8 +813,15 @@ impl Supervisor {
         }
         if !cwd.is_dir() {
             return Err(SupError::BadRequest(format!(
-                "Folder {} does not exist. Pick an existing folder.",
-                cwd.display()
+                "Folder {} does not exist{}. Pick an existing folder.",
+                cwd.display(),
+                if job::runs_as_local_system() {
+                    " for the Keeprun service. A drive letter mapped for your own account, \
+                     such as a network drive, is not there for the service: use the \
+                     \\\\server\\share path or a folder on a local disk"
+                } else {
+                    ""
+                }
             )));
         }
         Ok(())
@@ -860,6 +890,7 @@ impl Supervisor {
         if let Ok(m) = self.get(&id) {
             self.check_migrations(&m);
             self.check_build(&m);
+            self.check_notices(&m, &job::listening_ports());
             // A copy already running from the folder is ended by the first start. Report it
             // now, so the client can say so before it starts the app.
             self.record_copies(std::slice::from_ref(&m));
@@ -1010,8 +1041,10 @@ impl Supervisor {
         if tasks_changed {
             self.check_build(&m);
         }
+        self.check_notices(&m, &job::listening_ports());
         let running = m.state().is_active();
         let note = if running && needs_restart(&before, &m.spec.read().unwrap()) {
+            m.rt.lock().unwrap().restart_needed = true;
             " Restart to apply."
         } else {
             ""
@@ -1252,6 +1285,8 @@ impl Supervisor {
         }
         rt.generation += 1;
         rt.state = Some(AppState::Starting);
+        rt.failure = None;
+        rt.restart_needed = false;
         rt.exit_code = None;
         rt.next_restart_at = None;
         if reset_restarts {
@@ -1348,6 +1383,7 @@ impl Supervisor {
                     let mut rt = m.rt.lock().unwrap();
                     if rt.generation == generation && rt.state == Some(AppState::Starting) {
                         rt.state = Some(AppState::Failed);
+                        rt.failure = Some(msg.clone());
                     } else if rt.generation == generation && rt.state == Some(AppState::Stopping) {
                         rt.state = Some(AppState::Stopped);
                     }
@@ -1685,7 +1721,8 @@ impl Supervisor {
             slot.seq
         };
 
-        let env = m.effective_env(&spec).0;
+        let (env, file) = m.effective_env(&spec);
+        let env_error = file.and_then(Result::err);
         let (mut child, job) = match job::spawn_in_job(&spec.cwd, &command, &env) {
             Ok(v) => v,
             Err(e) => {
@@ -1715,6 +1752,15 @@ impl Supervisor {
             true,
             false,
         );
+        // The task runs without the file's variables: say so where its output shows.
+        if let Some(e) = env_error {
+            m.logs.push_line(
+                Stream::System,
+                format!("Env file not loaded: {e}"),
+                true,
+                false,
+            );
+        }
         self.event(id, EventKind::TaskStarted, format!("Task {label} started"));
         tracing::info!(app = %id, task = %label, "task started");
 
@@ -1772,6 +1818,15 @@ impl Supervisor {
                     format!("Task failed with {code_s}"),
                 )
             };
+            // Before the finish line, which clients take as the end of the output.
+            if !stopped && code != Some(0) && job::runs_as_local_system() {
+                m2.logs.push_line(
+                    Stream::System,
+                    format!("Note: {LOCAL_SYSTEM_TASK_NOTE}"),
+                    true,
+                    false,
+                );
+            }
             m2.logs.push_line(Stream::System, line, true, false);
             sup.event_by(&id2, kind, msg, if stopped { by } else { None });
             if stopped || code != Some(0) {
@@ -1915,6 +1970,7 @@ impl Supervisor {
             rt.prestart = false;
             if rt.state == Some(AppState::Starting) {
                 rt.state = Some(AppState::Failed);
+                rt.failure = Some(msg.to_string());
             }
         }
         m.logs.push(Stream::System, msg.to_string());
@@ -2054,6 +2110,15 @@ impl Supervisor {
         *m.build.lock().unwrap() = status;
     }
 
+    /// Look for what will make a start or a task of the app fail: see `preflight`.
+    fn check_notices(&self, m: &Managed, listening: &[(u32, u16)]) {
+        let spec = m.spec.read().unwrap().clone();
+        let env = m.effective_env(&spec).0;
+        let own: Vec<u32> = m.outside.lock().unwrap().iter().map(|c| c.pid).collect();
+        let found = crate::preflight::check(&spec, &env, m.state().is_active(), listening, &own);
+        *m.notices.lock().unwrap() = found;
+    }
+
     fn record_built(path: &std::path::Path, built: &Built) {
         if let Ok(json) = serde_json::to_string(built) {
             if let Some(dir) = path.parent() {
@@ -2135,6 +2200,11 @@ impl Supervisor {
                         sup.check_build(m);
                     }
                     sup.record_copies(&apps);
+                    // After the copies: a copy that holds the port has its own notice.
+                    let listening = job::listening_ports();
+                    for m in &apps {
+                        sup.check_notices(m, &listening);
+                    }
                 })
                 .await;
             }

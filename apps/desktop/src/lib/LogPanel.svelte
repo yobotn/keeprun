@@ -38,6 +38,8 @@
   let ready = $state(false);
   /** Shown as offline only after a moment, so a quick reconnect does not flash. */
   let offline = $state(false);
+  /** The stream was live and broke. Before the first connect it is only "connecting". */
+  let lost = $state(false);
   /** Time of the last line when the pane was cleared: a replay does not bring those back. */
   let clearedAt = -1;
 
@@ -96,6 +98,7 @@
     replay = false;
     ready = false;
     offline = false;
+    lost = false;
     clearedAt = -1;
     let retry: ReturnType<typeof setTimeout>;
     // "Connecting" shows only when it takes a while, never for a normal connect.
@@ -127,6 +130,7 @@
         connected = true;
         clearTimeout(offlineTimer);
         offline = false;
+        lost = false;
         // The agent replays its buffer on connect, which repeats anything still pending.
         pending = [];
         replay = true;
@@ -142,7 +146,11 @@
         } else schedule();
       };
       ws.onclose = () => {
-        if (connected) offlineTimer = setTimeout(() => (offline = true), 3000);
+        if (connected) {
+          // It was live and is not any more: what shows below may be missing lines.
+          lost = true;
+          offlineTimer = setTimeout(() => (offline = true), 3000);
+        }
         connected = false;
         if (!closed) retry = setTimeout(open, 2000);
       };
@@ -236,8 +244,8 @@
         held = 0;
       }}
       title={t("logs.clear")}><Eraser size={15} /></button>
-    <span class="min-w-20 text-end text-xs {offline ? 'text-warn' : 'text-fg-muted'}">
-      {#if copied}{t("common.copied")}{:else if paused}{t("logs.paused")}{:else if offline}{t("logs.connecting")}{:else if connected}{t("logs.live")}{/if}
+    <span class="min-w-20 text-end text-xs {offline ? 'text-warn' : 'text-fg-muted'}" role="status">
+      {#if copied}{t("common.copied")}{:else if offline}{t(lost ? "logs.disconnected" : "logs.connecting")}{:else if paused}{t("logs.paused")}{#if held}<span class="tabular-nums" dir="ltr"> +{held}</span>{/if}{:else if connected}{t("logs.live")}{/if}
     </span>
   </div>
   {#if fileError}
@@ -252,7 +260,10 @@
       dir="ltr"
       aria-live="off"
     >
-      {#if ready && visible.length === 0}
+      {#if offline && visible.length === 0}
+        <!-- Not "no output": nothing can arrive while the agent does not answer. -->
+        <p class="text-warn" dir={locale.lang.rtl ? "rtl" : "ltr"}>{t(lost ? "logs.disconnected" : "logs.connecting")}</p>
+      {:else if ready && visible.length === 0}
         <p class="text-fg-muted" dir={locale.lang.rtl ? "rtl" : "ltr"}>
           {t(query || errorsOnly ? "logs.noMatch" : taskSince === undefined ? "logs.noOutput" : "logs.noTaskOutput")}
         </p>

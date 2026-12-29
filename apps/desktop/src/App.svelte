@@ -5,6 +5,7 @@
     ArrowUpCircle,
     Ban,
     ChevronDown,
+    CircleAlert,
     Download,
     CirclePower,
     LoaderCircle,
@@ -20,7 +21,7 @@
     Sun,
     TriangleAlert,
   } from "@lucide/svelte";
-  import { api, appUrl, busyPhase, config, connection, desktop, isActive, mainPort, samePath, stateText, type AppView, type Connection } from "./lib/api";
+  import { api, appUrl, busyPhase, config, connection, desktop, isActive, mainPort, samePath, stateText, taskFailed, type AppView, type Connection } from "./lib/api";
   import { cycleTheme, applyTheme, theme } from "./lib/theme.svelte";
   import { languages, locale, setLocale, t, type Key } from "./lib/i18n/index.svelte";
   import { prefs, rememberSelection, setTray, syncGitWatch, syncTrayText, toggleSection } from "./lib/prefs.svelte";
@@ -54,8 +55,12 @@
   let selectedId = $state<string | null>(null);
   let tab = $state<Tab>(tabs.includes(prefs.lastTab as Tab) ? (prefs.lastTab as Tab) : "overview");
   let agentError = $state("");
-  let actionError = $state("");
-  let busy = $state(false);
+  /** Something about the agent itself to tell: another version than this window, or saved apps it could not load. */
+  let agentNote = $state("");
+  /** The last failed action, and the app it was for: shown under that app only. */
+  let actionError = $state<{ id: string; text: string } | null>(null);
+  /** The action in flight per app: "start", "stop", "restart" or another change. Other apps stay usable. */
+  let acting = $state<Record<string, string>>({});
   let adding = $state(false);
   /** Folder to add, from the Explorer menu. */
   let addFolder = $state<string | undefined>();
@@ -69,6 +74,50 @@
   let now = $state(Date.now());
 
   const selected = $derived(apps.find((a) => a.id === selectedId) ?? null);
+  const busy = $derived(!!selected && !!acting[selected.id]);
+
+  // The Environment and Settings tabs hold edits until saved. Leaving them with edits asks first.
+  let dirty = $state(false);
+  /** A move away from unsaved edits, held until the user decides. */
+  let leaving = $state<(() => void) | null>(null);
+  function leave(go: () => void) {
+    if (dirty && (tab === "environment" || tab === "settings")) leaving = go;
+    else go();
+  }
+  function discardAndLeave() {
+    const go = leaving;
+    leaving = null;
+    dirty = false;
+    go?.();
+  }
+  $effect(() => {
+    // Saved or discarded in the tab itself: nothing is left to ask about.
+    if (!dirty) leaving = null;
+  });
+
+  // A failed task is news until its app's Tasks tab was opened. Remembered, so tasks that
+  // failed days ago are not news again every time the window opens.
+  const SEEN_KEY = "keeprun.taskSeen";
+  let taskSeen = $state<Record<string, number>>(readSeen());
+  function readSeen(): Record<string, number> {
+    try {
+      return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {};
+    } catch {
+      return {};
+    }
+  }
+  const taskNews = (a: AppView) => taskFailed(a) && taskSeen[a.id] !== a.task?.started_at;
+  const taskName = (a: AppView) => a.task?.name ?? a.task?.command ?? "";
+  $effect(() => {
+    const run = tab === "tasks" ? selected?.task : null;
+    if (!run || !selected || run.running || taskSeen[selected.id] === run.started_at) return;
+    taskSeen[selected.id] = run.started_at;
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify(taskSeen));
+    } catch {
+      // Storage is full or off: the mark comes back on the next open.
+    }
+  });
 
   // Sidebar: running, off and disabled apps in separate sections. Inside a section, apps are
   // grouped by first tag (untagged first), then sorted by name.
@@ -112,8 +161,6 @@
         // Open the app the user looked at last, as long as it still exists.
         const last = prefs.lastApp && apps.some((a) => a.id === prefs.lastApp) ? prefs.lastApp : null;
         selectedId = last ?? ordered[0]?.id ?? apps[0]?.id ?? null;
-        // The error belonged to the app that is gone, not to the one shown now.
-        actionError = "";
       }
     } catch (e) {
       failures += 1;
@@ -122,6 +169,27 @@
       loaded = true;
     }
   }
+
+  /** Things the app list cannot say: the agent is another version, or it could not load a saved app. */
+  async function checkAgent() {
+    try {
+      const [health, c] = [await api.health(), await connection()];
+      const notes: string[] = [];
+      if (health.version !== c.version) notes.push(t("error.agentVersion", { agent: health.version, desktop: c.version }));
+      // Older agents have no such list.
+      const ids = await api.unreadable().catch(() => [] as string[]);
+      if (ids.length) notes.push(t("error.unreadableApps", { ids: ids.join(", ") }));
+      agentNote = notes.join(" ");
+    } catch {
+      // Not reachable: the banner above says so.
+    }
+  }
+  $effect(() => {
+    locale.lang;
+    checkAgent();
+    const every = setInterval(checkAgent, 60_000);
+    return () => clearInterval(every);
+  });
 
   $effect(() => {
     const pollWaiting = () => {
@@ -197,34 +265,39 @@
     syncGitWatch();
   });
 
-  async function run(fn: () => Promise<unknown>) {
-    busy = true;
-    actionError = "";
+  /** One action per app at a time. A slow stop of one app leaves the others usable. */
+  async function run(id: string, what: string, fn: () => Promise<unknown>) {
+    if (acting[id]) return;
+    acting[id] = what;
+    if (actionError?.id === id) actionError = null;
     try {
       await fn();
     } catch (e) {
-      actionError = (e as Error).message;
+      actionError = { id, text: (e as Error).message };
     } finally {
-      busy = false;
+      delete acting[id];
       await refresh();
     }
   }
 
-  const start = (id: string) => run(() => api.start(id));
-  const stop = (id: string) => run(() => api.stop(id));
-  const restart = (id: string) => run(() => api.restart(id));
+  const start = (id: string) => run(id, "start", () => api.start(id));
+  const stop = (id: string) => run(id, "stop", () => api.stop(id));
+  const restart = (id: string) => run(id, "restart", () => api.restart(id));
   const disable = (a: AppView) =>
-    run(async () => {
+    run(a.id, "disable", async () => {
       if (isActive(a.state)) await api.stop(a.id);
       await api.update(a.id, { disabled: true });
     });
-  const enable = (id: string) => run(() => api.update(id, { disabled: false }));
+  const enable = (id: string) => run(id, "enable", () => api.update(id, { disabled: false }));
 
   function select(id: string, to?: Tab) {
-    if (id !== selectedId) actionError = "";
-    selectedId = id;
-    if (to) tab = to;
+    if (id === selectedId && (!to || to === tab)) return;
+    leave(() => {
+      selectedId = id;
+      if (to) tab = to;
+    });
   }
+  const openTab = (to: Tab) => to !== tab && leave(() => (tab = to));
 
   function onKey(e: KeyboardEvent) {
     if (adding || palette || agentOpen || updateOpen || prefsOpen) return;
@@ -241,7 +314,7 @@
     }
     if (e.ctrlKey && e.key >= "1" && e.key <= String(tabs.length)) {
       e.preventDefault();
-      tab = tabs[Number(e.key) - 1];
+      openTab(tabs[Number(e.key) - 1]);
       return;
     }
     if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -252,6 +325,9 @@
       return;
     }
     if (!selected || busy || selected.disabled) return;
+    // While typing, Ctrl+Enter means "run this" or a new line to most people, never "stop the app".
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
     if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
       isActive(selected.state) ? stop(selected.id) : start(selected.id);
@@ -276,7 +352,7 @@
       }
       if (!s.disabled) out.push({ id: "disable", group: name, label: t("cmd.disable", { name }), run: () => disable(s) });
       tabs.forEach((tb, i) =>
-        out.push({ id: `tab-${tb}`, group: name, label: t("cmd.openTab", { tab: tabLabel(tb) }), hint: `Ctrl+${i + 1}`, run: () => (tab = tb) }),
+        out.push({ id: `tab-${tb}`, group: name, label: t("cmd.openTab", { tab: tabLabel(tb) }), hint: `Ctrl+${i + 1}`, run: () => openTab(tb) }),
       );
       if (!s.task?.running) {
         for (const task of s.tasks) {
@@ -284,7 +360,7 @@
             id: `task-${task.name}`,
             group: name,
             label: t("cmd.runTask", { name: task.name }),
-            run: () => run(() => api.runTask(s.id, { name: task.name })).then(() => (tab = "tasks")),
+            run: () => run(s.id, "task", () => api.runTask(s.id, { name: task.name })).then(() => openTab("tasks")),
           });
         }
       }
@@ -381,6 +457,11 @@
       <TriangleAlert size={16} class="mt-0.5 shrink-0" />
       <span class="selectable">{agentError}</span>
     </div>
+  {:else if agentNote}
+    <div class="flex items-start gap-2 border-b border-border px-4 py-2 text-[13px] alert alert-warn !rounded-none" role="status">
+      <TriangleAlert size={16} class="mt-0.5 shrink-0" />
+      <span class="selectable">{agentNote}</span>
+    </div>
   {/if}
 
   <div class="flex min-h-0 flex-1">
@@ -411,7 +492,15 @@
               {/if}
               {#each list as app (app.id)}
                 {@const busy = busyPhase(app)}
-                {@const state = app.disabled ? t("state.disabled") : busy ? `${stateText(app.state)} · ${t(`phase.${busy}`)}` : stateText(app.state)}
+                {@const taskRuns = !app.disabled && !!app.task?.running}
+                {@const taskBad = !app.disabled && taskNews(app)}
+                {@const state = [
+                  app.disabled ? t("state.disabled") : busy ? `${stateText(app.state)} · ${t(`phase.${busy}`)}` : stateText(app.state),
+                  taskRuns ? t("overview.runningTask", { task: taskName(app) }) : "",
+                  taskBad ? `${taskName(app)}: ${t("tasks.failed", { code: app.task?.exit_code ?? "" })}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 <button
                   class="mx-2 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-start text-[13px] hover:bg-bg-hover {app.id ===
                   selectedId
@@ -427,8 +516,17 @@
                     <StatusDot state={app.state} issue={showsIssue(app)} />
                   {/if}
                   <span class="flex-1 truncate">{app.name}</span>
-                  {#if busy}
-                    <LoaderCircle size={11} class="shrink-0 animate-spin text-fg-muted motion-reduce:animate-none" aria-label={t(`phase.${busy}`)} />
+                  {#if busy || taskRuns || acting[app.id]}
+                    <LoaderCircle
+                      size={11}
+                      class="shrink-0 animate-spin text-fg-muted motion-reduce:animate-none"
+                      aria-label={taskRuns ? t("overview.runningTask", { task: taskName(app) }) : busy ? t(`phase.${busy}`) : stateText(app.state)}
+                    />
+                  {/if}
+                  {#if !app.disabled && app.state === "failed"}
+                    <CircleAlert size={11} class="shrink-0 text-danger" aria-label={t("state.failed")} />
+                  {:else if taskBad}
+                    <CircleAlert size={11} class="shrink-0 text-danger" aria-label={`${taskName(app)}: ${t("tasks.failed", { code: app.task?.exit_code ?? "" })}`} />
                   {/if}
                   {#if showsIssue(app) && app.state === "running"}
                     <TriangleAlert size={11} class="shrink-0 text-warn" aria-label={t("app.printingErrors")} />
@@ -490,8 +588,8 @@
               </button>
             {:else}
               {#if isActive(selected.state)}
-                <button class="btn btn-danger" disabled={busy} onclick={() => stop(selected!.id)} title={t("app.stopHint")}>
-                  <CircleStop size={13} />
+                <button class="btn btn-danger" disabled={busy} onclick={() => stop(selected!.id)} title={t("app.stopHint")} aria-busy={acting[selected.id] === "stop"}>
+                  {#if acting[selected.id] === "stop"}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{:else}<CircleStop size={13} />{/if}
                   {t("app.stop")}
                 </button>
                 <button
@@ -499,27 +597,35 @@
                   disabled={busy || selected.state === "restarting"}
                   onclick={() => restart(selected!.id)}
                   title={t("app.restartHint")}
+                  aria-busy={acting[selected.id] === "restart"}
                 >
-                  <RotateCw size={13} />
+                  {#if acting[selected.id] === "restart"}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{:else}<RotateCw size={13} />{/if}
                   {t("app.restart")}
                 </button>
               {:else}
-                <button class="btn btn-primary" disabled={busy} onclick={() => start(selected!.id)} title={t("app.startHint")}>
-                  <Play size={13} class="flip-rtl" />
+                <button class="btn btn-primary" disabled={busy} onclick={() => start(selected!.id)} title={t("app.startHint")} aria-busy={acting[selected.id] === "start"}>
+                  {#if acting[selected.id] === "start"}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{:else}<Play size={13} class="flip-rtl" />{/if}
                   {t("app.start")}
                 </button>
               {/if}
-              <button class="btn" disabled={busy} onclick={() => disable(selected!)} title={t("app.disableHint")}>
-                <Ban size={13} />
+              <button class="btn" disabled={busy} onclick={() => disable(selected!)} title={t("app.disableHint")} aria-busy={acting[selected.id] === "disable"}>
+                {#if acting[selected.id] === "disable"}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{:else}<Ban size={13} />{/if}
                 {t("app.disable")}
               </button>
             {/if}
           </div>
-          {#if actionError}
-            <p class="selectable alert mt-3" role="alert">{actionError}</p>
+          {#if actionError && actionError.id === selected.id}
+            <p class="selectable alert mt-3" role="alert">{actionError.text}</p>
           {/if}
           {#if selected.disabled}
             <p class="alert alert-warn mt-3" role="status">{t("app.disabledNotice")}</p>
+          {/if}
+          {#if leaving}
+            <div class="alert alert-warn mt-3 flex items-center gap-3" role="alert">
+              <span class="flex-1">{t("common.unsaved")}</span>
+              <button class="btn" onclick={discardAndLeave}>{t("common.discard")}</button>
+              <button class="btn btn-primary" onclick={() => (leaving = null)}>{t("common.cancel")}</button>
+            </div>
           {/if}
           <div class="mt-3 flex gap-1" role="tablist">
             {#each tabs as tb, i}
@@ -529,11 +635,18 @@
                 class="-mb-px border-b-2 px-3 py-2 text-[13px] {tab === tb
                   ? 'border-accent font-medium text-fg'
                   : 'border-transparent text-fg-muted hover:text-fg'}"
-                onclick={() => (tab = tb)}
+                onclick={() => openTab(tb)}
                 title="Ctrl+{i + 1}"
                 >{tabLabel(tb)}{#if tb === "logs" && selected && showsIssue(selected) && isActive(selected.state)}<span
                     class="ms-1.5 inline-block size-1.5 rounded-full bg-warn align-middle"
                     title={t("app.printingErrors")}
+                  ></span>{:else if tb === "tasks" && selected?.task?.running}<LoaderCircle
+                    size={11}
+                    class="ms-1.5 inline-block animate-spin align-middle text-accent motion-reduce:animate-none"
+                    aria-label={t("tasks.aTaskRunning")}
+                  />{:else if tb === "tasks" && selected && taskNews(selected)}<span
+                    class="ms-1.5 inline-block size-1.5 rounded-full bg-danger align-middle"
+                    title={t("tasks.failed", { code: selected.task?.exit_code ?? "" })}
                   ></span>{/if}</button
               >
             {/each}
@@ -542,15 +655,23 @@
 
         {#key selected.id}
           {#if tab === "overview"}
-            <Overview app={selected} {now} agentWorking={waiting.includes(selected.id)} onshowevents={() => (tab = "events")} />
+            <Overview
+              app={selected}
+              {now}
+              agentWorking={waiting.includes(selected.id)}
+              onshowevents={() => (tab = "events")}
+              onshowtasks={() => (tab = "tasks")}
+              onrestart={() => restart(selected!.id)}
+              restarting={acting[selected.id] === "restart"}
+            />
           {:else if tab === "logs"}
             <LogPanel appId={selected.id} cwd={selected.cwd} />
           {:else if tab === "tasks"}
             <TasksTab app={selected} {now} onchanged={refresh} />
           {:else if tab === "environment"}
-            <EnvEditor app={selected} onsaved={refresh} />
+            <EnvEditor app={selected} onsaved={refresh} ondirty={(d) => (dirty = d)} />
           {:else if tab === "settings"}
-            <SettingsTab app={selected} onsaved={refresh} onremoved={() => ((selectedId = null), (tab = "overview"), refresh())} />
+            <SettingsTab app={selected} onsaved={refresh} ondirty={(d) => (dirty = d)} onremoved={() => ((selectedId = null), (tab = "overview"), refresh())} />
           {:else}
             <div class="flex-1 overflow-auto px-6 py-4"><EventsList appId={selected.id} limit={300} /></div>
           {/if}
@@ -573,10 +694,12 @@
   <AddAppDialog
     folder={addFolder}
     onclose={() => ((adding = false), (addFolder = undefined))}
-    onadded={(app, to) => {
+    onadded={(app, to, failed) => {
       adding = false;
       addFolder = undefined;
       select(app.id, to ?? "logs");
+      // Saved, but the start or the install did not begin: say why, where the app shows.
+      if (failed) actionError = { id: app.id, text: failed };
       refresh();
     }}
   />

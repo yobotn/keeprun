@@ -48,6 +48,8 @@
   let fetchError = $state("");
   let now = $state(Date.now());
   let updateError = $state("");
+  /** The folder is a repository and Git cannot read it: not installed, refused, or no answer. */
+  let gitError = $state("");
   const busy = $derived(code.kind === "busy");
 
   /** Replace the state only when it changed, so a poll that finds the same state redraws nothing. */
@@ -98,9 +100,21 @@
     git = null;
     fetchedAt = null;
     fetchError = "";
+    gitError = "";
     // A status that fails while a pull or install holds the repository keeps the last one on
-    // screen. Only a folder that never read as a repository shows no Git row.
-    const local = () => desktop.gitStatus(cwd).then((s) => live && s && setGit(s), () => {});
+    // screen. A folder that is no repository shows no Git row. A repository Git cannot read
+    // shows the row with the reason: without it the folder would look like it never had Git.
+    const local = () =>
+      desktop.gitStatus(cwd).then(
+        (s) => {
+          if (!live) return;
+          gitError = "";
+          if (s) setGit(s);
+        },
+        (e) => {
+          if (live && !git) gitError = String((e as Error)?.message ?? e);
+        },
+      );
     desktop
       .gitChecked(cwd)
       .then(apply, () => {})
@@ -217,13 +231,19 @@
     const parts: string[] = [];
     if (p.automatic && p.finishedAt) parts.push(t("git.autoUpdated", { time: timeAgo(p.finishedAt, now) }));
     if (p.commits) parts.push(t("git.pulled", { count: p.commits }));
-    for (const d of p.done) if (doneText[d]) parts.push(t(doneText[d]));
+    // After a failure the app may have been started again on what it had: that is no
+    // "Restarted" of an update, which would read as the new code being live.
+    for (const d of p.done) if (doneText[d] && !(p.error && (d === "start" || d === "restart"))) parts.push(t(doneText[d]));
     for (const n of p.notes) parts.push(t(n === "no_install_task" ? "git.noInstallTask" : "git.noMigrateTask"));
     if (!p.commits && !p.done.length && !p.notes.length && !p.error) parts.push(t("git.upToDate"));
     // A refused pull is explained below, with its fix.
-    if (p.error && !p.blocked) parts.push(p.error, p.failed && p.failed !== "pull" ? t("git.seeTasks") : "");
+    if (p.error && !p.blocked) parts.push(p.error, p.failed && p.failed !== "pull" ? `${t("git.seeTasks")} ${t("git.notUpdated")}` : "");
     return parts.filter(Boolean).join(" ");
   }
+
+  /** The pull worked and a later step failed. The branch is in sync now, so the Update button is
+   *  gone, and the steps that did not run are still owed: the shell remembers them for a retry. */
+  const canRetry = $derived(!!progress && !progress.running && !!progress.error && !!progress.failed && progress.failed !== "pull" && !busy);
 
   /** A click waits for the shell. Until its first step arrives, a second click must do nothing. */
   let starting = $state(false);
@@ -299,6 +319,12 @@
               {t(isActive(app.state) ? "git.updateRestart" : "git.update")}
             </button>
           {/if}
+          {#if canRetry && code.kind !== "behind"}
+            <button class="btn !h-7 !px-2 text-xs" onclick={() => update()} disabled={fetching || starting}>
+              <RefreshCw size={13} aria-hidden="true" />
+              {t("git.retry")}
+            </button>
+          {/if}
           {#if fixPrompt}
             <button class="btn !h-7 !px-2 text-xs" onclick={copyFixPrompt} title={t("overview.copyPromptHint")}>
               <Copy size={13} aria-hidden="true" />
@@ -306,17 +332,27 @@
             </button>
           {/if}
           {#if fetchError}
-            <span class="inline-flex items-center gap-1 text-xs text-danger" title={t("git.fetchFailedHint", { error: fetchError })}>
+            <span class="inline-flex items-center gap-1 text-xs text-danger">
               <CircleAlert size={12} aria-hidden="true" />{t("git.fetchFailed")}
             </span>
           {:else if fetchedAt}
             <span class="text-xs text-fg-muted" title={new Date(fetchedAt).toLocaleString(intlLocale())}>
               {t("git.fetched", { time: timeAgo(fetchedAt, now) })}
             </span>
+          {:else}
+            <!-- The label compares with what the last fetch saw. Keeprun has run none here yet. -->
+            <span class="text-xs text-fg-muted">{t("git.notChecked")}</span>
           {/if}
         </span>
       {/if}
     </div>
+    {#if fetchError}
+      <!-- Why, in the open: a tooltip is no place for the reason a check failed. -->
+      <p class="selectable mt-1 text-xs text-danger" role="alert">{t("git.fetchFailedHint", { error: fetchError })}</p>
+    {/if}
+    {#if git.sync === "detached" || git.sync === "no_upstream"}
+      <p class="mt-1 text-xs text-fg-muted">{t("git.noUpdateHint")}</p>
+    {/if}
     {#if git.commit}
       <p class="mt-1 truncate text-xs text-fg-muted" title="{git.commit.subject}, {git.commit.author}">
         <span class="font-mono" dir="ltr">{git.commit.hash}</span>
@@ -355,5 +391,10 @@
       {/if}
     {/if}
     {#if updateError}<p class="selectable mt-1 text-xs text-danger" role="alert">{updateError}</p>{/if}
+  </dd>
+{:else if gitError}
+  <dt class="text-fg-muted">{t("git.label")}</dt>
+  <dd class="min-w-0">
+    <p class="selectable whitespace-pre-wrap text-xs text-danger" role="alert" dir="ltr">{gitError}</p>
   </dd>
 {/if}

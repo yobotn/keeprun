@@ -4,7 +4,7 @@
   import { api, desktop, isActive, type AppView } from "./api";
   import { t } from "./i18n/index.svelte";
 
-  let { app, onsaved }: { app: AppView; onsaved: () => void } = $props();
+  let { app, onsaved, ondirty }: { app: AppView; onsaved: () => void; /** Edits not saved yet: leaving the tab asks first. */ ondirty?: (dirty: boolean) => void } = $props();
 
   interface Row {
     key: string;
@@ -35,6 +35,10 @@
   }
 
   const dirty = $derived(snapshot(rows) !== baseline);
+  $effect(() => {
+    ondirty?.(dirty);
+    return () => ondirty?.(false);
+  });
 
   // Env files in the app folder, for the linked file picker. Listed again when the folder changes.
   let files = $state<string[]>([]);
@@ -45,7 +49,11 @@
     desktop
       .detect(app.cwd)
       .then((d) => (files = d.env_files.map((f) => f.name)))
-      .catch(() => (files = []));
+      .catch((e) => {
+        files = [];
+        // The picker is empty because the scan failed, not because the folder has no env file.
+        error = String((e as Error)?.message ?? e);
+      });
   });
   const fileOptions = $derived(app.env_file && !files.includes(app.env_file) ? [app.env_file, ...files] : files);
   let fileSaving = $state(false);

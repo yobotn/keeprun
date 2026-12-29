@@ -950,7 +950,25 @@ async fn run() -> Result<()> {
             println!("Script URL   {}", settings.base_url());
             println!("Data folder  {}", settings.data_dir.display());
             match keeprun_core::client::get::<Health>(&settings, "/health").await {
-                Ok(h) => println!("Agent        running (v{}, env {})", h.version, h.env),
+                Ok(h) => {
+                    println!("Agent        running (v{}, env {})", h.version, h.env);
+                    if h.version != env!("CARGO_PKG_VERSION") {
+                        println!(
+                            "             This keeprun is v{}. Restart the Keeprun Agent service, or install again, so both are the same version.",
+                            env!("CARGO_PKG_VERSION")
+                        );
+                    }
+                    let unreadable =
+                        keeprun_core::client::get::<Vec<String>>(&settings, "/unreadable")
+                            .await
+                            .unwrap_or_default();
+                    if !unreadable.is_empty() {
+                        println!(
+                            "Not loaded   {}: saved, but the agent could not read them, so they are missing from the list. The reason is in agent.log in the data folder.",
+                            unreadable.join(", ")
+                        );
+                    }
+                }
                 Err(e) => println!("Agent        not reachable: {e}"),
             }
             return Ok(());
@@ -1663,9 +1681,33 @@ async fn run() -> Result<()> {
                     bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
                 }
             }
+            // Before the pull, not after it: the first task step would be refused, with the
+            // new commits already checked out.
+            if let Some(t) = v.task.as_ref().filter(|t| t.running) {
+                bail!(
+                    "A task is running for {id}: {}. Wait for it to end, then update.",
+                    t.name.as_deref().unwrap_or(&t.command)
+                );
+            }
+            println!("Pulling in {} ...", v.spec.cwd.display());
             let r = keeprun_core::git::pull(&v.spec.cwd, true).map_err(|e| match e.as_str() {
                 "no-git" => anyhow::anyhow!("Git is not installed or not on PATH."),
-                _ => anyhow::anyhow!("git pull in {}: {e}", v.spec.cwd.display()),
+                _ => match keeprun_core::git::blocked_pull(&v.spec.cwd, &e) {
+                    Some(b) => anyhow::anyhow!(
+                        "Git did not pull in {}: the pull would overwrite changes made to these files on this computer: {}. {}",
+                        v.spec.cwd.display(),
+                        b.files.join(", "),
+                        if b.tools_only {
+                            format!(
+                                "Only npm and TypeScript tools rewrite these files by themselves. Discard their changes with git checkout -- {}, then update again.",
+                                b.files.join(" ")
+                            )
+                        } else {
+                            "Commit, stash or undo the changes, then update again.".to_string()
+                        }
+                    ),
+                    None => anyhow::anyhow!("git pull in {}: {e}", v.spec.cwd.display()),
+                },
             })?;
             let branch = r.status.branch.as_deref().unwrap_or("HEAD");
             let plan = update::plan(
@@ -1674,6 +1716,7 @@ async fn run() -> Result<()> {
                 update::Options {
                     restart: !no_restart,
                     migrate: !no_migrate,
+                    retry: false,
                 },
             );
             if r.commits == 0 && plan.is_empty() {
@@ -1691,6 +1734,21 @@ async fn run() -> Result<()> {
             let mut done = vec![];
             for step in &plan.steps {
                 if let Err(e) = update_step(&c, &id, step).await {
+                    // The pull is done, so the next update finds nothing new and would not
+                    // run these again: say which tasks are still owed.
+                    let owed: Vec<String> = plan
+                        .steps
+                        .iter()
+                        .skip(done.len())
+                        .filter_map(|s| s.task())
+                        .map(|t| format!("kr run {id} {t}"))
+                        .collect();
+                    if !owed.is_empty() {
+                        println!(
+                            "The new commits are checked out, and these tasks did not finish. Run them once the cause is fixed: {}",
+                            owed.join(", then ")
+                        );
+                    }
                     // Stopped for the build: start it again on what it has.
                     if let Some(recover) = update::recovery(&done) {
                         println!("Starting {id} again.");

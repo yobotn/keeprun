@@ -17,6 +17,7 @@ mod health;
 mod job;
 mod pipe;
 mod port;
+mod preflight;
 mod service;
 mod supervisor;
 mod syspath;

@@ -11,6 +11,8 @@ const EVENTS_KEPT_PER_APP: i64 = 1000;
 
 pub struct Db {
     conn: Mutex<Connection>,
+    /// Ids of saved apps the last load could not read.
+    unreadable: Mutex<Vec<String>>,
 }
 
 pub struct StoredApp {
@@ -57,6 +59,7 @@ impl Db {
         }
         Ok(Db {
             conn: Mutex::new(conn),
+            unreadable: Mutex::default(),
         })
     }
 
@@ -68,6 +71,7 @@ impl Db {
         }
         Db {
             conn: Mutex::new(conn),
+            unreadable: Mutex::default(),
         }
     }
 
@@ -92,11 +96,17 @@ impl Db {
         Ok(s)
     }
 
+    /// Ids of the saved apps the last `load_apps` could not read.
+    pub fn unreadable(&self) -> Vec<String> {
+        self.unreadable.lock().unwrap().clone()
+    }
+
     pub fn load_apps(&self) -> Result<Vec<StoredApp>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT spec, desired_running FROM apps ORDER BY id")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
         let mut out = vec![];
+        let mut skipped = vec![];
         for row in rows {
             let (json, desired_running) = row?;
             match Self::decode(&json) {
@@ -104,9 +114,18 @@ impl Db {
                     spec,
                     desired_running,
                 }),
-                Err(e) => tracing::error!("skipping app: {e:#}"),
+                Err(e) => {
+                    tracing::error!("skipping app: {e:#}");
+                    // The id is plain text in the row, also when a secret cannot be read.
+                    let id = serde_json::from_str::<serde_json::Value>(&json)
+                        .ok()
+                        .and_then(|v| v.get("id")?.as_str().map(str::to_string))
+                        .unwrap_or_else(|| "?".into());
+                    skipped.push(id);
+                }
             }
         }
+        *self.unreadable.lock().unwrap() = skipped;
         Ok(out)
     }
 

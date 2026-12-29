@@ -133,6 +133,9 @@ pub struct Options {
     pub restart: bool,
     /// Run the migrate task when migrations changed.
     pub migrate: bool,
+    /// An earlier update pulled the commits and then stopped at a step: run the steps now,
+    /// although this pull brought nothing new.
+    pub retry: bool,
 }
 
 impl Default for Options {
@@ -140,6 +143,7 @@ impl Default for Options {
         Self {
             restart: true,
             migrate: true,
+            retry: false,
         }
     }
 }
@@ -199,7 +203,7 @@ pub fn plan(app: &AppView, pulled: Option<&Pulled>, opts: Options) -> Plan {
     let mut plan = Plan::default();
     let commits = pulled.map_or(0, |p| p.commits);
     let stale = app.build.as_ref().is_some_and(|b| b.stale);
-    if commits == 0 && !stale {
+    if commits == 0 && !stale && !opts.retry {
         return plan;
     }
     let tasks = &app.spec.tasks;
@@ -353,9 +357,44 @@ mod tests {
             Options {
                 restart: false,
                 migrate: false,
+                retry: false,
             },
         );
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn a_retry_runs_the_steps_the_failed_update_owed() {
+        let a = app(
+            &[
+                ("migrate", "npx prisma migrate deploy"),
+                ("build", "npm run build"),
+                ("install", "npm ci"),
+            ],
+            AppState::Running,
+            Some(false),
+        );
+        // The first update pulled and stopped at the install: this pull brings nothing, and
+        // the build is not behind the code. Without the retry there would be nothing to do.
+        let owed = pulled(0, true, true);
+        assert!(plan(&a, Some(&owed), Options::default()).is_empty());
+        let p = plan(
+            &a,
+            Some(&owed),
+            Options {
+                retry: true,
+                ..Options::default()
+            },
+        );
+        assert_eq!(
+            p.steps,
+            [
+                Step::Install("install".into()),
+                Step::Build("build".into()),
+                Step::Migrate("migrate".into()),
+                Step::Restart
+            ]
+        );
     }
 
     #[test]
@@ -407,6 +446,7 @@ mod tests {
             Options {
                 restart: false,
                 migrate: true,
+                retry: false,
             },
         );
         assert_eq!(

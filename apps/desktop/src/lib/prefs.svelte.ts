@@ -73,6 +73,11 @@ export function syncGitWatch() {
       update: t("notify.updateRan"),
       restart: t("notify.restarted"),
       up_to_date: t("git.upToDate"),
+      // Why an app that updates on its own cannot: told once, in a notification.
+      diverged: t("git.divergedHint"),
+      detached: `${t("git.detached")}. ${t("git.noUpdateHint")}`,
+      gone: t("git.gone"),
+      no_upstream: `${t("git.noUpstream")}. ${t("git.noUpdateHint")}`,
     },
   };
   desktop.setGitWatch(prefs.gitFetchMinutes, prefs.gitNotify, text).catch(() => {});
@@ -91,7 +96,11 @@ export function setEditor(editor: Editor) {
 export function setTray(on: boolean) {
   prefs.tray = on;
   write("keeprun.tray", on ? "on" : "off");
-  desktop.setTrayEnabled(on).catch(() => {});
+  desktop.setTrayEnabled(on).catch(() => {
+    // The shell did not take it: the switch must not say otherwise.
+    prefs.tray = !on;
+    write("keeprun.tray", !on ? "on" : "off");
+  });
 }
 
 export function rememberSelection(app: string | null, tab: string) {
@@ -119,6 +128,7 @@ export function syncTrayText(max: number) {
     unhealthy: Object.fromEntries(counts.map((n) => [n, t("tray.unhealthy", { count: n })])),
     copyPrompt: t("tray.copyPrompt", { name: "{name}" }),
     copied: t("tray.copied"),
+    quitWaits: t("tray.quitWaits"),
   };
   desktop.setTrayText(text).catch(() => {});
 }

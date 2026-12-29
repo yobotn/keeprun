@@ -14,6 +14,7 @@
     lanUrls,
     localOnly,
     mainPort,
+    taskFailed,
     type AppUpdate,
     type AppView,
     type GitStatus,
@@ -30,12 +31,19 @@
     now,
     agentWorking = false,
     onshowevents,
+    onshowtasks,
+    onrestart,
+    restarting = false,
   }: {
     app: AppView;
     now: number;
     /** A coding agent still works in the app's folder: errors wait until it finishes. */
     agentWorking?: boolean;
     onshowevents: () => void;
+    onshowtasks: () => void;
+    /** Restart the app, as the header's button does. */
+    onrestart: () => void;
+    restarting?: boolean;
   } = $props();
 
   const running = $derived(app.state === "running");
@@ -202,10 +210,10 @@
   // it succeeds, or starts it when it failed on the missing migration.
   let migrateFor = $state({ id: "", since: 0, task: "" });
   let migrationError = $state("");
-  const migrateRun = $derived(
-    migrateFor.id === app.id && app.task && app.task.started_at >= migrateFor.since ? app.task : null,
-  );
-  const migrateFailed = $derived(!!migrateRun && !migrateRun.running && migrateRun.exit_code !== 0);
+  // From the agent's record of the last task, not from this click: the line is still there
+  // after a look at the Tasks tab or at another app.
+  const lastFailed = $derived(taskFailed(app) ? app.task : null);
+  const migrateFailed = $derived(!!lastFailed && lastFailed.name === app.migration?.task);
   async function migrate(task: string) {
     migrationError = "";
     migrateFor = { id: app.id, since: Date.now() - 1000, task };
@@ -229,8 +237,7 @@
   const ownUpdate = $derived(!!app.update_task && app.update_task === app.build?.task);
   let buildFor = $state({ id: "", since: 0, task: "" });
   let buildError = $state("");
-  const buildRun = $derived(buildFor.id === app.id && app.task && app.task.started_at >= buildFor.since ? app.task : null);
-  const buildFailed = $derived(!!buildRun && !buildRun.running && buildRun.exit_code !== 0);
+  const buildFailed = $derived(!!lastFailed && lastFailed.name === app.build?.task);
   const short = (hash: string | null) => (hash ?? "").slice(0, 7);
   async function build(task: string) {
     buildError = "";
@@ -315,8 +322,9 @@
       })}
     </p>
   {:else if app.state === "failed"}
-    <p class="alert mb-4" role="alert">
-      {t("overview.failed", { max: app.max_restarts })}
+    <!-- The start itself failed, or the task before it: the agent says why. Else it crashed its way here. -->
+    <p class="selectable alert mb-4" role="alert" dir={app.failure ? "ltr" : undefined}>
+      {app.failure ?? t("overview.failed", { max: app.max_restarts })}
     </p>
   {:else if prestart}
     <p class="mb-4 flex items-center gap-2 text-xs text-fg-muted" role="status">
@@ -351,8 +359,10 @@
           <p class="selectable mt-0.5 truncate font-mono text-[12px]" dir="ltr" title={m.new_files.join("\n")}>{m.new_files.join(", ")}</p>
         {/if}
         {#if !m.task}<p class="mt-1 text-xs opacity-80">{t("overview.migrationNoTask")}</p>{/if}
-        {#if migrateFailed && migrateRun}
-          <p class="mt-2 text-xs text-danger" role="alert">{t("overview.migrateFailed", { task: migrateRun.name ?? migrateRun.command })}</p>
+        {#if migrateFailed}
+          <p class="mt-2 text-xs text-danger" role="alert">
+            <button class="text-start hover:underline" onclick={onshowtasks}>{t("overview.migrateFailed", { task: lastFailed?.name ?? "" })}</button>
+          </p>
         {/if}
         {#if migrationError}<p class="selectable mt-2 text-xs text-danger" role="alert">{migrationError}</p>{/if}
       </div>
@@ -375,17 +385,44 @@
       <div class="min-w-0 flex-1">
         <p class="font-medium">{t("overview.build")}</p>
         <p class="mt-1 text-xs opacity-80" dir="ltr">{t("overview.buildCommits", { built: short(b.built_commit), commit: short(b.commit) })}</p>
-        {#if buildFailed && buildRun}
-          <p class="mt-2 text-xs text-danger" role="alert">{t("overview.buildFailed", { task: buildRun.name ?? buildRun.command })}</p>
+        {#if buildFailed}
+          <p class="mt-2 text-xs text-danger" role="alert">
+            <button class="text-start hover:underline" onclick={onshowtasks}>{t("overview.buildFailed", { task: lastFailed?.name ?? "" })}</button>
+          </p>
         {/if}
         {#if buildError}<p class="selectable mt-2 text-xs text-danger" role="alert">{buildError}</p>{/if}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1.5">
         <button class="btn btn-primary" onclick={() => build(b.task)} title={ownUpdate ? t("add.updateCommand", { task: b.task }) : t("overview.buildRunHint", { task: b.task })}>
-          {t(ownUpdate ? "git.updateRestart" : "overview.buildRun")}
+          {t(ownUpdate ? "overview.updateRun" : "overview.buildRun")}
         </button>
         <button class="text-xs hover:underline" onclick={dismissBuild} title={t("overview.buildDismissHint")}>{t("overview.dismiss")}</button>
       </div>
+    </div>
+  {/if}
+
+  {#each app.notices ?? [] as n (n.kind + n.text)}
+    <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
+      <TriangleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
+      <div class="min-w-0 flex-1" dir="ltr">
+        <p class="selectable">{n.text}</p>
+        {#if n.fix}<p class="selectable mt-1 break-all font-mono text-[12px]">{n.fix}</p>{/if}
+      </div>
+      {#if n.fix}
+        {@const fix = n.fix}
+        <button class="btn shrink-0" onclick={() => copy(fix)}>
+          <Copy size={13} aria-hidden="true" />
+          {copied === fix ? t("common.copied") : t("overview.copyCommand")}
+        </button>
+      {/if}
+    </div>
+  {/each}
+
+  {#if app.restart_needed}
+    <div class="alert alert-warn mb-4 flex items-center gap-3" role="status">
+      <TriangleAlert size={15} class="shrink-0" aria-hidden="true" />
+      <p class="min-w-0 flex-1">{t("overview.settingsChanged")}</p>
+      <button class="btn btn-primary shrink-0" onclick={onrestart} disabled={restarting}>{t("overview.restart")}</button>
     </div>
   {/if}
 

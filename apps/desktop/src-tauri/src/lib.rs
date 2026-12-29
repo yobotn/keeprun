@@ -360,9 +360,18 @@ pub fn run() {
         .on_window_event(|window, event| {
             // With the notification area icon on, closing the window hides it instead.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && window.state::<tray::Tray>().enabled() {
+                if window.label() != "main" {
+                    return;
+                }
+                if window.state::<tray::Tray>().enabled() {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if window.state::<app_update::Updates>().any_running() {
+                    // Closing quits, and an update runs its steps from here: quit when it
+                    // ends. A second Quit, from the notification area menu, does not wait.
+                    api.prevent_close();
+                    let _ = window.hide();
+                    app_update::quit(window.app_handle());
                 }
             }
         })

@@ -35,6 +35,7 @@ The full API is described in the [OpenAPI 3.1 specification](https://keeprun.app
 | GET | `/apps/{id}/events` | `?limit=100` | `Event[]`, newest first |
 | GET | `/events` | `?limit=100` | `Event[]` for all apps |
 | POST | `/ports/free` | `{prefer?, for?}` (body optional) | `FreePort`: a free port held for 5 minutes. Skips held ports, ports in use, ports Windows reserves and ports other apps are set to. 409 when none is free or 64 are held. |
+| GET | `/unreadable` | | `string[]`: ids of saved apps the agent could not load, for example a secret it cannot decrypt. They are missing from `/apps`. The reason is in `agent.log`. |
 | GET | `/ports` | `?port=3000` | `PortsReport`: every listening process, or only those on one port, and the held ports |
 
 ## Types
@@ -78,7 +79,13 @@ AppView = NewApp & {
   stop_to_build: boolean;                            // stop the app while an update builds it
   migration: MigrationStatus | null;                 // the database seems to need migrating
   build: BuildStatus | null;                         // null without a build task or update_task, or a Git folder
+  notices?: Notice[];                                // what will make a start or a task fail, checked every 10 seconds
+  failure?: string;                                  // why the app is "failed" when its start or before-start task failed. Absent after crashes in a row
+  restart_needed?: boolean;                          // folder, command or environment changed since this run started
 }
+// kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use".
+// text says what is wrong and what to do. fix is a command for a terminal, when one fixes it.
+Notice = { kind: string; text: string; fix?: string }
 // stale: the checked-out commit is not the one the last build through Keeprun came from.
 BuildStatus = { task: string; commit: string; built_commit: string | null; built_at: number | null; stale: boolean }
 // error: an output line of this run that says the schema is behind (strong). new_files:

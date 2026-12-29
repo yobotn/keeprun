@@ -156,6 +156,17 @@ fn local_path(base: &Path, target: &str) -> Option<PathBuf> {
     })
 }
 
+/// The top folder of the repository that holds `dir`, and its `.git` folder. None outside a
+/// repository. Reads the folders only: no Git needed.
+pub fn repo(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let git = git_dir(dir)?;
+    let top = dir
+        .ancestors()
+        .find(|d| d.join(".git").exists())?
+        .to_path_buf();
+    Some((top, git))
+}
+
 /// The folder that holds the shared refs of a worktree: its `commondir`, or the dir itself.
 fn common_dir(git: &Path) -> Option<PathBuf> {
     match std::fs::read_to_string(git.join("commondir")) {

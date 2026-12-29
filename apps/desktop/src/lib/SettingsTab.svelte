@@ -5,7 +5,12 @@
   import { api, desktop, isActive, isAutoPort, splitTags, type AppView, type RestartPolicy, type Suggestion } from "./api";
   import { t } from "./i18n/index.svelte";
 
-  let { app, onsaved, onremoved }: { app: AppView; onsaved: () => void; onremoved: () => void } = $props();
+  let {
+    app,
+    onsaved,
+    onremoved,
+    ondirty,
+  }: { app: AppView; onsaved: () => void; onremoved: () => void; /** Edits not saved yet: leaving the tab asks first. */ ondirty?: (dirty: boolean) => void } = $props();
 
   let form = $state(fresh(untrack(() => app)));
   let loadedFor = "";
@@ -46,7 +51,12 @@
   );
 
   const dirty = $derived(JSON.stringify(form) !== baseline);
+  $effect(() => {
+    ondirty?.(dirty);
+    return () => ondirty?.(false);
+  });
   let error = $state("");
+  let removingApp = $state(false);
   let saved = $state(false);
   let saving = $state(false);
   let confirmRemove = $state(false);
@@ -115,13 +125,17 @@
   }
 
   async function remove() {
+    if (removingApp) return;
     error = "";
+    removingApp = true;
     try {
       await api.remove(app.id);
       onremoved();
     } catch (e) {
       error = (e as Error).message;
       confirmRemove = false;
+    } finally {
+      removingApp = false;
     }
   }
 </script>
@@ -310,7 +324,7 @@
         <p class="hint">{t("settings.removeHint")}</p>
         <div class="mt-3 flex gap-2">
           {#if confirmRemove}
-            <button type="button" class="btn btn-danger" onclick={remove}>{t("settings.removeName", { name: app.name })}</button>
+            <button type="button" class="btn btn-danger" onclick={remove} disabled={removingApp}>{t("settings.removeName", { name: app.name })}</button>
             <button type="button" class="btn" onclick={() => (confirmRemove = false)}>{t("common.cancel")}</button>
           {:else}
             <button
@@ -320,6 +334,8 @@
               title={isActive(app.state) ? t("settings.stopFirst") : ""}
               onclick={() => (confirmRemove = true)}>{t("common.remove")}</button
             >
+            <!-- A disabled button cannot be reached with the keyboard, so its reason is said here too. -->
+            {#if isActive(app.state)}<span class="self-center text-xs text-fg-muted">{t("settings.stopFirst")}</span>{/if}
           {/if}
         </div>
       </div>

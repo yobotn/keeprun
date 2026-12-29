@@ -172,6 +172,7 @@ const catalog: Catalog = {
   },
   "tray.copyPrompt": "Copier le prompt de correction pour {name}",
   "tray.copied": "Prompt copié. Collez-le dans votre agent de code.",
+  "tray.quitWaits": "Une app est en cours de mise à jour. Keeprun se fermera à la fin de la mise à jour.",
 
   // Overview
   "overview.restarting":
@@ -209,6 +210,8 @@ const catalog: Catalog = {
   "overview.command": "Commande",
   "overview.pid": "PID",
   "overview.restart": "Redémarrage",
+  "overview.settingsChanged": "Le dossier, la commande ou l'environnement ont changé depuis le démarrage de l'app. Redémarrez pour appliquer.",
+  "overview.copyCommand": "Copier la commande",
   "overview.envFileChanged": "{file} a changé depuis le démarrage de l’app. Redémarrez pour appliquer.",
   "overview.envFileError": "Fichier env non chargé : {error}",
   "overview.policyNever": "Jamais",
@@ -241,6 +244,7 @@ const catalog: Catalog = {
   "overview.build": "Le build est en retard sur le code",
   "overview.buildCommits": "Construit depuis {built}, {commit} est extrait.",
   "overview.buildRun": "Construire et redémarrer",
+  "overview.updateRun": "Lancer la commande de mise à jour",
   "overview.buildRunHint": "Lance la tâche {task}, puis redémarre l'app",
   "overview.buildFailed": "La tâche {task} a échoué. Voir l'onglet Tâches.",
   "overview.buildDismissHint": "L'app est déjà construite, par exemple depuis un terminal",
@@ -293,6 +297,7 @@ const catalog: Catalog = {
   "git.refresh": "Vérifier les nouveaux commits",
   "git.refreshHint": "Récupère depuis {remote} pour trouver de nouveaux commits. Ne modifie jamais vos fichiers.",
   "git.fetched": "Vérifié {time}",
+  "git.notChecked": "Pas encore vérifié",
   "git.fetchFailed": "Échec de la récupération",
   "git.fetchFailedHint": "{error} L'état affiché date de la dernière vérification réussie.",
   "git.update": "Mettre à jour",
@@ -313,6 +318,9 @@ const catalog: Catalog = {
   "git.discardHint": "Exécute git checkout -- {files}, puis refait le pull",
   "git.built": "La tâche build a tourné.",
   "git.seeTasks": "Voir l'onglet Tâches.",
+  "git.notUpdated": "L'app n'utilise pas encore le nouveau code.",
+  "git.retry": "Réessayer",
+  "git.noUpdateHint": "Les mises à jour nécessitent une branche qui suit une branche distante. Passez sur une telle branche dans votre éditeur ou votre terminal.",
   "git.autoUpdated": "Mise à jour automatique {time} :",
   "prefs.gitFetch": "Vérifier les nouveaux commits des dépôts Git distants",
   "prefs.gitFetchEvery": "Toutes les {interval}",
@@ -347,6 +355,7 @@ const catalog: Catalog = {
   "logs.paused": "En pause",
   "logs.live": "En direct",
   "logs.connecting": "Connexion",
+  "logs.disconnected": "Connexion perdue. Reconnexion en cours.",
   "logs.openFile": "Ouvrir dans l'éditeur à la ligne {line}",
   "logs.fileNotFound": "Impossible de trouver {path}. Le fichier a peut-être été déplacé ou supprimé depuis son affichage.",
   "logs.noEditor": "L'éditeur choisi dans les Préférences n'est pas installé. Choisissez-en un autre.",
@@ -546,6 +555,8 @@ const catalog: Catalog = {
   // Errors raised in the UI
   "error.denied": "Votre compte Windows ne peut pas utiliser l'agent Keeprun. Demandez à un administrateur de vous ajouter au groupe Keeprun Users, puis déconnectez-vous et reconnectez-vous.",
   "error.notAgent": "Un autre programme se fait passer pour l'agent Keeprun : Keeprun ne s'y est pas connecté. Redémarrez le service Keeprun Agent.",
+  "error.agentVersion": "Le service de l'agent est en version {agent} et cette fenêtre en version {desktop}. Réinstallez Keeprun ou redémarrez le service Keeprun Agent pour qu'ils soient identiques.",
+  "error.unreadableApps": "Enregistrées mais non chargées : {ids}. L'agent n'a pas pu les lire, elles manquent donc dans cette liste. La raison se trouve dans agent.log, dans le dossier de données.",
   "error.unreachableDev":
     "Impossible de joindre l'agent de développement à l'adresse {url}. Démarrez-le avec « npm run dev:agent ».",
   "error.unreachableProd":

@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/apps/{id}/issue", get(app_issue).delete(clear_issue))
         .route("/apps/{id}/migration", delete(dismiss_migration))
         .route("/apps/{id}/build", delete(dismiss_build))
+        .route("/unreadable", get(unreadable))
         .route("/ports", get(list_ports))
         .route("/ports/free", post(free_port))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
@@ -164,6 +165,12 @@ async fn health(State(st): State<AppState>) -> Json<Health> {
         env: st.settings.env.to_string(),
         version: env!("CARGO_PKG_VERSION").into(),
     })
+}
+
+/// Ids of saved apps the agent could not load, e.g. a secret it cannot decrypt. They are
+/// missing from the app list. Why is in agent.log.
+async fn unreadable(State(st): State<AppState>) -> Json<Vec<String>> {
+    Json(st.sup.unreadable())
 }
 
 async fn list_apps(State(st): State<AppState>) -> Json<Vec<keeprun_core::model::AppView>> {

@@ -44,11 +44,21 @@ pub struct Progress {
 #[derive(Default)]
 pub struct Updates {
     state: Mutex<HashMap<String, Progress>>,
+    /// Apps whose last update pulled and then stopped at a step: whether that pull changed
+    /// dependencies and migrations. The next update runs the steps the failed one owed,
+    /// although its own pull brings nothing new.
+    owed: Mutex<HashMap<String, (bool, bool)>>,
+    /// The user chose Quit while an update ran: quit when the last one ends.
+    quit: std::sync::atomic::AtomicBool,
 }
 
 impl Updates {
     pub fn get(&self, id: &str) -> Option<Progress> {
         self.state.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn any_running(&self) -> bool {
+        self.state.lock().unwrap().values().any(|p| p.running)
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -107,12 +117,34 @@ pub async fn run<R: Runtime>(
     p.running = false;
     p.step = None;
     p.finished_at = Some(now_ms());
-    if let Err((step, e)) = result {
-        p.failed = step;
-        p.error = Some(e);
+    let updates = app.state::<Updates>();
+    match result {
+        Ok(()) => {
+            updates.owed.lock().unwrap().remove(id);
+        }
+        Err((step, e)) => {
+            p.failed = step;
+            p.error = Some(e);
+        }
     }
     publish(app, &p);
+    if updates.quit.load(std::sync::atomic::Ordering::Relaxed) && !updates.any_running() {
+        app.exit(0);
+    }
     Ok(p)
+}
+
+/// Quit the desktop app, once no update runs: its steps run from here, and quitting between
+/// two of them would leave an app stopped for its build, or built and not restarted. A second
+/// Quit while waiting quits at once.
+pub fn quit<R: Runtime>(app: &AppHandle<R>) {
+    use std::sync::atomic::Ordering;
+    let updates = app.state::<Updates>();
+    if !updates.any_running() || updates.quit.swap(true, Ordering::Relaxed) {
+        app.exit(0);
+        return;
+    }
+    crate::tray::notify_quit_waits(app);
 }
 
 /// The steps, in order. An error names the step it happened in, when a step had begun.
@@ -148,6 +180,22 @@ async fn chain<R: Runtime>(
         };
         (Some("pull".into()), e)
     })?;
+    // What an update that stopped at a step still owes: its pull is done, so this one brought
+    // nothing, and the install or migration it called for has not run.
+    let mut pulled = pulled;
+    let owed = {
+        let updates = app.state::<Updates>();
+        let mut owed = updates.owed.lock().unwrap();
+        let before = owed.get(&p.id).copied();
+        if let Some((dependencies, migrations)) = before {
+            pulled.dependencies |= dependencies;
+            pulled.migrations |= migrations;
+        }
+        if pulled.commits > 0 || before.is_some() {
+            owed.insert(p.id.clone(), (pulled.dependencies, pulled.migrations));
+        }
+        before.is_some()
+    };
     // The pull fetched too: the Git panel and the sidebar see the new state.
     let remotes = app.state::<crate::remotes::Remotes>();
     remotes.pulled(&cwd, &pulled.status);
@@ -155,7 +203,14 @@ async fn chain<R: Runtime>(
         let _ = app.emit("git-checked", &c);
     }
     p.commits = pulled.commits;
-    let plan = update::plan(&view, Some(&pulled), Options::default());
+    let plan = update::plan(
+        &view,
+        Some(&pulled),
+        Options {
+            retry: owed,
+            ..Options::default()
+        },
+    );
     p.notes = plan.notes.clone();
     let mut done: Vec<Step> = vec![];
     for step in &plan.steps {

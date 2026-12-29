@@ -244,6 +244,34 @@ export interface AppView extends AppSpec {
   port_mismatch?: PortMismatch | null;
   /** Where a running app is in starting up. Missing when it does not run, or nothing tells. */
   phase?: RunPhase | null;
+  /** What will make a start or a task fail, found before anyone clicks. Absent from older agents. */
+  notices?: Notice[];
+  /** Why the app is Failed when it did not crash its way there: its start or before-start task failed. */
+  failure?: string | null;
+  /** Folder, command or environment changed since this run started: it runs on the old ones. */
+  restart_needed?: boolean;
+}
+
+/** Something about the folder, a command or the port that will make a start or a task fail. */
+export interface Notice {
+  kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use";
+  /** What is wrong and what to do. From the agent, in English. */
+  text: string;
+  /** A command that fixes it, to copy into a terminal. */
+  fix?: string | null;
+}
+
+/** `GET /health`. */
+export interface AgentHealth {
+  ok: boolean;
+  env: string;
+  version: string;
+}
+
+/** The task of this run failed: it ended with an exit code other than 0. Stopped by a user is not failed. */
+export function taskFailed(app: AppView): boolean {
+  const run = app.task;
+  return !!run && !run.running && run.exit_code !== null && run.exit_code !== 0;
 }
 
 /** Starting: its port does not answer yet. Compiling: a dev server compiles. Ready: it serves. */
@@ -528,6 +556,9 @@ const enc = encodeURIComponent;
 
 export const api = {
   list: () => call<AppView[]>("GET", "/apps"),
+  health: () => call<AgentHealth>("GET", "/health"),
+  /** Ids of saved apps the agent could not load. They are missing from the list. Older agents reject. */
+  unreadable: () => call<string[]>("GET", "/unreadable"),
   get: (id: string) => call<AppView>("GET", `/apps/${enc(id)}`),
   add: (app: NewApp) => call<AppView>("POST", "/apps", app),
   update: (id: string, u: UpdateApp) => call<AppView>("PATCH", `/apps/${enc(id)}`, u),
@@ -581,7 +612,7 @@ export const desktop = {
   agentNoteFile: (cwd: string) => invoke<string | null>("agent_note_file", { cwd }),
   /** Add that note. Returns the file name. */
   addAgentNote: (cwd: string, appId: string) => invoke<string>("add_agent_note", { cwd, appId }),
-  /** Null when the folder is not in a Git repository or Git is not installed. */
+  /** Null when the folder is not in a Git repository. Rejects with the reason when it is one and Git cannot read it. */
   gitStatus: (cwd: string) => invoke<GitStatus | null>("git_status", { cwd }),
   /** Fetch without asking for credentials, then the state. */
   gitFetch: (cwd: string) => invoke<GitStatus>("git_fetch", { cwd }),
@@ -617,7 +648,7 @@ export interface GitWatchText {
   updatedTitle: string;
   /** "{name} could not be updated" */
   failedTitle: string;
-  /** Words of the update summary: commits ("New commits: {count}."), install ("installed"), build, migrate, update, restart, up_to_date. */
+  /** Words of the update summary: commits ("New commits: {count}."), install ("installed"), build, migrate, update, restart, up_to_date. And why an app that updates on its own cannot: diverged, detached, gone, no_upstream. */
   words: Record<string, string>;
 }
 
@@ -636,6 +667,8 @@ export interface TrayText {
   /** "Copy fix prompt for {name}" */
   copyPrompt: string;
   copied: string;
+  /** Notification when Quit waits for the update of an app to end. */
+  quitWaits: string;
 }
 
 export const config = {

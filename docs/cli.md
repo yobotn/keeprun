@@ -180,6 +180,21 @@ app. One task runs at a time per app. Ctrl+C during `keeprun run` stops the task
 
 Task output also appears in `keeprun logs`, marked as task output.
 
+Under the installed service the agent account is LocalSystem, not you. It has none of your
+account's Git sign-in, SSH keys, npm login or per-user programs. Keeprun checks every 10 seconds
+for what would make a task or a start fail under that account, and shows it on the app's
+Overview tab and as `notices` in the API before anything runs:
+
+- **The folder is gone or not reachable.** A drive letter mapped for your own account does not
+  exist for the service.
+- **A command's program is not found.** The first word of the app's command or of a saved task
+  is not in the app folder or on the service's PATH.
+- **Git refuses the repository.** Another account owns the folder, so `git` in a task fails
+  with "dubious ownership". Shown for apps with their own update command, or a command that
+  names `git`, with the `git config --system --add safe.directory` line that fixes it.
+- **Another program holds the app's port**, while the app does not run.
+- **Every user can change the folder**, which the service runs as LocalSystem.
+
 ## Migrations
 
 Keeprun never migrates on its own: an app that crashes on start would run its migrations again
@@ -220,6 +235,11 @@ reported, not touched.
   when the app has one, the migrate task when a migration changed, and restart the app when it
   runs. Each task shows in the app's task log. Git runs as you, with your credentials: in the
   desktop app or the CLI, never in the agent.
+- **After a failed step.** The new commits are already checked out, so the next pull brings
+  nothing. In the desktop app, **Try again** on the Git row runs the steps the failed update
+  still owed, the install and the migration included. The CLI prints the `kr run` lines for
+  the tasks that did not finish. Quitting the desktop app while an update runs waits for the
+  update to end.
 - **Your own command instead.** A project that knows how it updates names one command, and
   Keeprun runs that in place of install, build and migrate. See
   [Your own update command](#your-own-update-command).

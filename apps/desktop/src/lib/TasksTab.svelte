@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pencil, Play, Plus, Square, Trash2 } from "@lucide/svelte";
+  import { LoaderCircle, Pencil, Play, Plus, Square, Trash2, TriangleAlert } from "@lucide/svelte";
   import { api, desktop, formatDuration, formatTime, type AppView, type Suggestion, type TaskSpec } from "./api";
   import { t } from "./i18n/index.svelte";
   import LogPanel from "./LogPanel.svelte";
@@ -16,6 +16,10 @@
   // Job scripts found in the app folder (build, test, migrate, install), so nobody has to guess.
   // With a keeprun.json, its tasks come first and the scripts it replaced (package.json) follow.
   let found = $state<Suggestion[]>([]);
+  /** What the scan says about the project file, e.g. a keeprun.json that is not valid and was ignored. */
+  let foundNotes = $state<string[]>([]);
+  /** The task whose remove button was clicked once: the second click removes it. */
+  let removing = $state<number | null>(null);
   // The app list is polled and each poll is a new object. Rescan only when the folder changes.
   const folder = $derived(app.cwd);
   $effect(() => {
@@ -25,10 +29,15 @@
       .detect(cwd)
       .then((d) => {
         // Only one-off jobs. Server scripts (start, dev, serve) are the app's own command.
-        if (!stale) found = [...d.tasks, ...(d.found_tasks ?? [])];
+        if (stale) return;
+        found = [...d.tasks, ...(d.found_tasks ?? [])];
+        foundNotes = d.warnings ?? [];
       })
-      .catch(() => {
-        if (!stale) found = [];
+      .catch((e) => {
+        if (stale) return;
+        found = [];
+        // The list below is empty because the scan failed, not because the project has no tasks.
+        foundNotes = [String((e as Error)?.message ?? e)];
       });
     return () => {
       stale = true;
@@ -91,6 +100,7 @@
   }
 
   function removeTask(i: number) {
+    removing = null;
     act(() => api.update(app.id, { tasks: app.tasks.filter((_, j) => j !== i) }));
   }
 
@@ -120,7 +130,13 @@
               <span class="w-40 shrink-0 truncate text-[13px] font-medium" title={task.name}>{task.name}</span>
               <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={task.command}>{task.command}</span>
               <button class="btn-icon" onclick={() => edit(i)} title={t("tasks.edit", { name: task.name })} disabled={busy}><Pencil size={14} /></button>
-              <button class="btn-icon" onclick={() => removeTask(i)} title={t("tasks.remove", { name: task.name })} disabled={busy}><Trash2 size={14} /></button>
+              {#if removing === i}
+                <!-- A saved task cannot be brought back: one more click, and a way out. -->
+                <button class="btn btn-danger !h-7" onclick={() => removeTask(i)} disabled={busy}>{t("tasks.remove", { name: task.name })}</button>
+                <button class="btn !h-7" onclick={() => (removing = null)}>{t("common.cancel")}</button>
+              {:else}
+                <button class="btn-icon" onclick={() => (removing = i)} title={t("tasks.remove", { name: task.name })} disabled={busy}><Trash2 size={14} /></button>
+              {/if}
               <button class="btn !h-7" onclick={() => runSaved(task.name)} disabled={busy || running} title={running ? t("tasks.aTaskRunning") : t("tasks.runName", { name: task.name })}>
                 <Play size={12} class="flip-rtl" /> {t("common.run")}
               </button>
@@ -132,6 +148,13 @@
     {:else}
       <p class="text-[13px] text-fg-muted">{t("tasks.none")}</p>
     {/if}
+
+    {#each foundNotes as note (note)}
+      <p class="alert alert-warn mt-3 flex items-start gap-2" role="status">
+        <TriangleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
+        <span class="selectable" dir="ltr">{note}</span>
+      </p>
+    {/each}
 
     {#if available.length}
       <h3 class="mt-4 mb-2 text-xs font-medium text-fg-muted">{t("tasks.available")}</h3>
@@ -172,9 +195,14 @@
     <div class="flex items-center gap-3 border-b border-border px-6 py-2 text-[13px]">
       <span class="min-w-0 truncate font-medium" title={run.command}>{run.name ?? run.command}</span>
       <span
-        class={running ? "text-accent" : run.exit_code === 0 ? "text-fg-muted" : "text-danger"}
-        title={t("tasks.started", { time: formatTime(run.started_at, true) })}>{status}</span
+        class="inline-flex shrink-0 items-center gap-1.5 {running ? 'text-accent' : run.exit_code === 0 ? 'text-fg-muted' : 'text-danger'}"
+        title={t("tasks.started", { time: formatTime(run.started_at, true) })}
+        role="status"
       >
+        <!-- A build can print nothing for minutes: the spinner says it is alive. -->
+        {#if running}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
+        {status}
+      </span>
       <div class="flex-1"></div>
       {#if running}
         <button class="btn !h-7" onclick={stopTask} disabled={busy}><Square size={12} /> {t("tasks.stop")}</button>

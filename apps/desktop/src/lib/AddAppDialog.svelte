@@ -5,7 +5,7 @@
   import { t } from "./i18n/index.svelte";
 
   // `folder` comes from the Explorer menu: skip the picker and detect it right away.
-  let { folder, onclose, onadded }: { folder?: string; onclose: () => void; onadded: (app: AppView, tab?: "tasks") => void } = $props();
+  let { folder, onclose, onadded }: { folder?: string; onclose: () => void; onadded: (app: AppView, tab?: "tasks", /** The app was saved, and its start or install did not begin: why. */ failed?: string) => void } = $props();
 
   let dialog: HTMLDialogElement;
   let cwd = $state("");
@@ -154,19 +154,21 @@
         update_task: detection?.update_task ?? null,
         update_self_restart: detection?.update_self_restart ?? false,
       });
+      // The app is saved from here on. A start or install that does not begin is told on the
+      // app itself: this dialog closes either way.
       if (installTask && installFirst) {
         try {
           // The agent starts the app when the install succeeds. Its output shows in Tasks.
           app = await api.runTask(app.id, { name: installTask.name, start: startNow });
           return onadded(app, "tasks");
-        } catch {
-          // The app was saved. Why the task did not start shows in Logs.
+        } catch (e) {
+          return onadded(app, "tasks", (e as Error).message);
         }
       } else if (startNow) {
         try {
           app = await api.start(app.id);
-        } catch {
-          // The app was saved. Its start error shows in Overview and Logs.
+        } catch (e) {
+          return onadded(app, undefined, (e as Error).message);
         }
       }
       onadded(app);

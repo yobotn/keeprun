@@ -63,6 +63,53 @@ pub fn owner(path: &Path) -> Result<String> {
     text.with_context(|| format!("Cannot read the owner of {}", path.display()))
 }
 
+/// The account that owns `path`, as `DOMAIN\name`. None when Windows cannot name it.
+pub fn owner_name(path: &Path) -> Option<String> {
+    use windows::Win32::Security::{LookupAccountSidW, SID_NAME_USE};
+    let name = HSTRING::from(path.as_os_str());
+    let mut sid = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: out-pointers are valid; the buffers are as long as the lengths passed, and the
+    // descriptor that holds the SID is freed only after the lookup.
+    unsafe {
+        let err = GetNamedSecurityInfoW(
+            PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut sid),
+            None,
+            None,
+            None,
+            &mut sd,
+        );
+        if err.is_err() {
+            return None;
+        }
+        let mut account = [0u16; 256];
+        let mut domain = [0u16; 256];
+        let (mut account_len, mut domain_len) = (account.len() as u32, domain.len() as u32);
+        let mut kind = SID_NAME_USE::default();
+        let found = LookupAccountSidW(
+            PCWSTR::null(),
+            sid,
+            Some(PWSTR(account.as_mut_ptr())),
+            &mut account_len,
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut domain_len,
+            &mut kind,
+        );
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        found.ok()?;
+        let account = String::from_utf16_lossy(&account[..account_len as usize]);
+        let domain = String::from_utf16_lossy(&domain[..domain_len as usize]);
+        Some(if domain.is_empty() {
+            account
+        } else {
+            format!("{domain}\\{account}")
+        })
+    }
+}
+
 pub fn sid_string(sid: PSID) -> Result<String> {
     let mut text = PWSTR::null();
     // SAFETY: sid is valid for the lifetime of its descriptor; text is freed with LocalFree.
