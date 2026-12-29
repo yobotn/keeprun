@@ -3,6 +3,7 @@
 // screen reads this value, so two of them can never disagree. Pure, with type imports only, so
 // `node --test` runs it without Tauri.
 import type { AppUpdate, AppView, GitStatus } from "./api";
+import type { Key } from "./i18n/en";
 
 export type CodeState =
   /** Something runs: an update the shell drives, or a task in the agent. `step` names it. */
@@ -26,6 +27,18 @@ export interface CodeInputs {
   pending?: { task: string; since: number } | null;
   now: number;
 }
+
+/** The label of each `step` of busy work. A step not listed is a task, shown by its name. */
+export const stepKeys: Record<string, Key> = {
+  pull: "git.stepPull",
+  install: "git.stepInstall",
+  stop: "git.stepStop",
+  build: "git.stepBuild",
+  migrate: "git.stepMigrate",
+  update: "git.stepUpdate",
+  start: "git.stepStart",
+  restart: "git.stepRestart",
+};
 
 /** After an update that built, or ran the project's own update command, the app list can be one poll behind: do not show its old build state. */
 export const SETTLE_MS = 3000;

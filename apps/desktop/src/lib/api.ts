@@ -58,12 +58,12 @@ export interface PortUse {
 }
 
 /** The port to open a running app at: its own port, or for an older agent, the first. While
- * it is starting or compiling and the agent names no port, none: the ports open then are
+ * it is starting, building or compiling and the agent names no port, none: the ports open then are
  * often a build tool's. */
 export function mainPort(app: AppView): number | null {
   if (app.state !== "running") return null;
   const main = app.stats?.main_port ?? null;
-  if (main === null && (app.phase === "starting" || app.phase === "compiling")) return null;
+  if (main === null && app.phase && app.phase !== "ready") return null;
   return app.stats?.main_port ?? app.stats?.ports[0] ?? null;
 }
 
@@ -274,13 +274,13 @@ export function taskFailed(app: AppView): boolean {
   return !!run && !run.running && run.exit_code !== null && run.exit_code !== 0;
 }
 
-/** Starting: its port does not answer yet. Compiling: a dev server compiles. Ready: it serves. */
-export type RunPhase = "starting" | "compiling" | "ready";
+/** Starting: its port does not answer yet. Building: its start command makes a production build. Compiling: a dev server compiles. Ready: it serves. */
+export type RunPhase = "starting" | "building" | "compiling" | "ready";
 
-/** The phase of a running app that is not serving yet: starting or compiling. */
-export function busyPhase(app: AppView): "starting" | "compiling" | null {
+/** The phase of a running app that is not serving yet: starting, building or compiling. */
+export function busyPhase(app: AppView): Exclude<RunPhase, "ready"> | null {
   if (app.state !== "running" || app.disabled) return null;
-  return app.phase === "starting" || app.phase === "compiling" ? app.phase : null;
+  return app.phase && app.phase !== "ready" ? app.phase : null;
 }
 
 /** The URLs other computers on the network open a running app at. */

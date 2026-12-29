@@ -127,15 +127,14 @@ pub fn kind(port: u16, process: &str, main: Option<(u16, &str)>) -> PortKind {
 }
 
 /// The port to open a running app at: its own port, or for an agent before 0.7.2, the first.
-/// While it is starting or compiling and the agent names no port, None: the ports open then
+/// While it is starting, building or compiling and the agent names no port, None: the ports open then
 /// are often a build tool's, such as a Next.js build worker, not the app's.
 pub fn main_port(app: &AppView) -> Option<u16> {
     let s = app
         .stats
         .as_ref()
         .filter(|_| app.state == AppState::Running)?;
-    if s.main_port.is_none() && matches!(app.phase, Some(RunPhase::Starting | RunPhase::Compiling))
-    {
+    if s.main_port.is_none() && app.phase.is_some_and(RunPhase::is_busy) {
         return None;
     }
     s.main_port.or_else(|| s.ports.first().copied())
@@ -342,6 +341,8 @@ mod tests {
         .unwrap();
         // A build worker's port while the app, set to 3000, still builds: no URL.
         app.phase = Some(RunPhase::Starting);
+        assert_eq!(main_port(&app), None);
+        app.phase = Some(RunPhase::Building);
         assert_eq!(main_port(&app), None);
         app.phase = Some(RunPhase::Compiling);
         assert_eq!(main_port(&app), None);

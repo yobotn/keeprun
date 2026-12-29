@@ -471,7 +471,7 @@ impl Managed {
         // until it has been ready once; later recompiles keep the URL it has.
         let compiling = state == AppState::Running && {
             let t = self.logs.phase.lock().unwrap();
-            t.compiling(now_ms()) && !t.ready()
+            (t.compiling(now_ms()) || t.building(now_ms())) && !t.ready()
         };
         if let Some(s) = stats.as_mut() {
             if (wanted.is_some() && s.main_port != wanted && port_mismatch.is_none())
@@ -492,6 +492,8 @@ impl Managed {
                     Some(RunPhase::Compiling)
                 } else if listening {
                     Some(RunPhase::Ready)
+                } else if t.building(now_ms()) {
+                    Some(RunPhase::Building)
                 } else if wanted.is_some() {
                     // Set to a port that does not answer yet.
                     Some(RunPhase::Starting)

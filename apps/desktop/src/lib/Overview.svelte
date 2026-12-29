@@ -19,9 +19,10 @@
     type AppView,
     type GitStatus,
   } from "./api";
-  import { codeState } from "./codeState";
+  import { codeState, stepKeys } from "./codeState";
   import { t } from "./i18n/index.svelte";
   import type { Key } from "./i18n/en";
+  import { canDismiss, isDismissed, setDismissed } from "./prefs.svelte";
   import EventsList from "./EventsList.svelte";
   import GitInfo from "./GitInfo.svelte";
   import SourceText from "./SourceText.svelte";
@@ -287,16 +288,8 @@
   });
   /** The one state every build and update label reads: busy, behind, build behind, or up to date. */
   const code = $derived(codeState({ app, git, progress, pending, now }));
-  const busyText: Record<string, Key> = {
-    pull: "git.stepPull",
-    install: "git.stepInstall",
-    stop: "git.stepStop",
-    build: "git.stepBuild",
-    migrate: "git.stepMigrate",
-    update: "git.stepUpdate",
-    start: "git.stepStart",
-    restart: "git.stepRestart",
-  };
+  const notices = $derived((app.notices ?? []).filter((n) => !isDismissed(app.id, n)));
+  const dismissedNotices = $derived((app.notices ?? []).filter((n) => isDismissed(app.id, n)));
 
   // Starting, and the task set to run before start is still running.
   const prestart = $derived(
@@ -338,7 +331,7 @@
     <p class="mb-4 flex items-center gap-2 text-xs text-fg-muted" role="status">
       <LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
       <span class="font-medium text-fg">
-        {busyText[code.step] ? t(busyText[code.step]) : t("overview.runningTask", { task: code.task ?? "" })}
+        {stepKeys[code.step] ? t(stepKeys[code.step]) : t("overview.runningTask", { task: code.task ?? "" })}
       </span>
       <span class="tabular-nums">{formatDuration(now - code.since)}</span>
     </p>
@@ -401,7 +394,7 @@
     </div>
   {/if}
 
-  {#each app.notices ?? [] as n (n.kind + n.text)}
+  {#each notices as n (n.kind + n.text)}
     <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
       <TriangleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
       <div class="min-w-0 flex-1" dir="ltr">
@@ -415,8 +408,23 @@
           {copied === fix ? t("common.copied") : t("overview.copyCommand")}
         </button>
       {/if}
+      {#if canDismiss(n)}
+        <button class="shrink-0 text-xs hover:underline" onclick={() => setDismissed(app.id, n, true)}>{t("overview.dismiss")}</button>
+      {/if}
     </div>
   {/each}
+
+  {#if dismissedNotices.length}
+    <details class="mb-4 text-xs text-fg-muted">
+      <summary class="cursor-pointer hover:text-fg">{t("overview.dismissed", { count: dismissedNotices.length })}</summary>
+      {#each dismissedNotices as n (n.kind + n.text)}
+        <div class="mt-2 flex items-start gap-3 rounded-md border border-border px-3 py-2">
+          <p class="selectable min-w-0 flex-1" dir="ltr">{n.text}</p>
+          <button class="shrink-0 hover:underline" onclick={() => setDismissed(app.id, n, false)}>{t("overview.showAgain")}</button>
+        </div>
+      {/each}
+    </details>
+  {/if}
 
   {#if app.restart_needed}
     <div class="alert alert-warn mb-4 flex items-center gap-3" role="status">

@@ -1,6 +1,6 @@
 // Desktop preferences remembered per user: the notification area icon, and the last app and
 // tab the user looked at.
-import { desktop, type TrayText } from "./api";
+import { desktop, type Notice, type TrayText } from "./api";
 import { t } from "./i18n/index.svelte";
 
 function read(key: string): string | null {
@@ -41,7 +41,31 @@ export const prefs = $state({
   gitFetchMinutes: readFetchMinutes(),
   /** Windows notification when a background check finds commits to pull. On by default. */
   gitNotify: read("keeprun.gitNotify") !== "off",
+  /** Notices the user dismissed, per app id. Each is its kind and text, so another folder or
+   *  another group with access is news again. */
+  dismissed: readDismissed(),
 });
+
+function readDismissed(): Record<string, string[]> {
+  try {
+    return JSON.parse(read("keeprun.dismissed") ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+const noticeKey = (n: Notice) => `${n.kind}:${n.text}`;
+
+/** Only a notice about a risk can be dismissed. The others name what will fail, and end once it is fixed. */
+export const canDismiss = (n: Notice) => n.kind === "folder_open";
+
+export const isDismissed = (app: string, n: Notice) => canDismiss(n) && !!prefs.dismissed[app]?.includes(noticeKey(n));
+
+export function setDismissed(app: string, n: Notice, on: boolean) {
+  const rest = (prefs.dismissed[app] ?? []).filter((k) => k !== noticeKey(n));
+  prefs.dismissed[app] = on ? [...rest, noticeKey(n)] : rest;
+  write("keeprun.dismissed", JSON.stringify(prefs.dismissed));
+}
 
 function readFetchMinutes(): number {
   const v = Number(read("keeprun.gitFetchMinutes") ?? 0);

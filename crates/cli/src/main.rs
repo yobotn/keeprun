@@ -684,7 +684,7 @@ async fn report(c: &Client, a: &AppView, since: Option<u64>) -> Result<bool> {
     let running = a.state == AppState::Running;
     // "Running, compiling": the process is up, but it does not serve yet.
     let phase = match a.phase {
-        Some(p @ (RunPhase::Starting | RunPhase::Compiling)) => format!(", {p}"),
+        Some(p) if p.is_busy() => format!(", {p}"),
         _ => String::new(),
     };
     match url(a) {
@@ -788,7 +788,7 @@ fn status_text(a: &AppView) -> String {
         (s, _) if a.migration.as_ref().is_some_and(|m| m.error.is_some()) => {
             format!("{s}, migrate")
         }
-        (s, _) if matches!(a.phase, Some(RunPhase::Starting | RunPhase::Compiling)) => {
+        (s, _) if a.phase.is_some_and(RunPhase::is_busy) => {
             format!("{s}, {}", a.phase.unwrap())
         }
         (s, _) => s.to_string(),

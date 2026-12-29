@@ -422,16 +422,26 @@ pub enum NoticeKind {
 pub enum RunPhase {
     /// The process runs, and its port does not answer yet.
     Starting,
+    /// The start command makes a production build before it serves.
+    Building,
     /// A dev server compiles, e.g. a page on its first request.
     Compiling,
     /// It listens on its port and compiles nothing.
     Ready,
 }
 
+impl RunPhase {
+    /// The process is up, but it does not serve yet, or compiles.
+    pub fn is_busy(self) -> bool {
+        self != RunPhase::Ready
+    }
+}
+
 impl std::fmt::Display for RunPhase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             RunPhase::Starting => "starting",
+            RunPhase::Building => "building",
             RunPhase::Compiling => "compiling",
             RunPhase::Ready => "ready",
         })

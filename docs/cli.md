@@ -193,7 +193,9 @@ Overview tab and as `notices` in the API before anything runs:
   with "dubious ownership". Shown for apps with their own update command, or a command that
   names `git`, with the `git config --system --add safe.directory` line that fixes it.
 - **Another program holds the app's port**, while the app does not run.
-- **Every user can change the folder**, which the service runs as LocalSystem.
+- **Every user can change the folder**, which the service runs as LocalSystem. **Dismiss** moves
+  this one to the **Dismissed** line on the Overview tab, for you on this computer. It changes
+  nothing about the access, and shows again when the folder or the group does.
 
 ## Migrations
 

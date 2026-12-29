@@ -21,10 +21,11 @@
     Sun,
     TriangleAlert,
   } from "@lucide/svelte";
-  import { api, appUrl, busyPhase, config, connection, desktop, isActive, mainPort, samePath, stateText, taskFailed, type AppView, type Connection } from "./lib/api";
+  import { api, appUrl, busyPhase, config, connection, desktop, formatDuration, isActive, mainPort, samePath, stateText, taskFailed, type AppUpdate, type AppView, type Connection } from "./lib/api";
   import { cycleTheme, applyTheme, theme } from "./lib/theme.svelte";
   import { languages, locale, setLocale, t, type Key } from "./lib/i18n/index.svelte";
   import { prefs, rememberSelection, setTray, syncGitWatch, syncTrayText, toggleSection } from "./lib/prefs.svelte";
+  import { codeState, stepKeys } from "./lib/codeState";
   import StatusDot from "./lib/StatusDot.svelte";
   import Overview from "./lib/Overview.svelte";
   import LogPanel from "./lib/LogPanel.svelte";
@@ -52,6 +53,24 @@
   let behind = $state<Record<string, number>>({});
   // While a task runs (a build, an update step), the app is busy, not behind.
   const behindOf = (a: AppView) => (a.task?.running ? 0 : (behind[a.cwd] ?? 0));
+  /** The shell's last update per app. Between two steps of an update the agent reports no task. */
+  let updating = $state<Record<string, AppUpdate>>({});
+  /** Work beside the app: a task, or an update. Shown next to its state, so a running app that is being built says both. */
+  function workOf(a: AppView): { text: string; since: number } | null {
+    const c = codeState({ app: a, git: null, progress: updating[a.id] ?? null, now });
+    // Starting, stopping and restarting are the app's state already.
+    if (a.disabled || c.kind !== "busy" || ["stop", "start", "restart"].includes(c.step)) return null;
+    return { text: stepKeys[c.step] ? t(stepKeys[c.step]) : t("overview.runningTask", { task: c.task ?? "" }), since: c.since };
+  }
+  $effect(() => {
+    let live = true;
+    let stop: (() => void) | undefined;
+    listen<AppUpdate>("app-update", (e) => live && (updating[e.payload.id] = e.payload)).then((un) => (live ? (stop = un) : un()));
+    return () => {
+      live = false;
+      stop?.();
+    };
+  });
   let selectedId = $state<string | null>(null);
   let tab = $state<Tab>(tabs.includes(prefs.lastTab as Tab) ? (prefs.lastTab as Tab) : "overview");
   let agentError = $state("");
@@ -75,6 +94,7 @@
 
   const selected = $derived(apps.find((a) => a.id === selectedId) ?? null);
   const busy = $derived(!!selected && !!acting[selected.id]);
+  const selectedWork = $derived(selected && workOf(selected));
 
   // The Environment and Settings tabs hold edits until saved. Leaving them with edits asks first.
   let dirty = $state(false);
@@ -492,11 +512,11 @@
               {/if}
               {#each list as app (app.id)}
                 {@const busy = busyPhase(app)}
-                {@const taskRuns = !app.disabled && !!app.task?.running}
+                {@const work = workOf(app)}
                 {@const taskBad = !app.disabled && taskNews(app)}
                 {@const state = [
                   app.disabled ? t("state.disabled") : busy ? `${stateText(app.state)} · ${t(`phase.${busy}`)}` : stateText(app.state),
-                  taskRuns ? t("overview.runningTask", { task: taskName(app) }) : "",
+                  work?.text ?? "",
                   taskBad ? `${taskName(app)}: ${t("tasks.failed", { code: app.task?.exit_code ?? "" })}` : "",
                 ]
                   .filter(Boolean)
@@ -516,11 +536,11 @@
                     <StatusDot state={app.state} issue={showsIssue(app)} />
                   {/if}
                   <span class="flex-1 truncate">{app.name}</span>
-                  {#if busy || taskRuns || acting[app.id]}
+                  {#if busy || work || acting[app.id]}
                     <LoaderCircle
                       size={11}
                       class="shrink-0 animate-spin text-fg-muted motion-reduce:animate-none"
-                      aria-label={taskRuns ? t("overview.runningTask", { task: taskName(app) }) : busy ? t(`phase.${busy}`) : stateText(app.state)}
+                      aria-label={work ? work.text : busy ? t(`phase.${busy}`) : stateText(app.state)}
                     />
                   {/if}
                   {#if !app.disabled && app.state === "failed"}
@@ -572,6 +592,12 @@
                     title={t(`phase.${selected.phase}Hint`)}
                   >
                     · {#if selected.phase !== "ready"}<LoaderCircle size={11} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}{t(`phase.${selected.phase}`)}
+                  </span>
+                {/if}
+                {#if selectedWork}
+                  <span class="inline-flex items-center gap-1 text-fg" role="status">
+                    · <LoaderCircle size={11} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{selectedWork.text}
+                    <span class="tabular-nums text-fg-muted" aria-hidden="true">{formatDuration(now - selectedWork.since)}</span>
                   </span>
                 {/if}
                 {#if selected.state === "running" && selected.health && !selected.health.ok}<span class="text-warn">· {t("app.notResponding")}</span>{:else if showsIssue(selected) && selected.state === "running"}<span class="text-warn">· {t("app.printingErrors")}</span>{/if}
