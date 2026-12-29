@@ -14,6 +14,9 @@
 //     RateLimit fields, Retry-After on 429, and Deprecation/Sunset headers when an operation
 //     is retired
 //   - content types for /.well-known/api-catalog (RFC 9727) and the MCP server card
+//   - search engines list pages only: a Markdown copy names its page as canonical, and data
+//     files (JSON, llms.txt, install.ps1, skills, /api/) send X-Robots-Tag: noindex. Agents
+//     still fetch them all; robots.txt blocks nothing.
 //
 // Env: BIND (default 127.0.0.1:3000), SITE_DIR (default ../_site next to this file).
 import { createServer } from "node:http";
@@ -119,6 +122,28 @@ function twin(file) {
   } catch {
     return null;
   }
+}
+
+/** The page a Markdown copy belongs to: docs/cli.md -> /docs/cli.html, about.md -> /about, index.md -> /. */
+function pageOf(root, file) {
+  if (!file.endsWith(".md")) return null;
+  try {
+    if (!statSync(file.slice(0, -3) + ".html").isFile()) return null;
+  } catch {
+    return null;
+  }
+  const rel = file.slice(resolve(root).length, -3).split(sep).join("/");
+  if (rel.endsWith("/index")) return rel.slice(0, -5);
+  return rel.startsWith("/docs/") ? `${rel}.html` : rel;
+}
+
+/** Headers that keep a file that is not a page out of search results. */
+function searchHeaders(root, file, site) {
+  const page = pageOf(root, file);
+  if (page) return { Link: `<${site}${page}>; rel="canonical"` };
+  const ext = extname(file);
+  if (file.endsWith("robots.txt") || ![".md", ".json", ".txt", ".ps1", ""].includes(ext)) return {};
+  return { "X-Robots-Tag": "noindex" };
 }
 
 function sendFile(req, res, file, status, extra = {}, type) {
@@ -260,7 +285,7 @@ export function handler(root, site = "https://keeprun.app", { deprecations = {},
     }
     // RFC 9727: the catalog names itself with rel="api-catalog", for HEAD as well as GET.
     const catalog = url.pathname === "/.well-known/api-catalog" ? { Link: `<${site}/.well-known/api-catalog>; rel="api-catalog"` } : {};
-    sendFile(req, res, file, 200, catalog, WELL_KNOWN[url.pathname]);
+    sendFile(req, res, file, 200, { ...searchHeaders(root, file, site), ...catalog }, WELL_KNOWN[url.pathname]);
   };
 
   function api(req, res, path) {
@@ -296,7 +321,7 @@ export function handler(root, site = "https://keeprun.app", { deprecations = {},
       return problem(req, res, 404, "not_found", `There is no API endpoint at ${path}.`, `Endpoints: ${Object.keys(API).join(", ")}. See ${site}/api/v1/openapi.json.`, site, headers);
     }
     // no-cache: revalidate with the ETag, so a release shows up at once and every request counts.
-    sendFile(req, res, file, 200, { ...headers, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" });
+    sendFile(req, res, file, 200, { ...headers, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*", "X-Robots-Tag": "noindex" });
   }
 }
 

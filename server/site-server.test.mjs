@@ -209,3 +209,23 @@ test("well-known discovery files have their registered types", async () => {
   assert.ok(card.headers.get("content-type").startsWith("application/mcp-server-card+json"));
   assert.equal((await card.json()).name, "app.keeprun/keeprun");
 });
+
+// Google reported these as "crawled, not indexed"; the headers say that this is on purpose.
+test("search engines list pages only: Markdown copies name their page, data files are noindex", async () => {
+  for (const [path, page] of [["/docs/cli.md", "/docs/cli.html"], ["/index.md", "/"], ["/developers.md", "/developers"], ["/docs/index.md", "/docs/"]]) {
+    const r = await get(path);
+    assert.equal(r.status, 200, path);
+    assert.equal(r.headers.get("link"), `<https://keeprun.app${page}>; rel="canonical"`, path);
+    assert.equal(r.headers.get("x-robots-tag"), null, path);
+  }
+  for (const path of ["/llms.txt", "/llms-full.txt", "/latest.json", "/install.ps1", "/skills/free-port/SKILL.md", "/api/v1/docs", "/api/v1/openapi.json", "/.well-known/api-catalog", "/.well-known/mcp/server-card.json"]) {
+    const r = await get(path);
+    if (path === "/latest.json" && r.status === 404) continue;
+    assert.equal(r.status, 200, path);
+    assert.equal(r.headers.get("x-robots-tag"), "noindex", path);
+  }
+  for (const path of ["/", "/docs/cli.html", "/developers", "/robots.txt", "/sitemap.xml", "/style.css"]) {
+    assert.equal((await get(path)).headers.get("x-robots-tag"), null, path);
+  }
+  assert.match((await get("/.well-known/api-catalog")).headers.get("link"), /rel="api-catalog"/);
+});
