@@ -130,7 +130,7 @@ impl Server {
             json!({
                 "name": "app_status",
                 "title": "App status",
-                "description": "State, URL, ports, CPU, memory, uptime, restarts and current errors of one app, whether its database needs migrating, plus copies running outside Keeprun.",
+                "description": "State, URL, ports, CPU, memory (in total and for each process), uptime, restarts and current errors of one app, whether its database needs migrating, plus copies running outside Keeprun.",
                 "inputSchema": { "type": "object", "properties": { "app": app } },
                 "annotations": read_only,
             }),
@@ -818,6 +818,17 @@ fn detail(a: &AppView) -> Value {
         v["cpu_percent"] = json!((s.cpu_percent as f64 * 10.0).round() / 10.0);
         v["memory_mb"] = json!(s.memory_bytes / 1024 / 1024);
         v["processes"] = json!(s.processes);
+        if s.tree.len() > 1 {
+            v["process_list"] = json!(s
+                .tree
+                .iter()
+                .map(|p| json!({
+                    "pid": p.pid, "name": p.name,
+                    "cpu_percent": (p.cpu_percent as f64 * 10.0).round() / 10.0,
+                    "memory_mb": p.memory_bytes / 1024 / 1024,
+                }))
+                .collect::<Vec<_>>());
+        }
     }
     if let Some(i) = &a.issue {
         v["errors"] = json!({ "first": i.summary, "count": i.count, "last_at": time(i.last_at), "output": i.excerpt });

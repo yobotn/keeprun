@@ -520,6 +520,32 @@
     {/each}
   </div>
 
+  {#if running && app.stats?.tree && app.stats.tree.length > 1}
+    <details class="mt-3 rounded-lg border border-border px-4 py-2 text-[13px]">
+      <summary class="cursor-pointer text-xs text-fg-muted">{t("overview.processes")} ({app.stats.tree.length})</summary>
+      <table class="mt-2 w-full tabular-nums">
+        <thead>
+          <tr class="text-xs text-fg-muted">
+            <th class="pb-1 text-start font-normal">PID</th>
+            <th class="pb-1 text-start font-normal"></th>
+            <th class="pb-1 text-end font-normal">{t("overview.cpu")}</th>
+            <th class="pb-1 text-end font-normal">{t("overview.memory")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each app.stats.tree as p (p.pid)}
+            <tr>
+              <td class="selectable py-0.5 pe-4 text-fg-muted">{p.pid}</td>
+              <td class="selectable w-full py-0.5 font-mono text-[12px]" dir="ltr">{p.name || "-"}</td>
+              <td class="py-0.5 ps-4 text-end">{p.cpu_percent.toFixed(0)}%</td>
+              <td class="whitespace-nowrap py-0.5 ps-4 text-end">{formatBytes(p.memory_bytes)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </details>
+  {/if}
+
   {#if openError}<p class="selectable alert mt-4" role="alert">{openError}</p>{/if}
 
   <dl class="mt-6 grid grid-cols-[minmax(110px,auto)_1fr] items-center gap-x-4 gap-y-3 text-[13px]">

@@ -146,6 +146,21 @@ pub fn memory_of(pid: u32) -> u64 {
     }
 }
 
+/// User plus kernel CPU time of a process in 100 ns units, or None when it cannot be read.
+pub fn cpu_time_of(pid: u32) -> Option<u64> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = Default::default();
+        let ok = GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user);
+        let _ = CloseHandle(h);
+        ok.ok()?;
+        let ticks = |t: windows::Win32::Foundation::FILETIME| {
+            ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64
+        };
+        Some(ticks(kernel) + ticks(user))
+    }
+}
+
 /// Executable file name of a process, e.g. "node.exe".
 pub fn process_name(pid: u32) -> Option<String> {
     unsafe {

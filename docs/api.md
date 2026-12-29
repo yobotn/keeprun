@@ -65,7 +65,8 @@ AppView = NewApp & {
   state: "stopped" | "starting" | "running" | "stopping" | "exited" | "restarting" | "failed";
   pid: number | null; exit_code: number | null; started_at: number | null;   // ms
   restarts: number; next_restart_at: number | null;
-  stats: { cpu_percent: number; memory_bytes: number; processes: number; ports: number[] } | null;
+  stats: { cpu_percent: number; memory_bytes: number; processes: number; ports: number[];
+           tree?: { pid: number; name: string; cpu_percent: number; memory_bytes: number }[] } | null;  // each process, largest memory first
   issue: AppIssue | null;                            // errors while running, see below
   env_file_status: EnvFileStatus | null;             // null without a linked env file
   health_check?: string;                             // "/health" or a local http:// URL; PATCH "" removes it

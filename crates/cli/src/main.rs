@@ -753,6 +753,27 @@ fn mb(bytes: u64) -> String {
     format!("{:.0} MB", bytes as f64 / 1024.0 / 1024.0)
 }
 
+/// The app's processes, one per line, the largest memory first.
+fn print_tree(a: &AppView) {
+    let Some(s) = a.stats.as_ref().filter(|s| !s.tree.is_empty()) else {
+        return;
+    };
+    println!(
+        "{:<28} {:>7} {:>5} {:>9}",
+        "PROCESS", "PID", "CPU", "MEMORY"
+    );
+    for p in &s.tree {
+        let name = if p.name.is_empty() { "-" } else { &p.name };
+        println!(
+            "{:<28} {:>7} {:>5} {:>9}",
+            name,
+            p.pid,
+            format!("{:.0}%", p.cpu_percent),
+            mb(p.memory_bytes)
+        );
+    }
+}
+
 fn status_text(a: &AppView) -> String {
     if a.spec.disabled {
         return "Disabled".into();
@@ -905,6 +926,7 @@ async fn run() -> Result<()> {
                             return Ok(());
                         }
                         report(&c, &a, None).await?;
+                        print_tree(&a);
                         if let Some(h) = a.health.as_ref().filter(|h| !h.ok) {
                             println!("Health check failing: {}", h.detail);
                         }

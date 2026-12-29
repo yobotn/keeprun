@@ -14,8 +14,8 @@ use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
     BuildStatus, EnvFileStatus, Event, EventKind, FreePort, FreePortRequest, HealthStatus,
     IssueReport, LogLine, MigrationStatus, NewApp, OutsideCopy, PortHolder, PortKind, PortMismatch,
-    PortUse, PortsReport, RestartPolicy, RunPhase, RunTask, Stats, Stream, TaskRun, TaskSpec,
-    UpdateApp,
+    PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats, Stream, TaskRun,
+    TaskSpec, UpdateApp,
 };
 use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
@@ -177,6 +177,8 @@ struct Runtime {
     auto_port: Option<u16>,
     cpu_sample: Option<(Instant, u64)>,
     cpu_percent: f32,
+    /// CPU time of each process at the last sample, and the share worked out from it.
+    proc_cpu: HashMap<u32, (u64, f32)>,
     /// Since when, in Unix milliseconds, the running app listens on ports other than the one
     /// it is set to. Reported after `MISMATCH_AFTER_MS`, so a helper port opened first is not.
     mismatch_since: Option<u64>,
@@ -671,18 +673,43 @@ impl Supervisor {
         let pids = job.process_ids();
         let cpu = job.cpu_time();
         let now = Instant::now();
-        if let Some((t, prev)) = rt.cpu_sample {
-            let elapsed = now.duration_since(t).as_secs_f32();
-            // Sample at most every 500 ms so frequent polls do not produce noise.
-            if elapsed >= 0.5 {
-                let used = (cpu.saturating_sub(prev)) as f32 / 10_000_000.0;
-                rt.cpu_percent = (used / elapsed / self.ncpu * 100.0).clamp(0.0, 100.0);
-                rt.cpu_sample = Some((now, cpu));
+        let share = |used: u64, elapsed: f32| {
+            (used as f32 / 10_000_000.0 / elapsed / self.ncpu * 100.0).clamp(0.0, 100.0)
+        };
+        // Sample at most every 500 ms so frequent polls do not produce noise.
+        let elapsed = match rt.cpu_sample {
+            Some((t, _)) => Some(now.duration_since(t).as_secs_f32()).filter(|e| *e >= 0.5),
+            None => Some(0.0),
+        };
+        if let Some(elapsed) = elapsed {
+            if let Some((_, prev)) = rt.cpu_sample {
+                rt.cpu_percent = share(cpu.saturating_sub(prev), elapsed);
             }
-        } else {
             rt.cpu_sample = Some((now, cpu));
+            // A process first seen now has no earlier time to compare with: it shows 0.
+            let old = std::mem::take(&mut rt.proc_cpu);
+            for &pid in &pids {
+                let Some(time) = job::cpu_time_of(pid) else {
+                    continue;
+                };
+                let percent = match old.get(&pid) {
+                    Some((prev, _)) if elapsed > 0.0 => share(time.saturating_sub(*prev), elapsed),
+                    _ => 0.0,
+                };
+                rt.proc_cpu.insert(pid, (time, percent));
+            }
         }
         let cpu_percent = rt.cpu_percent;
+        let mut tree: Vec<ProcUse> = pids
+            .iter()
+            .map(|&pid| ProcUse {
+                pid,
+                name: job::process_name(pid).unwrap_or_default(),
+                cpu_percent: rt.proc_cpu.get(&pid).map_or(0.0, |p| p.1),
+                memory_bytes: job::memory_of(pid),
+            })
+            .collect();
+        tree.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes).then(a.pid.cmp(&b.pid)));
         drop(rt);
         let set: HashSet<u32> = pids.iter().copied().collect();
         let mine: Vec<&job::Listener> = listeners.iter().filter(|l| set.contains(&l.pid)).collect();
@@ -739,8 +766,9 @@ impl Supervisor {
         });
         Some(Stats {
             cpu_percent,
-            memory_bytes: pids.iter().map(|&p| job::memory_of(p)).sum(),
+            memory_bytes: tree.iter().map(|p| p.memory_bytes).sum(),
             processes: pids.len() as u32,
+            tree,
             ports: app_ports,
             local_only,
             lan_ip,
@@ -1367,6 +1395,7 @@ impl Supervisor {
             rt.job = Some(Arc::new(job));
             rt.cpu_sample = None;
             rt.cpu_percent = 0.0;
+            rt.proc_cpu.clear();
             rt.run += 1;
             (rt.restarts, rt.run)
         };

@@ -285,6 +285,20 @@ pub struct Stats {
     /// Every port of `ports`, with the process that holds it and what it is for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<PortUse>,
+    /// Every process of the tree with its own share, the largest memory first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree: Vec<ProcUse>,
+}
+
+/// One process of an app's tree and what it uses.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcUse {
+    pub pid: u32,
+    /// Executable file name, e.g. "chrome.exe". Empty when Windows does not say.
+    pub name: String,
+    /// Share of all processor cores, like the app's own `cpu_percent`.
+    pub cpu_percent: f32,
+    pub memory_bytes: u64,
 }
 
 /// A port the app's process tree listens on, and who holds it.

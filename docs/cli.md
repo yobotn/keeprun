@@ -9,7 +9,8 @@ folder, or a folder inside it, commands that take an app need no app name, and w
 the same thing from `C:\Users\me\apps\hr-portal`.
 
 ```text
-keeprun status [app]                   The app here: state, URL, errors, and whether its
+keeprun status [app]                   The app here: state, URL, errors, each process with
+                                       its CPU and memory, and whether its
                                        database needs migrating. Elsewhere: agent,
                                        environment and data folder
 keeprun list                           Apps with status, PID, CPU, memory and ports

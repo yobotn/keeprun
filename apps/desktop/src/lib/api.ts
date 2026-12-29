@@ -34,6 +34,17 @@ export interface Stats {
   main_port?: number | null;
   /** Every listening port, with the process that holds it and what it is for. */
   uses?: PortUse[];
+  /** Every process of the app with its own share, largest memory first. Missing from agents before 0.14. */
+  tree?: ProcUse[];
+}
+
+/** One process of an app's tree and what it uses. */
+export interface ProcUse {
+  pid: number;
+  /** Executable file name, e.g. "chrome.exe". Empty when Windows does not say. */
+  name: string;
+  cpu_percent: number;
+  memory_bytes: number;
 }
 
 /** A port the app's process tree listens on, and who holds it. */
