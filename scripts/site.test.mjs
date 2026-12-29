@@ -74,6 +74,14 @@ test("API and CLI docs have the product name in the title and heading", () => {
   }
 });
 
+// Cloudflare rewrites anything shaped like an email address, so "git@github.com:..." in a
+// command would become "[email protected]" with a link that returns 404.
+test("docs pages switch off Cloudflare email rewriting around their text", () => {
+  const html = read("docs/cli.html");
+  const body = html.slice(html.indexOf("<!--email_off-->"), html.indexOf("<!--/email_off-->"));
+  assert.ok(body.includes("git@github.com:"), "the git address is outside the email_off block");
+});
+
 test("llms.txt follows the llms.txt format and links to Markdown docs", () => {
   const llms = read("llms.txt");
   const lines = llms.split("\n");
