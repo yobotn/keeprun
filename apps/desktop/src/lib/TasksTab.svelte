@@ -118,18 +118,21 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <div class="max-h-[50%] shrink-0 overflow-auto border-b border-border px-6 py-4">
-    <p class="hint !mt-0 mb-3">{t("tasks.intro")}</p>
-
     <h3 class="mb-2 text-xs font-medium text-fg-muted">{t("tasks.saved")}</h3>
+    <ul class="mb-3 rounded-md border border-border">
+      <!-- The app's own command, so the list says everything the project can do. -->
+      <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
+        <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr">kr start</span>
+        <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={app.command}>{app.command}</span>
+        <button class="btn !h-7" onclick={() => act(() => api.start(app.id))} disabled={busy || running || !appStopped} title={t("tasks.runName", { name: "kr start" })}>
+          <Play size={12} class="flip-rtl" /> {t("common.run")}
+        </button>
+      </li>
+    </ul>
+
+    <p class="hint !mt-0 mb-3">{t("tasks.intro")}</p>
+    {#if app.tasks.length || editing === -1}
       <ul class="flex flex-col overflow-hidden rounded-md border border-border">
-        <!-- The app's own command, so the list says everything the project can do. -->
-        <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
-          <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr">kr start</span>
-          <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={app.command}>{app.command}</span>
-          <button class="btn !h-7" onclick={() => act(() => api.start(app.id))} disabled={busy || running || !appStopped} title={t("tasks.runName", { name: "kr start" })}>
-            <Play size={12} class="flip-rtl" /> {t("common.run")}
-          </button>
-        </li>
         {#each app.tasks as task, i (task.name)}
           {#if editing === i}
             {@render editor()}
@@ -153,6 +156,7 @@
         {/each}
         {#if editing === -1}{@render editor()}{/if}
       </ul>
+    {/if}
 
     {#each foundNotes as note (note)}
       <p class="alert alert-warn mt-3 flex items-start gap-2" role="status">

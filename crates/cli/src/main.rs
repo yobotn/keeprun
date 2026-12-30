@@ -829,6 +829,10 @@ fn status_text(a: &AppView) -> String {
         (s, _) if a.migration.as_ref().is_some_and(|m| m.error.is_some()) => {
             format!("{s}, migrate")
         }
+        // The process is up and serves nothing yet: not what people call running.
+        (AppState::Running, _) if a.phase == Some(RunPhase::Starting) => {
+            "Starting, no answer yet".into()
+        }
         (s, _) if a.phase.is_some_and(RunPhase::is_busy) => {
             format!("{s}, {}", a.phase.unwrap())
         }
