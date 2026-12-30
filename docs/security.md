@@ -14,6 +14,7 @@
 | Service account | LocalSystem. Apps inherit it, unless they are set to [run as another account](cli.md#run-as-another-account): NetworkService, LocalService or a managed service account. No passwords are stored. |
 | Apps with their own account | The agent starts a helper that signs in and creates the process with that account's token, environment and desktop, inside the app's job. The app shares no console with the agent and gets only its output handles. The app's tasks use the same account. A failed sign-in starts nothing. |
 | Limits of the built-in accounts | NetworkService and LocalService are shared: programs that use the same one can reach each other's processes and files. Windows also lets services impersonate callers, which known attacks turn into full control. They limit mistakes and simple attacks. Use a managed service account to keep apps apart, and a separate server for code you do not trust. |
+| Write access for an app's account | The command Keeprun suggests lets the account change the whole app folder, its `.git` too. Updates and Git checks run as the signed-in user. Keeprun turns off hooks, fsmonitor and ext transports for its own Git commands, but other settings in `.git\config`, such as a credential helper, can still name a program, and Git in your own terminal runs hooks. For an app you do not trust, give write access only to its data folder. The access stays after the app gets another account, until it is [taken away](cli.md#run-as-another-account). |
 
 ## Not in v1
 

@@ -1,6 +1,8 @@
 //! The Windows account an app runs as. Only accounts without a password: the two built-in
 //! service accounts and managed service accounts, so Keeprun never stores one.
 
+use std::path::Path;
+
 pub const NETWORK_SERVICE: &str = r"NT AUTHORITY\NetworkService";
 pub const LOCAL_SERVICE: &str = r"NT AUTHORITY\LocalService";
 
@@ -49,9 +51,58 @@ pub fn is_builtin(account: &str) -> bool {
     account == NETWORK_SERVICE || account == LOCAL_SERVICE
 }
 
+/// The account for icacls. The built-in ones have other names on a Windows in another
+/// language, so they are given by SID.
+fn icacls_name(account: &str) -> &str {
+    match account {
+        NETWORK_SERVICE => "*S-1-5-20",
+        LOCAL_SERVICE => "*S-1-5-19",
+        a => a,
+    }
+}
+
+fn icacls_folder(dir: &Path) -> String {
+    dir.display().to_string().trim_end_matches('\\').into()
+}
+
+/// The command that lets the account change files in `dir`, for an administrator to run.
+pub fn grant_command(account: &str, dir: &Path) -> String {
+    format!(
+        "icacls \"{}\" /grant \"{}:(OI)(CI)M\"",
+        icacls_folder(dir),
+        icacls_name(account)
+    )
+}
+
+/// The command that takes that access away again.
+pub fn revoke_command(account: &str, dir: &Path) -> String {
+    format!(
+        "icacls \"{}\" /remove:g \"{}\"",
+        icacls_folder(dir),
+        icacls_name(account)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_commands_name_built_in_accounts_by_sid() {
+        let web = Path::new(r"C:\apps\web");
+        assert_eq!(
+            grant_command(NETWORK_SERVICE, web),
+            r#"icacls "C:\apps\web" /grant "*S-1-5-20:(OI)(CI)M""#
+        );
+        assert_eq!(
+            grant_command(r"CONTOSO\web$", web),
+            r#"icacls "C:\apps\web" /grant "CONTOSO\web$:(OI)(CI)M""#
+        );
+        assert_eq!(
+            revoke_command(NETWORK_SERVICE, web),
+            r#"icacls "C:\apps\web" /remove:g "*S-1-5-20""#
+        );
+    }
 
     #[test]
     fn names_accounts_without_a_password() {

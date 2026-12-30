@@ -135,7 +135,8 @@ Check 'Stop asks the app to end' { $text -match 'break=ok' -and $text -notmatch 
 Check 'Stopping it leaves other apps running' { (& $kr --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq 'smoke-app').state -eq 'running' }
 if ($failed) { Write-Host $said; Write-Host $text; Write-Host $task }
 & $kr stop smoke-app *> $null
-& $kr set smoke-runas --run-as none *> $null
+$undo = & $kr set smoke-runas --run-as none 2>&1 | Out-String
+Check 'Going back names the command that removes the access' { $undo -match 'icacls .*/remove:g "\*S-1-5-20"' }
 Check 'Back to LocalSystem' { (& $kr run smoke-runas -- @who 2>&1 | Out-String) -match 'S-1-5-18\b' }
 & $kr rm smoke-runas *> $null
 Remove-Item -Recurse -Force $limited -ErrorAction SilentlyContinue

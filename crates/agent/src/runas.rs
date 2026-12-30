@@ -127,20 +127,34 @@ fn logon_error(name: &str, code: u32, message: &str) -> String {
     .to_string()
 }
 
-/// A sign-in kept for the checks, so looking every few seconds does not sign in every time.
-fn token(name: &str) -> Result<Arc<Token>> {
-    type Kept = HashMap<String, (Instant, Arc<Token>)>;
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+/// Sign-ins kept for the checks, which look every few seconds: when, and None when refused.
+type Kept = HashMap<String, (Instant, Option<Arc<Token>>)>;
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+/// How long a sign-in is kept. A refused one too, or every check would try again.
+fn keep_for(signed_in: bool) -> Duration {
+    Duration::from_secs(if signed_in { 600 } else { 300 })
+}
+
+fn keep(name: &str, token: Option<Arc<Token>>) {
     let mut kept = KEPT.lock().unwrap();
-    let kept = kept.get_or_insert_default();
-    if let Some((at, t)) = kept.get(name) {
-        if at.elapsed() < Duration::from_secs(600) {
-            return Ok(t.clone());
-        }
-    }
-    let t = Arc::new(logon(name)?);
-    kept.insert(name.into(), (Instant::now(), t.clone()));
-    Ok(t)
+    kept.get_or_insert_default()
+        .insert(name.into(), (Instant::now(), token));
+}
+
+/// The account, signed in for a check. None when it cannot be. The start of an app never
+/// depends on this: its helper signs in by itself.
+fn token(name: &str) -> Option<Arc<Token>> {
+    // Not locked during the sign-in, which can wait for a domain that does not answer.
+    let known = KEPT.lock().unwrap().as_ref().and_then(|k| {
+        let (at, t) = k.get(name)?;
+        (at.elapsed() < keep_for(t.is_some())).then(|| t.clone())
+    });
+    known.unwrap_or_else(|| {
+        let t = logon(name).ok().map(Arc::new);
+        keep(name, t.clone());
+        t
+    })
 }
 
 /// Whether the agent can start apps as `name`. Said when the setting is saved, not at the
@@ -152,12 +166,15 @@ pub fn verify(name: &str) -> Result<()> {
              run as LocalSystem."
         );
     }
-    logon(name).map(|_| ())
+    let token = logon(name)?;
+    // An account that was refused before and works now shows so at once.
+    keep(name, Some(Arc::new(token)));
+    Ok(())
 }
 
 /// The SID of the account, in text.
 pub fn sid(name: &str) -> Option<String> {
-    let token = token(name).ok()?;
+    let token = token(name)?;
     // Aligned for the TOKEN_USER at its start. The SID behind it is 68 bytes at most.
     let mut buf = [0u64; 32];
     let mut len = 0u32;
@@ -186,7 +203,7 @@ pub enum Access {
 
 /// Try the folder as the account. None when that cannot be told, e.g. no sign-in.
 pub fn access(name: &str, dir: &Path) -> Option<Access> {
-    let token = token(name).ok()?;
+    let token = token(name)?;
     let path = HSTRING::from(dir.as_os_str());
     // Some(false) only when Windows says the account may not.
     let may = |rights: u32| {
@@ -225,20 +242,6 @@ pub fn access(name: &str, dir: &Path) -> Option<Access> {
         (true, false) => Some(Access::ReadOnly),
         (true, true) => Some(Access::Full),
     }
-}
-
-/// The command that lets the account change files in `dir`, for an administrator to run.
-pub fn grant_command(name: &str, dir: &Path) -> String {
-    // The built-in accounts have other names on a Windows in another language.
-    let who = match name {
-        account::NETWORK_SERVICE => "*S-1-5-20",
-        account::LOCAL_SERVICE => "*S-1-5-19",
-        n => n,
-    };
-    format!(
-        "icacls \"{}\" /grant \"{who}:(OI)(CI)M\"",
-        dir.display().to_string().trim_end_matches('\\')
-    )
 }
 
 /// The helper: `keeprun-agent exec-as`. Returns the exit code of the command.
@@ -462,16 +465,14 @@ mod tests {
         );
     }
 
+    /// A refused account is not tried again at every check, one after the other.
     #[test]
-    fn grants_by_sid_for_accounts_with_translated_names() {
-        assert_eq!(
-            grant_command(account::NETWORK_SERVICE, Path::new(r"C:\apps\web")),
-            r#"icacls "C:\apps\web" /grant "*S-1-5-20:(OI)(CI)M""#
-        );
-        assert_eq!(
-            grant_command(r"CONTOSO\web$", Path::new(r"D:\web")),
-            r#"icacls "D:\web" /grant "CONTOSO\web$:(OI)(CI)M""#
-        );
+    fn a_refused_sign_in_is_kept() {
+        let name = r"KEEPRUN-TEST\nobody$";
+        keep(name, None);
+        let at = KEPT.lock().unwrap().as_ref().unwrap()[name].0;
+        assert!(token(name).is_none());
+        assert_eq!(KEPT.lock().unwrap().as_ref().unwrap()[name].0, at);
     }
 
     /// The developer's own agent must not pretend it can do this.

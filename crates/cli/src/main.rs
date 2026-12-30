@@ -1440,6 +1440,7 @@ async fn run() -> Result<()> {
             let update_task = update_task.or(from_file.update_task);
             let update_self_restart = update_self_restart.or(from_file.update_self_restart);
             let app = view.spec.id;
+            let old_account = view.spec.run_as;
             let changes_account = run_as.is_some();
             let needs_restart = cwd.is_some()
                 || command.is_some()
@@ -1523,6 +1524,14 @@ async fn run() -> Result<()> {
                     "The app and its tasks run as {}.",
                     v.spec.run_as.as_deref().unwrap_or("LocalSystem")
                 );
+                if let Some(old) = old_account.filter(|o| v.spec.run_as.as_ref() != Some(o)) {
+                    println!(
+                        "If {old} was given access to the folder for this app, take it away: it \
+                         could still change what the app runs. In a terminal opened as \
+                         administrator:\n  {}",
+                        keeprun_core::account::revoke_command(&old, &v.spec.cwd)
+                    );
+                }
                 for n in v
                     .notices
                     .iter()

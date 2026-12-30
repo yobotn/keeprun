@@ -237,6 +237,9 @@ Keeprun has no automatic test for managed accounts, as they need a domain.
 
 - **The folder.** The account needs access to the app folder. Keeprun shows the command that gives
   it when it is missing.
+- **Going back.** The access stays when the app gets another account. `keeprun set` prints the
+  command that takes it away, such as `icacls "C:\apps\web" /remove:g "*S-1-5-20"`. Run it: until
+  then, the old account can still change what the app runs.
 - **Tasks, the task before start and `keeprun run`** use the same account. Otherwise an app that can
   change its own folder could have a task run its code with more rights.
 - **Programs and settings.** The account has its own profile, so npm's cache starts empty, and

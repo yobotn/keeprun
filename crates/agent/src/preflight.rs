@@ -44,7 +44,7 @@ fn folder_access(cwd: &Path, account: &str) -> Option<Notice> {
              access, run this in a terminal opened as administrator:",
             cwd.display()
         ),
-        fix: Some(runas::grant_command(account, cwd)),
+        fix: Some(keeprun_core::account::grant_command(account, cwd)),
     })
 }
 
