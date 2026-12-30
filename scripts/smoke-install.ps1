@@ -117,7 +117,7 @@ Set-Content "$env:TEMP\keeprun-grant.cmd" ([regex]'icacls .*').Match($said).Valu
 Remove-Item "$env:TEMP\keeprun-grant.cmd" -ErrorAction SilentlyContinue
 & $kr start smoke-runas *> $null
 $text = ''
-for ($i = 0; $i -lt 40 -and $text -notmatch 'ready=ok'; $i++) { Start-Sleep -Milliseconds 500; $text = & $kr logs smoke-runas -n 100 | Out-String }
+for ($i = 0; $i -lt 40 -and $text -notmatch 'ready=ok'; $i++) { Start-Sleep -Milliseconds 500; $text = & $kr logs smoke-runas -n 100 2>&1 | Out-String }
 Check 'The reported command gives access and the app starts' { $text -match 'ready=ok' }
 Check 'App runs as NetworkService' { $text -match 'user=S-1-5-20\b' }
 Check 'App gets its variables' { $text -match 'mark=a-b' }
