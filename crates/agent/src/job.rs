@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -481,7 +482,6 @@ fn resume_process(pid: u32) -> Result<()> {
     }
 }
 
-/// Spawn `command` through `cmd.exe` inside a new job. Returns the child and its job.
 /// The app port from its PORT variable, if set to a valid number.
 pub fn port_of(env: &BTreeMap<String, String>) -> Option<u16> {
     env.iter()
@@ -602,11 +602,18 @@ fn npm_retries(env: &BTreeMap<String, String>) -> Vec<(&'static str, &'static st
     .collect()
 }
 
+/// Asks a program that runs as another account to stop, by being dropped. The agent does not
+/// share a console with it, so it cannot send Ctrl+Break itself: see `runas`.
+pub type Stopper = tokio::sync::oneshot::Sender<()>;
+
+/// Spawn `command` through `cmd.exe` inside a new job: as the agent's own account, or as
+/// `run_as`. Keep the stopper for as long as the program should run.
 pub fn spawn_in_job(
     cwd: &Path,
     command: &str,
     env: &BTreeMap<String, String>,
-) -> Result<(Child, Job)> {
+    run_as: Option<&str>,
+) -> Result<(Child, Job, Option<Stopper>)> {
     if !cwd.is_dir() {
         bail!(
             "Folder {} does not exist. Check the app folder in Settings.",
@@ -614,15 +621,7 @@ pub fn spawn_in_job(
         );
     }
     let job = Job::new()?;
-    let mut cmd = Command::new(system_tool("cmd.exe"));
-    cmd.raw_arg(format!("/d /s /c \"{command}\""))
-        .current_dir(cwd);
-    // Hardened servers set this to stop cmd.exe finding programs in the current folder.
-    // Commands like `start.bat` must resolve inside the app folder the admin chose.
-    if !env.keys().any(|k| k.eq_ignore_ascii_case(NO_CWD_IN_PATH)) {
-        cmd.env_remove(NO_CWD_IN_PATH);
-    }
-    cmd.envs(env);
+    let mut vars = env.clone();
     // ASP.NET Core ignores PORT. Map it, unless the app sets its own URLs.
     if let Some(port) = port_of(env) {
         let has = |n: &str| env.keys().any(|k| k.eq_ignore_ascii_case(n));
@@ -635,21 +634,48 @@ pub fn spawn_in_job(
         .iter()
         .any(|n| has(n))
         {
-            cmd.env("ASPNETCORE_URLS", format!("http://*:{port}"));
+            vars.insert("ASPNETCORE_URLS".into(), format!("http://*:{port}"));
         }
     }
     for (k, v) in npm_retries(env) {
-        cmd.env(k, v);
+        vars.insert(k.into(), v.into());
     }
     if let Some(path) = path_with_tool_dir(command, env) {
-        cmd.env("PATH", path);
+        vars.retain(|k, _| !k.eq_ignore_ascii_case("PATH"));
+        vars.insert("PATH".into(), path);
     }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(
-            (CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT).0,
-        );
+    // Hardened servers set this to stop cmd.exe finding programs in the current folder.
+    // Commands like `start.bat` must resolve inside the app folder the admin chose.
+    let no_cwd = !env.keys().any(|k| k.eq_ignore_ascii_case(NO_CWD_IN_PATH));
+    let flags = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+    let mut launch = None;
+    let mut cmd;
+    if let Some(account) = run_as {
+        // The helper gets nothing of the app's: it runs with the agent's rights.
+        cmd = Command::new(std::env::current_exe().context("Cannot find the agent's program")?);
+        cmd.arg("exec-as")
+            .current_dir(system_tool(""))
+            .stdin(Stdio::piped())
+            .creation_flags((flags | CREATE_NO_WINDOW).0);
+        let mut line = serde_json::to_vec(&crate::runas::Launch {
+            account: account.into(),
+            cwd: cwd.into(),
+            command: command.into(),
+            vars,
+            drop: no_cwd.then(|| NO_CWD_IN_PATH.into()).into_iter().collect(),
+        })?;
+        line.push(b'\n');
+        launch = Some(line);
+    } else {
+        cmd = Command::new(system_tool("cmd.exe"));
+        cmd.raw_arg(format!("/d /s /c \"{command}\""))
+            .current_dir(cwd);
+        if no_cwd {
+            cmd.env_remove(NO_CWD_IN_PATH);
+        }
+        cmd.envs(vars).stdin(Stdio::null()).creation_flags(flags.0);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
         .with_context(|| format!("Cannot start \"{command}\""))?;
@@ -660,7 +686,17 @@ pub fn spawn_in_job(
         job.terminate(1);
         return Err(e);
     }
-    Ok((child, job))
+    let stopper = launch.zip(child.stdin.take()).map(|(line, mut stdin)| {
+        let (stopper, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            // When this fails the helper has ended, and its exit says so.
+            if stdin.write_all(&line).await.is_ok() && stdin.flush().await.is_ok() {
+                let _ = stopped.await;
+            }
+        });
+        stopper
+    });
+    Ok((child, job, stopper))
 }
 
 /// When a command starts with an absolute executable path (as the detector writes them),
@@ -747,8 +783,8 @@ mod tests {
     #[tokio::test]
     async fn port_is_passed_to_aspnet_core() {
         let env = BTreeMap::from([("PORT".to_string(), "4567".to_string())]);
-        let (mut child, _job) =
-            spawn_in_job(&std::env::temp_dir(), "echo %ASPNETCORE_URLS%", &env).unwrap();
+        let (mut child, _job, _) =
+            spawn_in_job(&std::env::temp_dir(), "echo %ASPNETCORE_URLS%", &env, None).unwrap();
         let mut out = String::new();
         child
             .stdout
@@ -778,7 +814,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("keeprun-job-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("run.cmd"), "@echo from-folder\r\n").unwrap();
-        let (mut child, _job) = spawn_in_job(&dir, "run.cmd", &BTreeMap::new()).unwrap();
+        let (mut child, _job, _) = spawn_in_job(&dir, "run.cmd", &BTreeMap::new(), None).unwrap();
         let mut out = String::new();
         child
             .stdout

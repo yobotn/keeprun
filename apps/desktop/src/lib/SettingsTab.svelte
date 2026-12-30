@@ -24,8 +24,14 @@
     }
   });
 
+  const BUILT_IN = ["NT AUTHORITY\\NetworkService", "NT AUTHORITY\\LocalService"];
+
   function fresh(a: AppView) {
+    const account = a.run_as ?? "";
+    const managed = account !== "" && !BUILT_IN.includes(account);
     return {
+      run_as: managed ? "managed" : account,
+      managed_account: managed ? account : "",
       name: a.name,
       cwd: a.cwd,
       command: a.command,
@@ -93,9 +99,12 @@
       if (port) env.PORT = port;
       else delete env.PORT;
     }
+    // Sent only when changed: an older agent does not know it.
+    const run_as = form.run_as === "managed" ? form.managed_account.trim() : form.run_as;
     try {
       const v = await api.update(app.id, {
         ...(env ? { env } : {}),
+        ...(run_as !== (app.run_as ?? "") ? { run_as } : {}),
         name: form.name,
         cwd: form.cwd,
         command: form.command,
@@ -311,6 +320,30 @@
             <span class="hint block">{t("settings.stopToBuildHint")}</span>
           </span>
         </label>
+      </div>
+
+      <div>
+        <label class="label" for="s-run-as">{t("settings.runAs")}</label>
+        <div class="flex gap-2">
+          <select id="s-run-as" class="input w-72" bind:value={form.run_as}>
+            <option value="">LocalSystem</option>
+            <option value={BUILT_IN[0]}>NetworkService</option>
+            <option value={BUILT_IN[1]}>LocalService</option>
+            <option value="managed">{t("settings.runAsManaged")}</option>
+          </select>
+          {#if form.run_as === "managed"}
+            <input
+              class="input flex-1 font-mono"
+              bind:value={form.managed_account}
+              placeholder="CONTOSO\web-app$"
+              dir="ltr"
+              spellcheck="false"
+              required
+              aria-label={t("settings.runAsManaged")}
+            />
+          {/if}
+        </div>
+        <p class="hint">{t("settings.runAsHint")}</p>
       </div>
 
       <div>

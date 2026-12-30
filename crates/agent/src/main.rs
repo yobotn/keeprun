@@ -18,6 +18,7 @@ mod job;
 mod pipe;
 mod port;
 mod preflight;
+mod runas;
 mod service;
 mod supervisor;
 mod syspath;
@@ -77,10 +78,24 @@ enum Cmd {
     /// Used by the Windows Service Control Manager. Do not run by hand.
     #[command(hide = true)]
     Service,
+    /// Used by the agent to run an app as another account. Do not run by hand.
+    #[command(hide = true)]
+    ExecAs,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Before the settings are read: the helper needs none, and what it writes shows in the
+    // app's log.
+    if matches!(cli.cmd, Some(Cmd::ExecAs)) {
+        match runas::exec() {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(env) = cli.env {
         std::env::set_var("KEEPRUN_ENV", env.as_str());
     }
@@ -95,6 +110,7 @@ fn main() -> Result<()> {
             }))
         }
         Cmd::Service => service::run_dispatcher(settings),
+        Cmd::ExecAs => unreachable!("handled above"),
         Cmd::Install {
             no_start,
             grant_user,

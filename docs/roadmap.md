@@ -8,14 +8,8 @@ decide what ships next.
 Add a thumbs up to the ones you want, and comment with how you would use it. Missing something?
 [Open an issue](https://github.com/yobotn/keeprun/issues/new).
 
-Shipped from this list: the [MCP server for coding agents](mcp.md).
-
-## Run each app as its own account
-
-[Vote on issue #2](https://github.com/yobotn/keeprun/issues/2)
-
-Run an app as a chosen Windows account, such as a gMSA or a local service account, instead of
-LocalSystem, so each app gets only the rights it needs. See the [security model](security.md).
+Shipped from this list: the [MCP server for coding agents](mcp.md), and
+[running each app as its own account](cli.md#run-as-another-account).
 
 ## Reverse proxy with host names and HTTPS
 

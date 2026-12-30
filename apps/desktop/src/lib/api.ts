@@ -109,6 +109,8 @@ export interface AppSpec {
   update_task?: string | null;
   /** The update command puts the new code live itself: Keeprun does not restart the app after it. */
   update_self_restart?: boolean;
+  /** Windows account the app and its tasks run as, e.g. "NT AUTHORITY\\NetworkService". Null: LocalSystem. */
+  run_as?: string | null;
 }
 
 /** The build against the checked-out commit, for an app with a build task in a Git folder. */
@@ -254,7 +256,7 @@ export interface AppView extends AppSpec {
 
 /** Something about the folder, a command or the port that will make a start or a task fail. */
 export interface Notice {
-  kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use" | "project_file";
+  kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use" | "project_file";
   /** What is wrong and what to do. From the agent, in English. */
   text: string;
   /** A command that fixes it, to copy into a terminal. */
@@ -350,7 +352,7 @@ export interface OutsideCopy {
   ports: number[];
 }
 
-export type NewApp = Omit<AppSpec, "id" | "disabled" | "watch_errors"> & { watch_errors?: boolean };
+export type NewApp = Omit<AppSpec, "id" | "disabled" | "watch_errors" | "run_as"> & { watch_errors?: boolean };
 /** Words `kr` keeps for itself: a task with such a name runs with `kr run`. */
 const KR_WORDS = new Set(
   "status list ls detect init check add set env remove rm start stop restart migrate logs issue events tasks run update pull port ports agent-setup setup-agent guide clone-dir mode mcp help".split(" "),
@@ -360,8 +362,8 @@ const KR_WORDS = new Set(
 export const taskCommand = (name: string) =>
   /\s/.test(name) ? `kr run "${name}"` : KR_WORDS.has(name) ? `kr run ${name}` : `kr ${name}`;
 
-/** `env_file: ""` unlinks the env file, `before_start: ""` and `update_task: ""` turn them off. */
-export type UpdateApp = Partial<NewApp> & { disabled?: boolean };
+/** `env_file: ""` unlinks the env file, `before_start: ""` and `update_task: ""` turn them off, `run_as: ""` is LocalSystem. */
+export type UpdateApp = Partial<NewApp> & { disabled?: boolean; run_as?: string };
 
 /** PORT the app gets: set in Keeprun, else from its env file. */
 export function appPort(app: AppView): string | null {

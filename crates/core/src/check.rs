@@ -591,7 +591,8 @@ const PLAYBOOK_END: &str = r#"## 4. On the server
 
 - **The account.** Keeprun runs apps as LocalSystem, not as you. On a network folder, that is the
   server's computer account (`DOMAIN\SERVER$`): give it access there. Use `\\server\folder`, since a
-  drive letter does not exist for a service.
+  drive letter does not exist for a service. An app that needs fewer rights gets
+  [an account of its own](cli.md#run-as-another-account).
 - **The app folder.** Folders directly under a drive are often writable by every user, and
   Keeprun runs what is in them with full rights. The Overview tab warns about it.
 - **Access to the repository.** The clone and every pull run as you. A private repository needs a

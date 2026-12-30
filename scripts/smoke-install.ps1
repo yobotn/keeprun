@@ -85,6 +85,61 @@ Check 'App logs captured' { (& "$dir\keeprun.exe" logs smoke-app -n 20) -match '
 Check 'Task runs and reports exit code' { & "$dir\keeprun.exe" run smoke-app -- exit /b 3 *> $null; $LASTEXITCODE -eq 3 }
 Check 'CLI stop app' { & "$dir\keeprun.exe" stop smoke-app *> $null; $LASTEXITCODE -eq 0 }
 
+# Run as another account: a program with fewer rights, in the app and in its tasks.
+$limited = Join-Path $env:SystemDrive 'keeprun-smoke-runas'
+New-Item -ItemType Directory -Force $limited | Out-Null
+# Only administrators at first, so Keeprun has to say that the account cannot open the folder.
+icacls $limited /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' *> $null
+Set-Content "$limited\app.ps1" @'
+"user=$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+"mark=$env:SMOKE_MARK"
+$f = Join-Path $env:TEMP "keeprun-smoke-$PID.txt"
+try { Set-Content $f 'x' -ErrorAction Stop; Remove-Item $f; 'temp=ok' } catch { 'temp=failed' }
+try { Get-Content "$env:ProgramData\Keeprun\agent.token" -ErrorAction Stop | Out-Null; 'token=read' } catch { 'token=refused' }
+[Console]::Error.WriteLine('stderr=ok')
+'@
+Set-Content "$limited\who.ps1" '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'
+# Node ends by itself on Ctrl+Break and says so: proof that a stop is a request, not a kill.
+Set-Content "$limited\serve.js" "process.on('SIGBREAK', () => { console.log('break=ok'); process.exit(0); }); setInterval(() => {}, 1000); console.log('ready=ok');"
+Set-Content "$limited\run.cmd" "@powershell -NoProfile -ExecutionPolicy Bypass -File app.ps1`r`n@node serve.js"
+$kr = "$dir\keeprun.exe"
+& $kr rm smoke-runas *> $null
+& $kr add smoke-runas --cwd $limited -e SMOKE_MARK=a-b -- run.cmd *> $null
+Check 'Run as refuses an account with a password' { & $kr set smoke-runas --run-as 'CONTOSO\jdoe' *> $null; $LASTEXITCODE -ne 0 }
+Check 'Run as refuses a managed account it cannot sign in as' { (& $kr set smoke-runas --run-as 'CONTOSO\nobody$' 2>&1 | Out-String) -match 'Cannot sign in' -and $LASTEXITCODE -ne 0 }
+$said = & $kr set smoke-runas --run-as NetworkService 2>&1 | Out-String
+Check 'Run as is saved' { (& $kr --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq 'smoke-runas').run_as -eq 'NT AUTHORITY\NetworkService' }
+Check 'A folder the account cannot open is reported with the command' { $said -match 'icacls .*S-1-5-20' }
+Check 'The app does not run without access to its folder' { & $kr start smoke-runas *> $null; Start-Sleep 3; -not ((& $kr logs smoke-runas -n 50 | Out-String) -match 'ready=ok') }
+& $kr stop smoke-runas *> $null
+Set-Content "$env:TEMP\keeprun-grant.cmd" ([regex]'icacls .*').Match($said).Value.Trim()
+& "$env:TEMP\keeprun-grant.cmd" *> $null
+Remove-Item "$env:TEMP\keeprun-grant.cmd" -ErrorAction SilentlyContinue
+& $kr start smoke-runas *> $null
+$text = ''
+for ($i = 0; $i -lt 40 -and $text -notmatch 'ready=ok'; $i++) { Start-Sleep -Milliseconds 500; $text = & $kr logs smoke-runas -n 100 | Out-String }
+Check 'The reported command gives access and the app starts' { $text -match 'ready=ok' }
+Check 'App runs as NetworkService' { $text -match 'user=S-1-5-20\b' }
+Check 'App gets its variables' { $text -match 'mark=a-b' }
+Check 'App has a TEMP folder of its own' { $text -match 'temp=ok' }
+Check 'App cannot read the agent token' { $text -match 'token=refused' }
+Check 'App errors are captured' { $text -match 'stderr=ok' }
+$who = 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'who.ps1'
+$task = & $kr run smoke-runas -- @who 2>&1 | Out-String
+Check 'A task runs as the same account' { $task -match 'S-1-5-20\b' }
+Check 'The exit code of a task comes through' { & $kr run smoke-runas -- exit /b 3 *> $null; $LASTEXITCODE -eq 3 }
+& $kr start smoke-app *> $null
+& $kr stop smoke-runas *> $null
+$text = & $kr logs smoke-runas -n 100 | Out-String
+Check 'Stop asks the app to end' { $text -match 'break=ok' -and $text -notmatch 'Did not stop in time' }
+Check 'Stopping it leaves other apps running' { (& $kr --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq 'smoke-app').state -eq 'running' }
+if ($failed) { Write-Host $said; Write-Host $text; Write-Host $task }
+& $kr stop smoke-app *> $null
+& $kr set smoke-runas --run-as none *> $null
+Check 'Back to LocalSystem' { (& $kr run smoke-runas -- @who 2>&1 | Out-String) -match 'S-1-5-18\b' }
+& $kr rm smoke-runas *> $null
+Remove-Item -Recurse -Force $limited -ErrorAction SilentlyContinue
+
 # An account outside Keeprun Users is refused by Windows and told why; once in the group, it
 # gets in through the pipe's client access (not the Administrators entry), and agent.log names it.
 $outsider = 'krsmoke' + (Get-Random -Maximum 99999)

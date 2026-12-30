@@ -4,7 +4,7 @@
 //! app as a notice. Only reads: folders, access lists and Git's config files. Git never runs
 //! here.
 
-use crate::{acl, job};
+use crate::{acl, job, runas};
 use keeprun_core::build;
 use keeprun_core::model::{AppSpec, Notice, NoticeKind};
 use std::collections::BTreeMap;
@@ -12,6 +12,41 @@ use std::path::{Path, PathBuf};
 
 /// At most this many commands are reported as missing their program: one cause, usually.
 const MAX_MISSING: usize = 3;
+
+/// Everyone can change what runs with rights they do not have themselves.
+pub fn folder_open(group: &str, cwd: &Path, run_as: Option<&str>) -> String {
+    let (account, gain) = match run_as {
+        None => ("LocalSystem", "with full control of it".to_string()),
+        Some(a) => (a, "with the rights of that account".to_string()),
+    };
+    format!(
+        "{group} can change files in {}, and Keeprun runs them as {account}. Any user of this \
+         computer could run code {gain}. Move the app under your user folder, or remove that \
+         access.",
+        cwd.display()
+    )
+}
+
+/// The account the app is set to run as must be able to use the app folder.
+fn folder_access(cwd: &Path, account: &str) -> Option<Notice> {
+    let cannot = match runas::access(account, cwd)? {
+        runas::Access::Full => return None,
+        runas::Access::ReadOnly => {
+            "cannot add or change files in it. That is fine for an app that writes nothing \
+             there. Data, logs, installs and builds in the folder fail"
+        }
+        runas::Access::None => "may not open it, so the app and its tasks cannot start",
+    };
+    Some(Notice {
+        kind: NoticeKind::FolderAccess,
+        text: format!(
+            "The app runs as {account}, which has too few rights on {}: it {cannot}. To give it \
+             access, run this in a terminal opened as administrator:",
+            cwd.display()
+        ),
+        fix: Some(runas::grant_command(account, cwd)),
+    })
+}
 
 /// What stands in the way of `spec`. `listening` is every (pid, port) open on the computer,
 /// `own` the processes known to be the app's, in or outside Keeprun.
@@ -23,10 +58,13 @@ pub fn check(
     own: &[u32],
 ) -> Vec<Notice> {
     let system = job::runs_as_local_system();
-    let account = if system {
-        "the LocalSystem account, which the Keeprun service runs apps and tasks as"
-    } else {
-        "the account the Keeprun agent runs as"
+    let run_as = spec.run_as.as_deref().filter(|_| system);
+    let account = match run_as {
+        Some(a) => format!("the {a} account, which this app and its tasks run as"),
+        None if system => {
+            "the LocalSystem account, which the Keeprun service runs apps and tasks as".into()
+        }
+        None => "the account the Keeprun agent runs as".to_string(),
     };
     let cwd = &spec.cwd;
     if !cwd.is_dir() {
@@ -51,17 +89,13 @@ pub fn check(
         if let Some(group) = acl::writable_by_everyone(cwd) {
             out.push(Notice {
                 kind: NoticeKind::FolderOpen,
-                text: format!(
-                    "{group} can change files in {}, and Keeprun runs them as LocalSystem. Any \
-                     user of this computer could run code with full control of it. Move the \
-                     app under your user folder, or remove that access.",
-                    cwd.display()
-                ),
+                text: folder_open(group, cwd, run_as),
                 fix: None,
             });
         }
+        out.extend(run_as.and_then(|a| folder_access(cwd, a)));
         if uses_git(spec) {
-            out.extend(git_owner(cwd));
+            out.extend(git_owner(cwd, run_as));
         }
     }
     let path = search_path(env);
@@ -162,13 +196,21 @@ fn git_accepts(sid: &str) -> bool {
 
 /// Git refuses a repository whose folder another account owns ("dubious ownership"), unless
 /// `safe.directory` in the system config, or in the config of the account itself, names it.
-fn git_owner(cwd: &Path) -> Option<Notice> {
+fn git_owner(cwd: &Path, run_as: Option<&str>) -> Option<Notice> {
     let (top, git) = build::repo(cwd)?;
+    let own = match run_as {
+        Some(a) => Some(runas::sid(a)?),
+        None => None,
+    };
     let foreign = [&top, &git].into_iter().find_map(|p| {
         let sid = acl::owner(p).ok()?;
-        (!git_accepts(&sid)).then(|| acl::owner_name(p).unwrap_or(sid))
+        let accepted = match &own {
+            Some(own) => *own == sid,
+            None => git_accepts(&sid),
+        };
+        (!accepted).then(|| acl::owner_name(p).unwrap_or(sid))
     })?;
-    if git_trusts(&top) {
+    if git_trusts(&top, run_as.is_none()) {
         return None;
     }
     let folder = top.display().to_string().replace('\\', "/");
@@ -176,9 +218,9 @@ fn git_owner(cwd: &Path) -> Option<Notice> {
         kind: NoticeKind::GitOwner,
         text: format!(
             "Git will refuse this repository in tasks: {foreign} owns {folder}, and Keeprun \
-             runs tasks as LocalSystem. A task that calls git, such as the update command, \
-             fails with \"dubious ownership\". Run this once in a terminal opened as \
-             administrator:"
+             runs tasks as {}. A task that calls git, such as the update command, fails with \
+             \"dubious ownership\". Run this once in a terminal opened as administrator:",
+            run_as.unwrap_or("LocalSystem")
         ),
         fix: Some(format!(
             "git config --system --add safe.directory \"{folder}\""
@@ -187,8 +229,8 @@ fn git_owner(cwd: &Path) -> Option<Notice> {
 }
 
 /// The config files Git reads `safe.directory` from for this account: the system config next
-/// to each Git on PATH, the one in ProgramData, and the account's own.
-fn git_configs() -> Vec<PathBuf> {
+/// to each Git on PATH, the one in ProgramData, and with `own` the agent account's own.
+fn git_configs(own: bool) -> Vec<PathBuf> {
     let mut files = vec![];
     for dir in std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
@@ -205,7 +247,7 @@ fn git_configs() -> Vec<PathBuf> {
     if let Some(data) = std::env::var_os("ProgramData") {
         files.push(Path::new(&data).join("Git").join("config"));
     }
-    if let Some(home) = std::env::var_os("USERPROFILE") {
+    if let Some(home) = std::env::var_os("USERPROFILE").filter(|_| own) {
         let home = Path::new(&home);
         files.push(home.join(".gitconfig"));
         files.push(home.join(".config").join("git").join("config"));
@@ -213,8 +255,8 @@ fn git_configs() -> Vec<PathBuf> {
     files
 }
 
-fn git_trusts(top: &Path) -> bool {
-    let texts: Vec<String> = git_configs()
+fn git_trusts(top: &Path, own: bool) -> bool {
+    let texts: Vec<String> = git_configs(own)
         .iter()
         .filter_map(|f| std::fs::read_to_string(f).ok())
         .collect();

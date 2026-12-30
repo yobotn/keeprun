@@ -49,6 +49,7 @@ keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [-
                   [--before-start <task>, none turns it off]
                   [--auto-update now|03:00|none] [--stop-to-build true|false]
                   [--update-task <task>, none turns it off] [--update-self-restart true|false]
+                  [--run-as NetworkService|LocalService|DOMAIN\name$, none for LocalSystem]
                   [--from-file [--mode m]]  Use what the project's keeprun.json says now
 keeprun env <app>                      Show variables (secrets masked, --reveal to show), the
                                        env file keys, and keys changed since the app started
@@ -204,10 +205,44 @@ Overview tab and as `notices` in the API before anything runs:
 - **Git refuses the repository.** Another account owns the folder, so `git` in a task fails
   with "dubious ownership". Shown for apps with their own update command, or a command that
   names `git`, with the `git config --system --add safe.directory` line that fixes it.
+- **The app's own account has too few rights on the folder.** Shown with the `icacls` line that
+  gives it access. Keeprun never changes access rights itself.
 - **Another program holds the app's port**, while the app does not run.
 - **Every user can change the folder**, which the service runs as LocalSystem. **Dismiss** moves
   this one to the **Dismissed** line on the Overview tab, for you on this computer. It changes
   nothing about the access, and shows again when the folder or the group does.
+
+## Run as another account
+
+Under the installed service, an app runs as LocalSystem, with full control of the computer. An app
+that needs less gets another account, under **Runs as** in Settings or with `keeprun set`:
+
+```powershell
+keeprun set hr-portal --run-as NetworkService
+keeprun set hr-portal --run-as CONTOSO\hr-portal$
+keeprun set hr-portal --run-as none                 # back to LocalSystem
+```
+
+| Account | On this computer | On network folders |
+|---|---|---|
+| LocalSystem (default) | Full control | The computer's account, `DOMAIN\SERVER$` |
+| `NetworkService` | Few rights, shared by every program that uses it | The computer's account, `DOMAIN\SERVER$` |
+| `LocalService` | Few rights, shared by every program that uses it | None |
+| `DOMAIN\name$` | Few rights, of its own | Its own account |
+
+`DOMAIN\name$` is a group managed service account (gMSA): Windows keeps its password, so nobody
+types or stores one. A domain administrator creates it and allows the server to use it. Then
+`Install-ADServiceAccount` runs once on the server. Accounts with a password are not supported.
+Keeprun has no automatic test for managed accounts, as they need a domain.
+
+- **The folder.** The account needs access to the app folder. Keeprun shows the command that gives
+  it when it is missing.
+- **Tasks, the task before start and `keeprun run`** use the same account. Otherwise an app that can
+  change its own folder could have a task run its code with more rights.
+- **Programs and settings.** The account has its own profile, so npm's cache starts empty, and
+  a program installed for one user only is not found.
+- **When the sign-in fails**, the app does not start. It never falls back to LocalSystem.
+- `keeprun.json` cannot set it: a repository does not choose its own rights.
 
 ## Migrations
 

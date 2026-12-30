@@ -112,6 +112,11 @@ pub struct AppSpec {
     /// restart the app after it.
     #[serde(default)]
     pub update_self_restart: bool,
+    /// The account the app and its tasks run as, as `account::parse` writes it. None:
+    /// LocalSystem, the account of the service. Never read from the project's keeprun.json:
+    /// a repository does not choose its own rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_as: Option<String>,
 }
 
 /// Whether an `auto_update` value is "now" or a time of day "HH:MM".
@@ -220,6 +225,9 @@ pub struct UpdateApp {
     /// back to those.
     pub update_task: Option<String>,
     pub update_self_restart: Option<bool>,
+    /// NetworkService, LocalService or a managed service account (`DOMAIN\name$`). An empty
+    /// string goes back to LocalSystem.
+    pub run_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,8 +415,10 @@ pub struct Notice {
 pub enum NoticeKind {
     /// The app folder is gone, or the account the agent runs as cannot reach it.
     FolderMissing,
-    /// Every user of the computer can change the folder the agent runs as LocalSystem.
+    /// Every user of the computer can change the folder the agent runs programs from.
     FolderOpen,
+    /// The account the app is set to run as cannot open its folder, or not change files in it.
+    FolderAccess,
     /// Git refuses the repository for the account the agent runs as: another account owns it.
     GitOwner,
     /// The program a command starts with is not found for the account the agent runs as.

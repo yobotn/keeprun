@@ -433,6 +433,17 @@ pub const LOCAL_SYSTEM_NOTE: &str = "The Keeprun service runs the app as the Loc
      credentials) are not available. A run that works in your terminal can still fail here, so \
      check a fix with `keeprun restart`, not by starting the app yourself.";
 
+/// The same for an app set to run as another account.
+fn account_note(account: &str) -> String {
+    format!(
+        "Keeprun runs the app as the {account} account, not as your user. It has few rights: it \
+         can only open files and folders it was given access to. Per-user installs, settings and \
+         logins (%USERPROFILE%, %APPDATA%, Git, npm and cloud credentials) are not available. A \
+         run that works in your terminal can still fail here, so check a fix with `keeprun \
+         restart`, not by starting the app yourself."
+    )
+}
+
 /// Text for a coding agent: what broke, where the app lives, and how to check a fix.
 /// `events` are newest first, as the API returns them. `local_system` when the app runs as
 /// LocalSystem, as under the installed service.
@@ -448,8 +459,10 @@ pub fn agent_prompt(app: &AppView, events: &[Event], local_system: bool) -> Opti
     ));
     p.push_str(&format!("Folder: {}\n", spec.cwd.display()));
     p.push_str(&format!("Command: {}\n", spec.command));
-    if local_system {
-        p.push_str(&format!("Account: LocalSystem. {LOCAL_SYSTEM_NOTE}\n"));
+    match &spec.run_as {
+        Some(a) => p.push_str(&format!("Account: {a}. {}\n", account_note(a))),
+        None if local_system => p.push_str(&format!("Account: LocalSystem. {LOCAL_SYSTEM_NOTE}\n")),
+        None => {}
     }
     let mut state = app.state.to_string();
     if let Some(pid) = app.pid.filter(|_| app.state == AppState::Running) {
@@ -762,6 +775,10 @@ mod tests {
         let service = agent_prompt(&app, &events, true).unwrap();
         assert!(service.contains("Account: LocalSystem."));
         assert!(service.contains("pg_ctl and initdb drop the rights"));
+        app.spec.run_as = Some(crate::account::NETWORK_SERVICE.into());
+        let limited = agent_prompt(&app, &events, true).unwrap();
+        assert!(limited.contains(r"Account: NT AUTHORITY\NetworkService."));
+        assert!(!limited.contains("LocalSystem"));
         assert!(p.contains("Folder: C:\\apps\\inv"));
         assert!(p.contains("State: Running (PID 5612), listening on port 3000"));
         assert!(p.contains("2 times between 2025-11-11 11:58:19Z and 2025-11-11 11:58:21Z"));

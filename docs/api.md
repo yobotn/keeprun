@@ -76,6 +76,8 @@ AppView = NewApp & {
   outside: OutsideCopy[];                            // copies running outside Keeprun
   before_start?: string;                             // saved task run before every start; PATCH "" turns it off
   auto_update?: string;                              // "now" or "03:00": update on new commits; PATCH "" turns it off
+  run_as?: string;                                   // account the app and its tasks run as, e.g. "NT AUTHORITY\\NetworkService";
+                                                     // absent for LocalSystem. Set it with PATCH, "" goes back
   stop_to_build: boolean;                            // stop the app while an update builds it
   migration: MigrationStatus | null;                 // the database seems to need migrating
   build: BuildStatus | null;                         // null without a build task or update_task, or a Git folder
@@ -83,7 +85,7 @@ AppView = NewApp & {
   failure?: string;                                  // why the app is "failed" when its start or before-start task failed. Absent after crashes in a row
   restart_needed?: boolean;                          // folder, command or environment changed since this run started
 }
-// kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use"
+// kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use"
 //       | "project_file" (keeprun.json changed since the app was added, or is not valid).
 // text says what is wrong and what to do. fix is a command for a terminal, when one fixes it.
 Notice = { kind: string; text: string; fix?: string }

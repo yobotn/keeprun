@@ -11,13 +11,14 @@
 | Browser access | CORS allows only the Tauri app origins (plus the Vite dev server in dev). A web page cannot call the API, and it cannot read the token anyway. |
 | Secrets | Env values marked secret are encrypted with Windows DPAPI under the agent account before they reach the database. The API returns them to authenticated clients so they can be edited. |
 | Process isolation | Each app runs in its own Job Object. Stop or an agent crash ends the whole tree. |
-| Service account | LocalSystem. Apps inherit it. Running apps as other accounts is planned (see below). |
+| Service account | LocalSystem. Apps inherit it, unless they are set to [run as another account](cli.md#run-as-another-account): NetworkService, LocalService or a managed service account. No passwords are stored. |
+| Apps with their own account | The agent starts a helper that signs in and creates the process with that account's token, environment and desktop, inside the app's job. The app shares no console with the agent and gets only its output handles. The app's tasks use the same account. A failed sign-in starts nothing. |
+| Limits of the built-in accounts | NetworkService and LocalService are shared: programs that use the same one can reach each other's processes and files. Windows also lets services impersonate callers, which known attacks turn into full control. They limit mistakes and simple attacks. Use a managed service account to keep apps apart, and a separate server for code you do not trust. |
 
 ## Not in v1
 
-- **Per-app "Run as" account.** It needs stored passwords or gMSA support and
-  `CreateProcessAsUser`, which deserve their own design and review. Until then, run apps that
-  need fewer rights through a wrapper they already support, or host them on a dedicated VM.
+- **Run as an account with a password.** Keeprun would have to store it. Use a managed service
+  account.
 - **Accounts for token callers.** Each app's events, `keeprun events` and `agent.log` name the
   Windows account behind every change made over the pipe (`CONTOSO\jdoe`). Changes made over
   the port show no account (`token holder` in `agent.log`), as every script shares the token.

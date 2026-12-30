@@ -35,6 +35,11 @@ The service runs as LocalSystem with the machine PATH. Use full paths in the com
 detector does this), and set variables your terminal profile normally sets in the
 Environment tab. `keeprun detect <folder>` shows the paths Keeprun would use.
 
+**"Cannot sign in as CONTOSO\web-app$."**
+The app is set to run as a managed service account this server may not use. On the server, as
+administrator, run `Test-ADServiceAccount web-app`. When it says False, a domain administrator
+allows the server to use the account, then `Install-ADServiceAccount web-app` runs on the server.
+
 **Dependencies are not installed (no `node_modules`).**
 The Add dialog offers "Install dependencies first": it runs the app's `install` task, then
 starts the app when the install succeeds. For an app already added, run the `install` task in

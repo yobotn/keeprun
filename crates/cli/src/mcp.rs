@@ -852,6 +852,9 @@ fn detail(a: &AppView) -> Value {
     if let Some(h) = &a.health {
         v["health"] = json!({ "ok": h.ok, "detail": h.detail, "failures_in_a_row": h.failures, "checked_at": time(h.checked_at) });
     }
+    if let Some(a) = &a.spec.run_as {
+        v["runs_as"] = json!(a);
+    }
     v["env_keys"] = json!(a.spec.env.keys().collect::<Vec<_>>());
     if let Some(f) = &a.spec.env_file {
         v["env_file"] = json!(f);

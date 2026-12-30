@@ -137,9 +137,14 @@ struct Built {
 type EnvVars = BTreeMap<String, String>;
 
 /// Said under a task that failed under the installed service: the usual cause nobody sees.
-const LOCAL_SYSTEM_TASK_NOTE: &str = "Keeprun runs tasks as the LocalSystem account, not as \
-    you. It has none of your account's Git sign-in, SSH keys, npm login or per-user programs. \
-    A command that works in your terminal and fails here usually needs one of them.";
+fn task_account_note(run_as: Option<&str>) -> String {
+    format!(
+        "Keeprun runs this app's tasks as the {} account, not as you. It has none of your \
+         account's Git sign-in, SSH keys, npm login or per-user programs. A command that works \
+         in your terminal and fails here usually needs one of them.",
+        run_as.unwrap_or("LocalSystem")
+    )
+}
 
 /// How long an app listens on other ports than its own before Keeprun says so. Dev servers
 /// can open a helper port a moment before the main one.
@@ -173,6 +178,8 @@ struct Runtime {
     started_at: Option<u64>,
     started_instant: Option<Instant>,
     job: Option<Arc<Job>>,
+    /// Set while the app runs as another account: dropping it asks the app to stop.
+    stopper: Option<job::Stopper>,
     /// Increments on every spawn and on cancel, so stale exits and timers are ignored.
     generation: u64,
     /// Counts runs whose process started. Output read for an older run is marked as such.
@@ -862,6 +869,7 @@ impl Supervisor {
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty()),
             update_self_restart: new.update_self_restart,
+            run_as: None,
         };
         if let Some(task) = &spec.update_task {
             if !spec.tasks.iter().any(|t| &t.name == task) {
@@ -993,6 +1001,16 @@ impl Supervisor {
         }
         if let Some(v) = u.update_self_restart {
             spec.update_self_restart = v;
+        }
+        if let Some(v) = u.run_as {
+            spec.run_as = keeprun_core::account::parse(&v).map_err(SupError::BadRequest)?;
+            if let Some(a) = spec
+                .run_as
+                .as_ref()
+                .filter(|_| spec.run_as != before.run_as)
+            {
+                crate::runas::verify(a).map_err(|e| SupError::BadRequest(format!("{e:#}")))?;
+            }
         }
         if let Some(task) = &spec.update_task {
             if !spec.tasks.iter().any(|t| &t.name == task) {
@@ -1330,10 +1348,8 @@ impl Supervisor {
                 m.logs.push(
                     Stream::System,
                     format!(
-                        "Warning: {group} can change files in {}, and Keeprun runs them as LocalSystem. \
-                         Any user of this computer could run code with full control of it. \
-                         Move the app under your user folder, or remove that access.",
-                        spec.cwd.display()
+                        "Warning: {}",
+                        crate::preflight::folder_open(group, &spec.cwd, spec.run_as.as_deref())
                     ),
                 );
             }
@@ -1372,10 +1388,10 @@ impl Supervisor {
             }
         }
         let started = refused.or_else(|| Self::port_conflict(&env)).map_or_else(
-            || job::spawn_in_job(&spec.cwd, &spec.command, &env),
+            || job::spawn_in_job(&spec.cwd, &spec.command, &env, spec.run_as.as_deref()),
             |msg| Err(anyhow!(msg)),
         );
-        let (mut child, job) = match started {
+        let (mut child, job, stopper) = match started {
             Ok(v) => v,
             Err(e) => {
                 let msg = format!("{e:#}");
@@ -1409,7 +1425,15 @@ impl Supervisor {
         *m.health.lock().unwrap() = None;
         m.logs.push(
             Stream::System,
-            format!("Started: {} (in {})", spec.command, spec.cwd.display()),
+            format!(
+                "Started: {} (in {}{})",
+                spec.command,
+                spec.cwd.display(),
+                spec.run_as
+                    .as_ref()
+                    .map(|a| format!(", as {a}"))
+                    .unwrap_or_default()
+            ),
         );
         let pid = child.id();
         let (restarts, run) = {
@@ -1431,6 +1455,7 @@ impl Supervisor {
             rt.started_at = Some(now_ms());
             rt.started_instant = Some(Instant::now());
             rt.job = Some(Arc::new(job));
+            rt.stopper = stopper;
             rt.cpu_sample = None;
             rt.cpu_percent = 0.0;
             rt.proc_cpu.clear();
@@ -1491,6 +1516,7 @@ impl Supervisor {
         }
         // Dropping the job closes it and kills any process left in the tree.
         rt.job = None;
+        rt.stopper = None;
         rt.pid = None;
         rt.exit_code = code;
         let code_s = code
@@ -1592,7 +1618,7 @@ impl Supervisor {
 
     async fn stop_inner(&self, id: &str) -> Result<(), SupError> {
         let m = self.get(id)?;
-        let (pid, job, generation) = {
+        let (pid, job, stopper, generation) = {
             let mut rt = m.rt.lock().unwrap();
             match rt.state {
                 Some(AppState::Starting) if rt.prestart => {
@@ -1641,12 +1667,16 @@ impl Supervisor {
             }
             rt.state = Some(AppState::Stopping);
             rt.stopped_by = crate::api::caller();
-            (rt.pid, rt.job.clone(), rt.generation)
+            (rt.pid, rt.job.clone(), rt.stopper.take(), rt.generation)
         };
         let timeout = Duration::from_millis(self.settings.stop_timeout_ms);
         m.logs.push(Stream::System, "Stopping (Ctrl+Break)".into());
 
-        let sent = pid.map(job::send_ctrl_break).unwrap_or(false);
+        let sent = match stopper {
+            // Dropped here: the helper that started the app sends the Ctrl+Break.
+            Some(_) => true,
+            None => pid.map(job::send_ctrl_break).unwrap_or(false),
+        };
         if !sent || !wait_until_done(&m, generation, timeout).await {
             m.logs.push(
                 Stream::System,
@@ -1725,7 +1755,10 @@ impl Supervisor {
 
         let (env, file) = m.effective_env(&spec);
         let env_error = file.and_then(Result::err);
-        let (mut child, job) = match job::spawn_in_job(&spec.cwd, &command, &env) {
+        // As the same account as the app: it may be able to change what the task runs, and
+        // would otherwise get LocalSystem's rights that way.
+        let spawned = job::spawn_in_job(&spec.cwd, &command, &env, spec.run_as.as_deref());
+        let (mut child, job, stopper) = match spawned {
             Ok(v) => v,
             Err(e) => {
                 let msg = format!("{e:#}");
@@ -1778,6 +1811,8 @@ impl Supervisor {
         let id2 = id.to_string();
         tokio::spawn(async move {
             let code = child.wait().await.ok().and_then(|s| s.code());
+            // Held until here: without it the task would be asked to stop.
+            drop(stopper);
             // Ending the job closes pipes held by leftover child processes, so the output
             // is complete before the finish line. Clients use that line as the end marker.
             let job = m2.task.lock().unwrap().job.clone();
@@ -1824,7 +1859,7 @@ impl Supervisor {
             if !stopped && code != Some(0) && job::runs_as_local_system() {
                 m2.logs.push_line(
                     Stream::System,
-                    format!("Note: {LOCAL_SYSTEM_TASK_NOTE}"),
+                    format!("Note: {}", task_account_note(spec.run_as.as_deref())),
                     true,
                     false,
                 );
@@ -2531,7 +2566,11 @@ fn clean_tasks(tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, SupError> {
 }
 
 fn needs_restart(a: &AppSpec, b: &AppSpec) -> bool {
-    a.cwd != b.cwd || a.command != b.command || a.env != b.env || a.env_file != b.env_file
+    a.cwd != b.cwd
+        || a.command != b.command
+        || a.env != b.env
+        || a.env_file != b.env_file
+        || a.run_as != b.run_as
 }
 
 /// Trim an env file name. Empty means no file.
@@ -2623,6 +2662,12 @@ fn describe_changes(a: &AppSpec, b: &AppSpec) -> String {
         parts.push(format!(
             "update command restarts the app itself to {}",
             if b.update_self_restart { "on" } else { "off" }
+        ));
+    }
+    if a.run_as != b.run_as {
+        parts.push(format!(
+            "account to {}",
+            b.run_as.as_deref().unwrap_or("LocalSystem")
         ));
     }
     if a.auto_update != b.auto_update {

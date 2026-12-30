@@ -228,6 +228,11 @@ enum Cmd {
         /// The update command restarts the app itself, so Keeprun does not: true or false.
         #[arg(long)]
         update_self_restart: Option<bool>,
+        /// Windows account the app and its tasks run as, instead of LocalSystem:
+        /// NetworkService, LocalService or a managed service account (DOMAIN\name$). "none"
+        /// goes back to LocalSystem.
+        #[arg(long, value_name = "ACCOUNT")]
+        run_as: Option<String>,
         /// Use what the project's keeprun.json says now: the start command, the tasks it names
         /// and the update command. Tasks of your own stay, and so does the port.
         #[arg(long, conflicts_with_all = ["command", "cwd", "update_task", "update_self_restart"])]
@@ -1414,6 +1419,7 @@ async fn run() -> Result<()> {
             stop_to_build,
             update_task,
             update_self_restart,
+            run_as,
             from_file,
             mode,
         } => {
@@ -1434,8 +1440,12 @@ async fn run() -> Result<()> {
             let update_task = update_task.or(from_file.update_task);
             let update_self_restart = update_self_restart.or(from_file.update_self_restart);
             let app = view.spec.id;
-            let needs_restart =
-                cwd.is_some() || command.is_some() || port.is_some() || env_file.is_some();
+            let changes_account = run_as.is_some();
+            let needs_restart = cwd.is_some()
+                || command.is_some()
+                || port.is_some()
+                || env_file.is_some()
+                || run_as.is_some();
             let env = match port {
                 Some(p) => {
                     let v: AppView = c.get(&format!("/apps/{app}")).await?;
@@ -1489,6 +1499,7 @@ async fn run() -> Result<()> {
                     }
                 }),
                 update_self_restart,
+                run_as,
                 tasks: from_file.tasks,
                 auto_update: auto_update.map(|t| {
                     if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") {
@@ -1506,6 +1517,19 @@ async fn run() -> Result<()> {
             }
             if let Some(t) = &v.spec.update_task {
                 println!("Updates: {}", update_line(t, v.spec.update_self_restart));
+            }
+            if changes_account {
+                println!(
+                    "The app and its tasks run as {}.",
+                    v.spec.run_as.as_deref().unwrap_or("LocalSystem")
+                );
+                for n in v
+                    .notices
+                    .iter()
+                    .filter(|n| n.kind == keeprun_core::model::NoticeKind::FolderAccess)
+                {
+                    println!("{}\n  {}", n.text, n.fix.as_deref().unwrap_or_default());
+                }
             }
             if needs_restart && v.state.is_active() {
                 println!("Restart to apply: keeprun restart {}", v.spec.id);
