@@ -1673,8 +1673,11 @@ impl Supervisor {
         m.logs.push(Stream::System, "Stopping (Ctrl+Break)".into());
 
         let sent = match stopper {
-            // Dropped here: the helper that started the app sends the Ctrl+Break.
-            Some(_) => true,
+            // The helper that started the app sends the Ctrl+Break.
+            Some(s) => {
+                drop(s);
+                true
+            }
             None => pid.map(job::send_ctrl_break).unwrap_or(false),
         };
         if !sent || !wait_until_done(&m, generation, timeout).await {
