@@ -83,7 +83,8 @@ AppView = NewApp & {
   failure?: string;                                  // why the app is "failed" when its start or before-start task failed. Absent after crashes in a row
   restart_needed?: boolean;                          // folder, command or environment changed since this run started
 }
-// kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use".
+// kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use"
+//       | "project_file" (keeprun.json changed since the app was added, or is not valid).
 // text says what is wrong and what to do. fix is a command for a terminal, when one fixes it.
 Notice = { kind: string; text: string; fix?: string }
 // stale: the checked-out commit is not the one the last build through Keeprun came from.

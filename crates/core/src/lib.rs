@@ -3,6 +3,7 @@
 pub mod agent_note;
 pub mod agent_rules;
 pub mod build;
+pub mod check;
 #[cfg(windows)]
 pub mod client;
 pub mod config;

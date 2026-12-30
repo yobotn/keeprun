@@ -223,10 +223,12 @@ pub fn plan(app: &AppView, pulled: Option<&Pulled>, opts: Options) -> Plan {
         }
         return plan;
     }
-    if pulled.is_some_and(|p| p.dependencies) {
+    // A fresh clone has no packages at all, whatever the pull brought.
+    if pulled.is_some_and(|p| p.dependencies) || build::packages_missing(&app.spec.cwd) {
         match install_task(tasks) {
             Some(t) => plan.steps.push(Step::Install(t.name.clone())),
-            None => plan.notes.push(Note::NoInstallTask),
+            None if pulled.is_some_and(|p| p.dependencies) => plan.notes.push(Note::NoInstallTask),
+            None => {}
         }
     }
     let build = build_task(&app.spec);

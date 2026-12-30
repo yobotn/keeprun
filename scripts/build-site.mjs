@@ -335,9 +335,11 @@ writeFileSync(join(out, "install.ps1"), installer.replace(/\r?\n/g, "\r\n"));
 cpSync(join(root, "docs", "assets"), join(out, "assets"), { recursive: true });
 
 // Docs. Order of the side menu; other files follow alphabetically.
-const order = ["getting-started", "deployment", "configuration", "cli", "mcp", "api", "security", "troubleshooting", "roadmap", "releasing"];
+const order = ["getting-started", "playbook", "deployment", "configuration", "cli", "mcp", "api", "security", "troubleshooting", "roadmap", "releasing"];
 // One-line summaries for search results, link previews and llms.txt.
 const summaries = {
+  playbook:
+    "From a project to a server with Keeprun: write keeprun.json, check it with one command, and the rules every app follows.",
   "getting-started":
     "Install Keeprun on Windows, add your first Node, .NET or Python app from a folder and keep it running as a Windows service.",
   deployment:

@@ -390,7 +390,8 @@ pub struct AppView {
     pub restart_needed: bool,
 }
 
-/// Something about the app's folder, command or port that will make a start or a task fail.
+/// Something about the app's folder, command, port or project file that will make a start or a
+/// task fail, or leave a change without effect.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Notice {
     pub kind: NoticeKind,
@@ -414,6 +415,8 @@ pub enum NoticeKind {
     ProgramMissing,
     /// Another program listens on the app's port.
     PortInUse,
+    /// keeprun.json says something else than the app's settings, or is not valid.
+    ProjectFile,
 }
 
 /// Where a running app is: its process is up, but is it serving yet?
@@ -486,12 +489,20 @@ pub struct BuildStatus {
     pub task: String,
     /// The commit checked out now.
     pub commit: String,
-    /// The commit the last build through Keeprun came from, or the one seen first.
+    /// The commit the last build through Keeprun came from, or the one seen first. None when
+    /// the app was never built.
     pub built_commit: Option<String>,
     /// Unix time in milliseconds of that build. None when nothing has been built yet.
     pub built_at: Option<u64>,
     /// The checked-out commit is not the built one: run the build task, then restart.
     pub stale: bool,
+}
+
+impl BuildStatus {
+    /// Nothing was ever built in the app's folder, such as a fresh clone.
+    pub fn never_built(&self) -> bool {
+        self.stale && self.built_commit.is_none()
+    }
 }
 
 /// Why Keeprun thinks an app's database needs migrating.

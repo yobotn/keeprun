@@ -376,8 +376,10 @@
     <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
       <Hammer size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
       <div class="min-w-0 flex-1">
-        <p class="font-medium">{t("overview.build")}</p>
-        <p class="mt-1 text-xs opacity-80" dir="ltr">{t("overview.buildCommits", { built: short(b.built_commit), commit: short(b.commit) })}</p>
+        <p class="font-medium">{t(b.built_commit ? "overview.build" : "overview.neverBuilt")}</p>
+        {#if b.built_commit}
+          <p class="mt-1 text-xs opacity-80" dir="ltr">{t("overview.buildCommits", { built: short(b.built_commit), commit: short(b.commit) })}</p>
+        {/if}
         {#if buildFailed}
           <p class="mt-2 text-xs text-danger" role="alert">
             <button class="text-start hover:underline" onclick={onshowtasks}>{t("overview.buildFailed", { task: lastFailed?.name ?? "" })}</button>

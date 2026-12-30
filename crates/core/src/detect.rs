@@ -149,6 +149,11 @@ fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
     })
 }
 
+/// The project's package.json, when it has one that parses.
+pub fn package_json(dir: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&read_text(dir.join("package.json")).ok()?).ok()
+}
+
 fn tool(name: &str, warnings: &mut Vec<String>) -> String {
     match which(name) {
         Some(p) => quote(&p),
@@ -170,6 +175,14 @@ fn folder_name(dir: &Path) -> String {
 /// Suffixes of env files that hold placeholders rather than real values.
 const ENV_TEMPLATES: [&str; 5] = ["example", "sample", "template", "dist", "defaults"];
 
+/// Whether an env file is a placeholder by its name, such as `.env.example`.
+pub fn env_template(name: &str) -> bool {
+    name.to_ascii_lowercase()
+        .rsplit('.')
+        .next()
+        .is_some_and(|s| ENV_TEMPLATES.contains(&s))
+}
+
 /// Every `.env` or `.env.*` file in the folder that parses. `.env` comes first, templates
 /// such as `.env.example` last, the rest by name.
 fn read_env_files(dir: &Path) -> Vec<EnvFile> {
@@ -186,10 +199,7 @@ fn read_env_files(dir: &Path) -> Vec<EnvFile> {
                 return None;
             }
             let vars = crate::model::parse_dotenv(&read_text(e.path()).ok()?).ok()?;
-            let template = lower
-                .rsplit('.')
-                .next()
-                .is_some_and(|s| ENV_TEMPLATES.contains(&s));
+            let template = env_template(&lower);
             Some(EnvFile {
                 name,
                 vars,
@@ -373,6 +383,17 @@ impl Commands {
                     .map(|(m, c)| (c.as_str(), Some(m.as_str())))
             }
         }
+    }
+
+    /// The commands of every mode.
+    pub fn all(&self) -> impl Iterator<Item = &str> {
+        let (one, many): (Option<&String>, &[(String, String)]) = match self {
+            Commands::One(c) => (Some(c), &[]),
+            Commands::PerMode(v) => (None, v),
+        };
+        one.into_iter()
+            .chain(many.iter().map(|(_, c)| c))
+            .map(String::as_str)
     }
 
     fn modes(&self) -> impl Iterator<Item = &str> {

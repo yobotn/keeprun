@@ -2079,10 +2079,11 @@ impl Supervisor {
     /// only records the commit: Keeprun cannot know what was built before it. Nothing is
     /// known without a build task or update command, outside a Git repository, or for a development server.
     fn check_build(&self, m: &Managed) {
-        let (id, cwd, task) = {
+        let (id, cwd, task, own) = {
             let spec = m.spec.read().unwrap();
             let task = update::code_task(&spec).map(|t| t.name.clone());
-            (spec.id.clone(), spec.cwd.clone(), task)
+            let own = update::update_task(&spec).is_some();
+            (spec.id.clone(), spec.cwd.clone(), task, own)
         };
         let status = task.and_then(|task| {
             let commit = build::head(&cwd)?;
@@ -2092,6 +2093,17 @@ impl Supervisor {
                 .and_then(|t| serde_json::from_str(&t).ok());
             let built = match built {
                 Some(b) => b,
+                // A fresh clone: nothing was built, so there is nothing to record. The
+                // project's own update command may build elsewhere, so it is not judged.
+                None if !own && build::never_built(&cwd) => {
+                    return Some(BuildStatus {
+                        task,
+                        commit,
+                        built_commit: None,
+                        built_at: None,
+                        stale: true,
+                    });
+                }
                 None => {
                     let b = Built {
                         commit: commit.clone(),
@@ -3502,6 +3514,17 @@ mod tests {
         let b = s.view(&id).unwrap().build.expect("no build status");
         assert_eq!((b.task.as_str(), b.stale), ("build", false));
         assert_eq!(b.built_commit.as_deref(), Some(b.commit.as_str()));
+
+        // A fresh clone of a Node project has no build: never built, and nothing is recorded
+        // until there is one.
+        std::fs::remove_file(s.built_path(&id)).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        s.check_build(&s.get(&id).unwrap());
+        let b = s.view(&id).unwrap().build.unwrap();
+        assert_eq!((b.stale, b.built_commit), (true, None));
+        std::fs::create_dir_all(dir.join("build")).unwrap();
+        s.check_build(&s.get(&id).unwrap());
+        assert!(!s.view(&id).unwrap().build.unwrap().stale);
 
         // A pull moves the commit: the build is stale until the build task runs.
         commit('b');

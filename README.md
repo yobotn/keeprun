@@ -205,6 +205,7 @@ Read the [security model](docs/security.md).
 | | |
 |---|---|
 | [Getting started](docs/getting-started.md) | Install and add your first app |
+| [Playbook](docs/playbook.md) | From a project to a server: `keeprun init`, `keeprun check`, the rules |
 | [Deployment](docs/deployment.md) | Silent install, upgrades, repair, access, updates, signing |
 | [Configuration](docs/configuration.md) | Settings, dev and prod environments |
 | [Keeprun CLI](docs/cli.md) | Every command, tasks, JSON output |

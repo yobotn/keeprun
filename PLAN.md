@@ -239,6 +239,7 @@ Enterprises pay for accountability, not for code. A clone of the repo does not i
 | `rotate-token` instead of revocation by group | Removing a user from Keeprun Users does not take back a token they read. `keeprun-agent rotate-token` writes a new one and restarts the agent. Real per-user revocation comes with the named pipe (open item 4). |
 | MSI repair grants nobody | A standard user can start a repair of a per-machine MSI without elevation, and the install action runs as LocalSystem with `KEEPRUN_USER`. Repair now runs `install --no-grant` without the port, and `[LogonUser]` is the default only on first install. |
 | Warn, don't refuse, when other users can change an app folder | Apps run as LocalSystem, so a folder that Users or Authenticated Users can modify (any folder under a drive root) lets them run code as LocalSystem. Refusing would break existing apps without a migration path, so each start logs a warning, and examples and the clone default now use the user's profile. Running apps under their own accounts (open item 5) is the real fix. |
+| `keeprun check` and the playbook come from one list | Rules in a document drift from what the tool enforces. `RULES` in `crates/core/src/check.rs` holds both, a test keeps `docs/playbook.md` equal to it, and `--fresh` proves a clone installs, builds and starts, since a developer folder hides a missing build. |
 
 ## 11. Open items
 

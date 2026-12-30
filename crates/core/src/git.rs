@@ -453,6 +453,18 @@ pub fn local_changes(cwd: &Path) -> Result<Blocked, String> {
     Ok(classify(&parse_porcelain(&text)))
 }
 
+/// The files of `cwd` that Git tracks and that match `patterns`, relative to `cwd`.
+pub fn tracked(cwd: &Path, patterns: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec!["ls-files", "-z", "--"];
+    args.extend(patterns);
+    let text = git(cwd, &args, false, QUICK)?;
+    Ok(text
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 /// When `error` is Git refusing a pull because of local changes, the changes.
 pub fn blocked_pull(cwd: &Path, error: &str) -> Option<Blocked> {
     if !error.contains(OVERWRITE) {
@@ -843,6 +855,89 @@ pub fn clone_args(url: &str, dest: &Path, branch: Option<&str>) -> Vec<String> {
     args
 }
 
+/// `host` and `owner/repo` of a Git URL, without the user name and password it may hold.
+fn address(url: &str) -> (String, String) {
+    let u = url.trim().trim_end_matches('/');
+    let u = u.split_once("://").map_or(u, |(_, r)| r);
+    // git@host:owner/repo has its colon after the host, host:22/owner/repo a port.
+    let (host, path) = u.split_once(['/', ':']).unwrap_or((u, ""));
+    let (host, path) = match host.rsplit_once('@') {
+        Some((_, h)) => (h, path),
+        // user:password@host/owner/repo was split inside the login.
+        None => match path.split('/').next().and_then(|p| p.rsplit_once('@')) {
+            Some((login, h)) => (
+                h.split(':').next().unwrap_or(h),
+                &path[login.len() + 1 + h.len()..],
+            ),
+            None => (host, path),
+        },
+    };
+    let path = path.trim_start_matches('/');
+    let path = path
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix('/')
+        .unwrap_or(path);
+    (host.to_string(), path.trim_end_matches(".git").to_string())
+}
+
+/// Why a clone failed, in words that say what to do. Hosts such as GitHub answer "not found"
+/// for a private repository the account may not read, so both are named. Git's own message
+/// when the cause is not known.
+pub fn explain_clone(url: &str, branch: Option<&str>, error: &str) -> String {
+    let e = error.to_ascii_lowercase();
+    let has = |list: &[&str]| list.iter().any(|s| e.contains(s));
+    let (host, repo) = address(url);
+    let ssh = url.trim().starts_with("ssh://") || !url.contains("://");
+    if has(&["remote branch"]) {
+        return format!(
+            "{repo} has no branch \"{}\". Check the name, or leave it out to use the default branch.",
+            branch.unwrap_or_default().trim()
+        );
+    }
+    if has(&["host key verification failed"]) {
+        return format!(
+            "This computer does not know {host} yet. Run once in a terminal: ssh -T git@{host}, check the key it shows and accept it, then try again."
+        );
+    }
+    if has(&[
+        "could not resolve host",
+        "failed to connect",
+        "couldn't connect",
+        "timed out",
+        "connection refused",
+    ]) {
+        return format!(
+            "{host} cannot be reached from this computer. Check the address, the network and the proxy, then try again."
+        );
+    }
+    if has(&[
+        "repository not found",
+        "not found",
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "permission denied",
+        "access denied",
+        "does not appear to be a git repository",
+        "error: 401",
+        "error: 403",
+        "invalid username",
+    ]) {
+        let fix = if ssh {
+            format!("Add this computer's SSH key to an account that can read it, or to the repository as a read-only deploy key. Test it with: ssh -T git@{host}")
+        } else if host.eq_ignore_ascii_case("github.com") {
+            "Sign in on this computer with an account that can read it: gh auth login, then gh auth setup-git. Or ask the owner for access.".to_string()
+        } else {
+            format!("Sign in on this computer with an account that can read it: git ls-remote with the same address asks for it in a terminal. Or ask the owner for access on {host}.")
+        };
+        return format!(
+            "No access to {repo} on {host}, or it does not exist. {fix} Then try again."
+        );
+    }
+    error.trim().to_string()
+}
+
 /// Clone `url` into `dest`, on `branch` or the remote's default branch. `interactive` lets
 /// Git ask for credentials (Git Credential Manager), for a clone the user clicked. Git's own
 /// message is returned when it fails.
@@ -872,7 +967,7 @@ pub fn clone(
                 "Git is not installed or not on PATH. Install Git for Windows, then try again."
                     .into()
             }
-            _ => e,
+            _ => explain_clone(url, branch, &e),
         }
     })?;
     Ok(())
@@ -881,6 +976,27 @@ pub fn clone(
 #[cfg(test)]
 mod clone_tests {
     use super::*;
+
+    #[test]
+    fn says_why_a_clone_failed() {
+        let github = "https://github.com/acme/hr-portal.git";
+        for (url, err, wants) in [
+            (github, "remote: Repository not found.\nfatal: repository 'x' not found", &["No access to acme/hr-portal on github.com", "gh auth login"][..]),
+            (github, "fatal: could not read Username for 'https://github.com': terminal prompts disabled", &["No access to acme/hr-portal"]),
+            ("https://me:s3cret@git.corp.local:8443/acme/x.git", "fatal: Authentication failed for 'x'", &["No access to acme/x on git.corp.local", "ls-remote"]),
+            ("git@github.com:acme/x.git", "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", &["No access to acme/x on github.com", "deploy key"]),
+            ("ssh://git@host:22/acme/x", "Host key verification failed.", &["does not know host yet"]),
+            (github, "fatal: unable to access 'x': Could not resolve host: github.com", &["github.com cannot be reached"]),
+            (github, "fatal: Remote branch prod not found in upstream origin", &["acme/hr-portal has no branch \"prod\""]),
+            (github, "fatal: disk full", &["fatal: disk full"]),
+        ] {
+            let text = explain_clone(url, Some("prod"), err);
+            for w in wants {
+                assert!(text.contains(w), "{url}: {text}");
+            }
+            assert!(!text.contains("s3cret"), "{text}");
+        }
+    }
 
     #[test]
     fn tells_urls_from_folders() {
@@ -954,7 +1070,7 @@ mod clone_tests {
         clone(&url, &other, Some("other"), false).unwrap();
         assert_eq!(status(&other).unwrap().branch.as_deref(), Some("other"));
 
-        // Git's message is passed on, and no empty folder is left.
+        // The missing branch is named, and no empty folder is left.
         let missing = base.join("apps").join("missing");
         let err = clone(&url, &missing, Some("no-such-branch"), false).unwrap_err();
         assert!(err.contains("no-such-branch"), "{err}");

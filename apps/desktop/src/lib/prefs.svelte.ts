@@ -56,8 +56,11 @@ function readDismissed(): Record<string, string[]> {
 
 const noticeKey = (n: Notice) => `${n.kind}:${n.text}`;
 
-/** Only a notice about a risk can be dismissed. The others name what will fail, and end once it is fixed. */
-export const canDismiss = (n: Notice) => n.kind === "folder_open";
+/**
+ * Only a notice about a risk or a choice can be dismissed: settings that differ from keeprun.json may be on
+ * purpose. The others name what will fail, and end once it is fixed.
+ */
+export const canDismiss = (n: Notice) => n.kind === "folder_open" || (n.kind === "project_file" && !!n.fix);
 
 export const isDismissed = (app: string, n: Notice) => canDismiss(n) && !!prefs.dismissed[app]?.includes(noticeKey(n));
 

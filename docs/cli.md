@@ -16,6 +16,11 @@ keeprun status [app]                   The app here: state, URL, errors, each pr
 keeprun list                           Apps with status, PID, CPU, memory and ports
 keeprun detect [folder] [--mode m]     What Keeprun would run in a folder
 
+keeprun init [folder]                  Write keeprun.json from what Keeprun detects
+keeprun check [folder] [--mode m]      Is the project ready for a server? Exit code 1 when not
+    [--fresh [--env-file f]            Also clone the last commit into a temporary folder,
+     [--timeout 180]]                  install, build and start it. See playbook.md
+
 keeprun add [name] [--cwd <folder>]    Add an app. Without a command, the best detected one.
                                        A folder in place of the name (keeprun add .) is --cwd.
                                        If a copy of the app already runs outside Keeprun, it
@@ -44,6 +49,7 @@ keeprun set <app> [--name] [--cwd] [--command] [--restart] [--max-restarts n] [-
                   [--before-start <task>, none turns it off]
                   [--auto-update now|03:00|none] [--stop-to-build true|false]
                   [--update-task <task>, none turns it off] [--update-self-restart true|false]
+                  [--from-file [--mode m]]  Use what the project's keeprun.json says now
 keeprun env <app>                      Show variables (secrets masked, --reveal to show), the
                                        env file keys, and keys changed since the app started
 keeprun env <app> -e K=V [--secret]    Set variables
@@ -57,7 +63,8 @@ keeprun stop <app>
 keeprun migrate <app> [--no-restart]   Run the app's migrate task, then restart the app, or
                                        start it when it failed on the missing migration
 keeprun migrate <app> --dismiss        The database is up to date: clear the notice
-keeprun tasks <app>                    Saved tasks and the last run
+keeprun tasks <app>                    The app's commands as you type them (kr start,
+                                       kr build), and the last run
 keeprun tasks <app> --add <name> -- <command>
 keeprun tasks <app> --rm <name>
 keeprun run <app> <task>               Run a saved task. Shows output, exits with its exit code.
@@ -165,7 +172,12 @@ when both exist. A file that does not parse is reported and ignored. A command w
 a file in the project folder (`start.cmd`) is kept as written, any other is resolved to a full path
 on PATH, as detected commands are. Tasks run only on demand, also one named `update`: only
 the `update` field makes a command part of an update. The file is read when the app is added, from
-a folder or a fresh clone. For an app added before, use `keeprun set` or Settings.
+a folder or a fresh clone. When it changes later, the Overview tab and `keeprun status` say what
+differs, and `keeprun set <app> --from-file` uses it: the start command, the tasks it names and the
+update command. Tasks of your own stay, and the port stays as it is.
+
+`keeprun init` writes the file and `keeprun check` finds mistakes in it before it ships. The
+[playbook](playbook.md) has the rules.
 
 Keeprun 0.10 and older do not know `update` and report a file that has it as not valid, so update
 Keeprun first.

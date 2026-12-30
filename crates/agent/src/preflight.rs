@@ -94,6 +94,7 @@ pub fn check(
         });
         seen.push(program);
     }
+    out.extend(project_file(spec));
     if !active {
         if let Some(port) = job::port_of(env).filter(|p| job::reserved_range(*p).is_none()) {
             let holder = listening
@@ -113,6 +114,31 @@ pub fn check(
         }
     }
     out
+}
+
+/// keeprun.json is read when an app is added. Say when it changed since, or stopped being valid.
+fn project_file(spec: &AppSpec) -> Option<Notice> {
+    if let Some(n) = keeprun_core::detect::read_project_file(&spec.cwd)
+        .1
+        .into_iter()
+        .find(|n| n.contains("ignored"))
+    {
+        return Some(Notice {
+            kind: NoticeKind::ProjectFile,
+            text: n,
+            fix: None,
+        });
+    }
+    let differs = keeprun_core::check::drift(&spec.cwd, spec);
+    (!differs.is_empty()).then(|| Notice {
+        kind: NoticeKind::ProjectFile,
+        text: format!(
+            "keeprun.json and this app's settings differ: {}. Keeprun reads the file when an app \
+             is added, so a later change has no effect until you apply it:",
+            differs.join(", ")
+        ),
+        fix: Some(format!("keeprun set {} --from-file", spec.id)),
+    })
 }
 
 /// Whether a command of the app is likely to call Git: it has its own update command, which

@@ -7,7 +7,8 @@
 //! to know which commit is checked out.
 //!
 //! Like migrations, the first look only records the commit: Keeprun cannot know whether the
-//! build in the folder came from it. A build made from a terminal leaves the notice standing,
+//! build in the folder came from it. A folder with no build at all, such as a fresh clone, is
+//! not recorded: the app was never built. A build made from a terminal leaves the notice standing,
 //! so the user can mark the app as built.
 //!
 //! A development server (`npm run dev`, `next dev`, a watcher) builds as it runs: it is never
@@ -118,6 +119,41 @@ pub fn task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
         .iter()
         .find(|t| t.name.eq_ignore_ascii_case("build") && builds(t))
         .or_else(|| tasks.iter().find(|t| builds(t)))
+}
+
+/// Folders the usual Node tools build into.
+const NODE_OUTPUT: &[&str] = &[
+    "build",
+    "dist",
+    "out",
+    "lib",
+    "public/build",
+    ".next",
+    ".nuxt",
+    ".output",
+    ".svelte-kit/output",
+    ".vercel/output",
+];
+
+/// Whether the app in `cwd` was never built here: a Node project with none of the folders the
+/// usual tools build into, such as a fresh clone. Other projects are not judged.
+pub fn never_built(cwd: &Path) -> bool {
+    cwd.join("package.json").is_file() && !NODE_OUTPUT.iter().any(|d| cwd.join(d).is_dir())
+}
+
+/// Whether the packages of a Node project were never installed: no node_modules in `cwd`, or
+/// above it in the same repository, where a workspace keeps them.
+pub fn packages_missing(cwd: &Path) -> bool {
+    crate::detect::package_json(cwd).is_some_and(|p| {
+        ["dependencies", "devDependencies"]
+            .iter()
+            .any(|k| p[*k].as_object().is_some_and(|m| !m.is_empty()))
+    }) && {
+        let top = repo(cwd).map_or_else(|| cwd.to_path_buf(), |(top, _)| top);
+        !cwd.ancestors()
+            .take_while(|d| d.starts_with(&top))
+            .any(|d| d.join("node_modules").is_dir() || d.join(".pnp.cjs").is_file())
+    }
 }
 
 /// The `.git` folder of the repository that holds `dir`: in `dir` or a parent below the drive

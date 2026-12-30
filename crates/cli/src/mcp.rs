@@ -554,6 +554,14 @@ impl Server {
                 })?;
                 notes.push(format!("Added {} ({}).", a.spec.id, a.spec.command));
                 let start = args.get("start").and_then(Value::as_bool).unwrap_or(false);
+                let never_built = a.build.as_ref().is_some_and(|b| b.never_built());
+                if start && never_built {
+                    notes.push(format!(
+                        "Not started: the app was never built here. Ask the user to run `keeprun update {id}`, which installs and builds, then call start_app.",
+                        id = a.spec.id
+                    ));
+                }
+                let start = start && !never_built;
                 if let Some(o) = a.outside.first().filter(|_| start) {
                     notes.push(format!(
                         "Not started: a copy of this app already runs outside Keeprun, {} (PID {}), and starting it in Keeprun would end that copy. Ask the user before calling start_app, which ends it.",
@@ -785,7 +793,12 @@ fn summary(a: &AppView) -> Value {
         v["build_needed"] = json!({
             "built_commit": keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("")),
             "commit": keeprun_core::build::short(&b.commit),
-            "fix": if a.spec.update_task.as_ref() == Some(&b.task) {
+            "fix": if b.never_built() {
+                format!(
+                    "The app was never built here. Ask the user to run `keeprun update {}`, which installs and builds.",
+                    a.spec.id
+                )
+            } else if a.spec.update_task.as_ref() == Some(&b.task) {
                 format!(
                     "The code changed since the app was last updated. Ask the user to run `keeprun update {}`, which pulls and runs the project's own \"{}\" task.",
                     a.spec.id, b.task

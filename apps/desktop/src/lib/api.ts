@@ -117,7 +117,7 @@ export interface BuildStatus {
   task: string;
   /** The commit checked out now. */
   commit: string;
-  /** The commit the last build through Keeprun came from. */
+  /** The commit the last build through Keeprun came from. Null when the app was never built. */
   built_commit: string | null;
   built_at: number | null;
   /** The code moved on since the build: run the task, then restart. */
@@ -254,7 +254,7 @@ export interface AppView extends AppSpec {
 
 /** Something about the folder, a command or the port that will make a start or a task fail. */
 export interface Notice {
-  kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use";
+  kind: "folder_missing" | "folder_open" | "git_owner" | "program_missing" | "port_in_use" | "project_file";
   /** What is wrong and what to do. From the agent, in English. */
   text: string;
   /** A command that fixes it, to copy into a terminal. */
@@ -351,6 +351,15 @@ export interface OutsideCopy {
 }
 
 export type NewApp = Omit<AppSpec, "id" | "disabled" | "watch_errors"> & { watch_errors?: boolean };
+/** Words `kr` keeps for itself: a task with such a name runs with `kr run`. */
+const KR_WORDS = new Set(
+  "status list ls detect init check add set env remove rm start stop restart migrate logs issue events tasks run update pull port ports agent-setup setup-agent guide clone-dir mode mcp help".split(" "),
+);
+
+/** What to type in the app's folder to run a saved task, e.g. `kr build`. */
+export const taskCommand = (name: string) =>
+  /\s/.test(name) ? `kr run "${name}"` : KR_WORDS.has(name) ? `kr run ${name}` : `kr ${name}`;
+
 /** `env_file: ""` unlinks the env file, `before_start: ""` and `update_task: ""` turn them off. */
 export type UpdateApp = Partial<NewApp> & { disabled?: boolean };
 

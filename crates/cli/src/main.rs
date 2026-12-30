@@ -84,6 +84,31 @@ enum Cmd {
         #[arg(long)]
         mode: Option<String>,
     },
+    /// Write keeprun.json for a project, from what Keeprun detects.
+    Init {
+        /// Folder. Defaults to the current folder.
+        dir: Option<PathBuf>,
+    },
+    /// Check that a project is ready to run under Keeprun, before it ships. Exits with code 1
+    /// when there is a problem.
+    Check {
+        /// Folder. Defaults to the current folder.
+        dir: Option<PathBuf>,
+        /// Also clone the last commit into a temporary folder, install, build and start it
+        /// there. Removed again at the end.
+        #[arg(long)]
+        fresh: bool,
+        /// With --fresh: env file with test values, for an app that cannot start without some.
+        #[arg(long, requires = "fresh")]
+        env_file: Option<PathBuf>,
+        /// With --fresh: seconds the app may take until it listens on its port.
+        #[arg(long, requires = "fresh", default_value_t = 180)]
+        timeout: u64,
+        /// When keeprun.json names commands per mode: the mode to check. Defaults to the mode
+        /// set with `keeprun mode`.
+        #[arg(long)]
+        mode: Option<String>,
+    },
     /// Add an app from a folder, or clone it from a Git URL first. Without a command, the
     /// project's keeprun.json or the best detected command is used.
     ///
@@ -203,6 +228,14 @@ enum Cmd {
         /// The update command restarts the app itself, so Keeprun does not: true or false.
         #[arg(long)]
         update_self_restart: Option<bool>,
+        /// Use what the project's keeprun.json says now: the start command, the tasks it names
+        /// and the update command. Tasks of your own stay, and so does the port.
+        #[arg(long, conflicts_with_all = ["command", "cwd", "update_task", "update_self_restart"])]
+        from_file: bool,
+        /// With --from-file, when it names commands per mode: the mode to use. Defaults to
+        /// the one the app runs in now.
+        #[arg(long, requires = "from_file")]
+        mode: Option<String>,
     },
     /// Show, set or remove environment variables.
     Env {
@@ -458,6 +491,7 @@ enum Cmd {
     },
 }
 
+mod fresh;
 mod mcp;
 
 /// Unix time in milliseconds.
@@ -707,7 +741,14 @@ async fn report(c: &Client, a: &AppView, since: Option<u64>) -> Result<bool> {
     if let Some(m) = migration_text(a) {
         println!("{m}");
     }
-    if let Some(b) = a.build.as_ref().filter(|b| b.stale) {
+    for n in &a.notices {
+        if n.kind == keeprun_core::model::NoticeKind::ProjectFile {
+            println!("{} {}", n.text, n.fix.as_deref().unwrap_or_default());
+        }
+    }
+    if a.build.as_ref().is_some_and(|b| b.never_built()) {
+        println!("Build needed: the app was never built here. Run: kr update {id}");
+    } else if let Some(b) = a.build.as_ref().filter(|b| b.stale) {
         println!(
             "Build needed: the code changed since the last build (built from {}, now {}). Run: kr update {id}",
             keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("?")),
@@ -1037,6 +1078,39 @@ async fn run() -> Result<()> {
             }
             return Ok(());
         }
+        Cmd::Init { dir } => {
+            let dir = project_dir(dir.clone())?;
+            let text = keeprun_core::check::init(&dir).map_err(anyhow::Error::msg)?;
+            let path = dir.join(detect::PROJECT_FILE);
+            // Never over a file that appeared since.
+            use std::io::Write;
+            std::fs::File::create_new(&path)
+                .and_then(|mut f| f.write_all(text.as_bytes()))
+                .with_context(|| format!("Cannot write {}", path.display()))?;
+            println!("Wrote {}:\n\n{text}", path.display());
+            println!("Read it, commit it, then run: keeprun check");
+            return Ok(());
+        }
+        Cmd::Check {
+            dir,
+            fresh,
+            env_file,
+            timeout,
+            mode,
+        } => {
+            let dir = project_dir(dir.clone())?;
+            let options = fresh::Options {
+                mode: mode_or_saved(mode.clone()),
+                env: env_file
+                    .as_ref()
+                    .map_or(Ok(BTreeMap::new()), read_env_file)?,
+                start_limit: std::time::Duration::from_secs(*timeout),
+            };
+            if !check_project(&dir, *fresh, &options, json)? {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Cmd::Guide { check } => {
             guide(check.as_deref());
             return Ok(());
@@ -1081,6 +1155,8 @@ async fn run() -> Result<()> {
     match cli.cmd {
         Cmd::Status { .. }
         | Cmd::Detect { .. }
+        | Cmd::Init { .. }
+        | Cmd::Check { .. }
         | Cmd::CloneDir { .. }
         | Cmd::Mode { .. }
         | Cmd::Guide { .. } => {
@@ -1298,6 +1374,17 @@ async fn run() -> Result<()> {
                     return Ok(());
                 }
             }
+            if let Some(b) = app.build.as_ref().filter(|b| b.never_built()) {
+                println!(
+                    "{}The app was never built here. Build it first: keeprun update {id}\nThen start it: keeprun start {id}",
+                    if start { "Not started. " } else { "" },
+                    id = app.spec.id
+                );
+                if app.spec.update_task.as_ref() != Some(&b.task) {
+                    println!("The update runs the install task, then {}.", b.task);
+                }
+                return Ok(());
+            }
             if start {
                 action(&c, &app.spec.id, "start").await?;
             } else {
@@ -1323,8 +1410,26 @@ async fn run() -> Result<()> {
             stop_to_build,
             update_task,
             update_self_restart,
+            from_file,
+            mode,
         } => {
-            let app = one(&c, &app).await?.spec.id;
+            let view = one(&c, &app).await?;
+            let from_file = if from_file {
+                let spec = &view.spec;
+                let mode = mode
+                    .or_else(|| keeprun_core::check::mode_of(&spec.cwd, spec))
+                    .or_else(|| mode_or_saved(None));
+                let d = detect::detect_in_mode(&spec.cwd, mode.as_deref())
+                    .map_err(anyhow::Error::msg)?;
+                check_mode(&d, mode.as_deref(), true)?;
+                keeprun_core::check::apply(&d, spec).map_err(anyhow::Error::msg)?
+            } else {
+                UpdateApp::default()
+            };
+            let command = command.or(from_file.command);
+            let update_task = update_task.or(from_file.update_task);
+            let update_self_restart = update_self_restart.or(from_file.update_self_restart);
+            let app = view.spec.id;
             let needs_restart =
                 cwd.is_some() || command.is_some() || port.is_some() || env_file.is_some();
             let env = match port {
@@ -1380,6 +1485,7 @@ async fn run() -> Result<()> {
                     }
                 }),
                 update_self_restart,
+                tasks: from_file.tasks,
                 auto_update: auto_update.map(|t| {
                     if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") {
                         String::new()
@@ -1625,23 +1731,24 @@ async fn run() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&v.spec.tasks)?);
                 return Ok(());
             }
+            // The start command first, then every task the way it is typed.
+            let rows: Vec<(String, &str)> =
+                std::iter::once(("kr start".to_string(), v.spec.command.as_str()))
+                    .chain(
+                        v.spec
+                            .tasks
+                            .iter()
+                            .map(|t| (task_command(&t.name), t.command.as_str())),
+                    )
+                    .collect();
+            let w = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
+            for (name, command) in &rows {
+                println!("{name:<w$}  {command}");
+            }
             if v.spec.tasks.is_empty() {
                 println!(
                     "No saved tasks. Add one with: keeprun tasks {app} --add <name> -- <command>"
                 );
-            } else {
-                let w = v
-                    .spec
-                    .tasks
-                    .iter()
-                    .map(|t| t.name.len())
-                    .max()
-                    .unwrap_or(4)
-                    .max(4);
-                println!("{:<w$}  COMMAND", "NAME");
-                for t in &v.spec.tasks {
-                    println!("{:<w$}  {}", t.name, t.command);
-                }
             }
             if let Some(t) = keeprun_core::migrate::task(&v.spec.tasks) {
                 println!("\nMigrate task: {} (kr migrate)", t.name);
@@ -1852,8 +1959,87 @@ async fn run() -> Result<()> {
 
 /// A name given to `kr add` that is a folder: ".", "..", or anything with a path separator.
 fn looks_like_path(name: &str) -> bool {
+    // A Git URL has slashes too.
+    if keeprun_core::git::is_url(name) {
+        return false;
+    }
     let n = name.trim();
     n == "." || n == ".." || n.contains(['\\', '/']) || (n.len() >= 2 && n.as_bytes()[1] == b':')
+}
+
+/// What to type in the app's folder to run a saved task: `kr build`, or `kr run update` when
+/// Keeprun has a command of that name itself.
+fn task_command(name: &str) -> String {
+    use clap::CommandFactory;
+    if name.contains(char::is_whitespace) {
+        return format!("kr run \"{name}\"");
+    }
+    let own = name == "help"
+        || Cli::command()
+            .get_subcommands()
+            .any(|c| c.get_name() == name || c.get_all_aliases().any(|a| a == name));
+    format!("kr {}{name}", if own { "run " } else { "" })
+}
+
+/// The folder given, or the current one, as an absolute path.
+fn project_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
+    Ok(std::path::absolute(
+        dir.map_or_else(std::env::current_dir, Ok)?,
+    )?)
+}
+
+/// `keeprun check`: print what is wrong, and whether the project is ready.
+fn check_project(
+    dir: &std::path::Path,
+    fresh: bool,
+    options: &fresh::Options,
+    json: bool,
+) -> Result<bool> {
+    use keeprun_core::check::{check, Level};
+    let findings = check(dir, options.mode.as_deref()).map_err(anyhow::Error::msg)?;
+    if !json {
+        for f in &findings {
+            let level = match f.level {
+                Level::Problem => "Problem",
+                Level::Warning => "Warning",
+            };
+            println!("{level}  {:<12}  {}", f.rule, f.text);
+        }
+    }
+    let mut ok = findings.iter().all(|f| f.level != Level::Problem);
+    let mut steps = vec![];
+    if fresh && ok {
+        if !json {
+            println!("Trying the last commit in a temporary folder.");
+        }
+        steps = fresh::run(dir, options, |s| {
+            if !json {
+                let result = if s.ok { "ok" } else { "failed" };
+                println!("  {:<12}  {result} ({} s)", s.name, s.seconds);
+                if let Some(t) = &s.text {
+                    println!("{t}");
+                }
+            }
+        })
+        .map_err(anyhow::Error::msg)?;
+        ok = steps.iter().all(|s| s.ok);
+    }
+    if json {
+        let v = serde_json::json!({ "ready": ok, "findings": findings, "steps": steps });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else if ok {
+        println!(
+            "{}",
+            if fresh {
+                "Ready: a fresh clone installs, builds and starts."
+            } else {
+                "Ready. To try a fresh clone: keeprun check --fresh"
+            }
+        );
+    } else {
+        println!("Not ready. The rules: https://keeprun.app/docs/playbook.html");
+    }
+    Ok(ok)
 }
 
 /// The mode given, or else the one saved with `kr mode`.
@@ -1957,18 +2143,38 @@ fn clone_for_add(url: &str, dir: Option<PathBuf>, branch: Option<&str>) -> Resul
             .with_context(|| format!("Cannot create {}", parent.display()))?;
     }
     println!("Cloning {url} into {}", dest.display());
-    let status = std::process::Command::new("git")
+    let mut args = keeprun_core::git::clone_args(url, &dest, branch);
+    // Git shows its progress only on a terminal, and its messages go through here.
+    args.insert(1, "--progress".into());
+    let mut child = std::process::Command::new("git")
         .args(keeprun_core::git::SAFE_CONFIG)
-        .args(keeprun_core::git::clone_args(url, &dest, branch))
-        .status()
+        .args(args)
+        .env("LC_ALL", "C")
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => anyhow::anyhow!(
                 "Git is not installed or not on PATH. Install Git for Windows, then try again."
             ),
             _ => anyhow::anyhow!("Cannot run git: {e}"),
         })?;
-    if !status.success() {
-        bail!("git clone failed. Git's message is above. Nothing was added.");
+    // Shown as it comes, and kept to say what went wrong.
+    let mut said = vec![];
+    if let Some(mut err) = child.stderr.take() {
+        use std::io::{Read, Write};
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = err.read(&mut buf) {
+            let _ = std::io::stderr().write_all(&buf[..n]);
+            said.extend_from_slice(&buf[..n]);
+        }
+    }
+    if !child.wait()?.success() {
+        let said = String::from_utf8_lossy(&said);
+        let why = keeprun_core::git::explain_clone(url, branch, &said);
+        if why == said.trim() {
+            bail!("git clone failed. Git's message is above. Nothing was added.");
+        }
+        bail!("{why}\nNothing was added.");
     }
     Ok(dest)
 }
@@ -2338,6 +2544,43 @@ fn join_command(args: &[String]) -> String {
 mod tests {
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn tasks_are_named_as_they_are_typed() {
+        use super::{task_command, Cli};
+        assert_eq!(task_command("build"), "kr build");
+        assert_eq!(task_command("update"), "kr run update");
+        assert_eq!(task_command("pull"), "kr run pull");
+        assert_eq!(task_command("load data"), "kr run \"load data\"");
+        // The desktop app has the same words.
+        use clap::CommandFactory;
+        let ts = include_str!("../../../apps/desktop/src/lib/api.ts");
+        let words = ts.split_once("KR_WORDS = new Set(").unwrap().1;
+        let words = words.split('"').nth(1).unwrap();
+        for c in Cli::command().get_subcommands() {
+            for n in std::iter::once(c.get_name()).chain(c.get_all_aliases()) {
+                assert!(
+                    words.split(' ').any(|w| w == n),
+                    "KR_WORDS in api.ts misses {n}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_git_url_is_not_a_folder() {
+        use super::looks_like_path;
+        for url in [
+            "https://github.com/acme/x.git",
+            "git@github.com:acme/x.git",
+            "file:///C:/x",
+        ] {
+            assert!(!looks_like_path(url), "{url}");
+        }
+        for dir in [".", r"..\web", r"C:\apps\x", "apps/x"] {
+            assert!(looks_like_path(dir), "{dir}");
+        }
     }
 
     #[test]

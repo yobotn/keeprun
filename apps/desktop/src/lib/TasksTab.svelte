@@ -1,6 +1,6 @@
 <script lang="ts">
   import { LoaderCircle, Pencil, Play, Plus, Square, Trash2, TriangleAlert } from "@lucide/svelte";
-  import { api, desktop, formatDuration, formatTime, type AppView, type Suggestion, type TaskSpec } from "./api";
+  import { api, desktop, formatDuration, formatTime, taskCommand, type AppView, type Suggestion, type TaskSpec } from "./api";
   import { t } from "./i18n/index.svelte";
   import LogPanel from "./LogPanel.svelte";
 
@@ -47,6 +47,7 @@
 
   const run = $derived(app.task);
   const running = $derived(run?.running ?? false);
+  const appStopped = $derived(app.state === "stopped" || app.state === "exited" || app.state === "failed");
 
   async function act(fn: () => Promise<unknown>) {
     busy = true;
@@ -120,14 +121,21 @@
     <p class="hint !mt-0 mb-3">{t("tasks.intro")}</p>
 
     <h3 class="mb-2 text-xs font-medium text-fg-muted">{t("tasks.saved")}</h3>
-    {#if app.tasks.length || editing === -1}
       <ul class="flex flex-col overflow-hidden rounded-md border border-border">
+        <!-- The app's own command, so the list says everything the project can do. -->
+        <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
+          <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr">kr start</span>
+          <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={app.command}>{app.command}</span>
+          <button class="btn !h-7" onclick={() => act(() => api.start(app.id))} disabled={busy || running || !appStopped} title={t("tasks.runName", { name: "kr start" })}>
+            <Play size={12} class="flip-rtl" /> {t("common.run")}
+          </button>
+        </li>
         {#each app.tasks as task, i (task.name)}
           {#if editing === i}
             {@render editor()}
           {:else}
             <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
-              <span class="w-40 shrink-0 truncate text-[13px] font-medium" title={task.name}>{task.name}</span>
+              <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr" title={taskCommand(task.name)}>{taskCommand(task.name)}</span>
               <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={task.command}>{task.command}</span>
               <button class="btn-icon" onclick={() => edit(i)} title={t("tasks.edit", { name: task.name })} disabled={busy}><Pencil size={14} /></button>
               {#if removing === i}
@@ -145,9 +153,6 @@
         {/each}
         {#if editing === -1}{@render editor()}{/if}
       </ul>
-    {:else}
-      <p class="text-[13px] text-fg-muted">{t("tasks.none")}</p>
-    {/if}
 
     {#each foundNotes as note (note)}
       <p class="alert alert-warn mt-3 flex items-start gap-2" role="status">
