@@ -16,7 +16,7 @@ On the server:
 
 ```powershell
 keeprun add https://github.com/acme/hr-portal.git    # clone and add
-keeprun update hr-portal                             # install and build the first time
+keeprun update hr-portal                             # installs and builds, also the first time
 keeprun start hr-portal
 ```
 
@@ -30,13 +30,30 @@ Later versions: `keeprun update hr-portal`, or let the app
 ```json
 {
   "run": "npm run start",
-  "tasks": { "install": "npm ci", "build": "npm run build" },
+  "install": "npm ci",
+  "build": "npm run build",
+  "migrate": "npm run db:migrate",
   "port": 3000
 }
 ```
 
-An update pulls, runs `install` when the packages changed, `build`, and `migrate` when a migration
-changed, then restarts. A project that does this itself names one command instead:
+The same names for every language: no `.bat` files, and nothing to look up in each project. Leave
+out what the app does not need.
+
+| | Node | Python | .NET |
+|---|---|---|---|
+| `run` | `npm run start` | `python -m uvicorn main:app --port %PORT%` | `publish\Api.exe` |
+| `install` | `npm ci` | `pip install -r requirements.txt` | |
+| `build` | `npm run build` | | `dotnet publish -c Release -o publish` |
+| `migrate` | `npm run db:migrate` | `alembic upgrade head` | `dotnet ef database update` |
+
+In a Python project, `python`, `pip` and the programs of its packages are those of its virtual
+environment. `install` makes `.venv` when there is none.
+
+`run` starts the app, on every start, restart and reboot. The others run in an update: it pulls,
+runs `install` when the packages changed, `build` always, and `migrate` when a migration changed,
+then restarts the app. Any other command goes under `tasks` and runs only when you ask for it. A
+project that updates itself names one command instead of the three:
 
 ```json
 { "run": "start.cmd", "update": { "command": "start.cmd update --no-pull", "restart": "self" } }
@@ -50,8 +67,7 @@ Every field is described under [Project settings file](cli.md#project-settings-f
 when there is a problem, so a Git hook or a build server can run it. `--json` is for scripts.
 
 `keeprun check --fresh` proves it. Your own folder has packages, builds and files that a server
-does not have. This clones the last commit into a temporary folder, runs the install and build
-tasks, starts the app on a free port and waits until it listens. Then it stops the app and removes
+does not have. This clones the last commit into a temporary folder, runs `install` and `build`, starts the app on a free port and waits until it listens. Then it stops the app and removes
 the folder. It uses no variables from your `.env`, so it never touches your real data. An app that
 cannot start without some gets them with `--env-file <file>`: use one with test values.
 
@@ -76,15 +92,15 @@ Name the command that starts the app in production in `run`, and only scripts an
 
 ### install
 
-Commit the lock file, and name an `install` task that installs exactly what it lists: `npm ci`, not `npm install`. `npm install` may rewrite the lock file on the server, and Git then refuses the next pull. Without the task, an update that changes packages cannot install them.
+Commit the lock file, and name an `install` command that installs exactly what it lists: `npm ci`, not `npm install`. `npm install` may rewrite the lock file on the server, and Git then refuses the next pull. Without the command, an update that changes packages cannot install them.
 
 ### build
 
-When the app runs from a build, name a `build` task. A fresh clone has no build, so the first start fails. Without the task, an update restarts the app on the old build.
+When the app runs from a build, name a `build` command, and let `run` only start the app. A fresh clone has no build, so the first start fails. Without the command, an update restarts the app on the old build. An app that builds in `run` builds again after every crash and reboot, and is down for as long.
 
-### update
+### steps
 
-A project's own update command goes in the `update` field. A task that is only named `update` is not part of an update. Keeprun would pull and restart, and never run it.
+Name the steps next to `run`: `install`, `build` and `migrate`, or one `update` command that does all of them. `tasks` is for every other command. An update runs the steps by their names. It never runs anything under `tasks`.
 
 ### port
 
@@ -110,5 +126,6 @@ Keep `.env` out of Git. Commit a `.env.example` that lists every variable withou
   migrates. An update that fails keeps the running version, but nothing undoes a migration.
 - **`.env`.** Copy `.env.example`, and fill it in on the server.
 
-When `keeprun.json` changes later, Keeprun says so on the app. Use the new settings with
-`keeprun set <app> --from-file`.
+When `keeprun.json` changes later, the next update uses what changed in it. A command you changed
+in Keeprun stays, until the file changes that same command. For an app that was added before the
+project had a `keeprun.json`, run `keeprun set <app> --from-file` once.

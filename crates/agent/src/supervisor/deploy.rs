@@ -22,6 +22,13 @@ pub(super) struct Deploy {
     /// The checked-out commit, from the last check.
     #[serde(skip)]
     pub head: Option<String>,
+    /// An update took new settings from keeprun.json and did not finish: its steps are owed
+    /// also when the commit is the deployed one.
+    #[serde(default)]
+    pub settings: bool,
+    /// Those settings change how packages are installed.
+    #[serde(default)]
+    pub install: bool,
     /// The update stopped the app for its build and starts it again.
     #[serde(skip)]
     pub holds: bool,
@@ -33,7 +40,7 @@ impl Deploy {
     }
 
     pub fn owed(&self) -> bool {
-        self.head.is_some() && self.head != self.deployed
+        self.settings || (self.head.is_some() && self.head != self.deployed)
     }
 
     pub fn load(path: &std::path::Path) -> Self {
@@ -107,11 +114,25 @@ impl Supervisor {
     }
 
     /// The client pulled: run what the new code needs. Returns at once.
-    pub fn start_update(self: &Arc<Self>, id: &str, req: Request) -> Result<Started, SupError> {
+    pub fn start_update(self: &Arc<Self>, id: &str, mut req: Request) -> Result<Started, SupError> {
         let m = self.get(id)?;
         self.refuse_when_closing()?;
         if let Some(msg) = m.locked_error() {
             return Err(SupError::Conflict(msg));
+        }
+        if m.deploy.lock().unwrap().running() {
+            return Err(SupError::Conflict(format!(
+                "{id} is being updated already."
+            )));
+        }
+        self.refuse_when_busy(&m)?;
+        // First: the steps below are the ones the new keeprun.json names.
+        if let Some(u) = req.settings.take() {
+            self.update(id, u)?;
+            let mut d = m.deploy.lock().unwrap();
+            d.settings = true;
+            d.install |= req.dependencies;
+            self.save_deploy(id, &d);
         }
         let spec = m.spec.read().unwrap().clone();
         // The project's own command decides these: refused, not ignored.
@@ -154,6 +175,7 @@ impl Supervisor {
                 .as_ref()
                 .filter(|r| r.error.is_some() && r.commit == commit)
                 .map_or(0, |r| r.tries);
+            req.dependencies |= d.install;
             let plan = update::plan(&spec, runs, d.deployed.is_none(), &req);
             d.last = Some(Run {
                 running: true,
@@ -233,6 +255,7 @@ impl Supervisor {
         let (kind, message) = {
             let mut d = m.deploy.lock().unwrap();
             if deployed {
+                (d.settings, d.install) = (false, false);
                 // The commit the update began with: a pull meanwhile is still owed.
                 d.deployed = d
                     .last
@@ -471,6 +494,50 @@ mod tests {
         let v = s.view(&id).unwrap();
         assert!(!v.update_owed && v.deployed == Some("b".repeat(40)));
         s.stop(&id).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pulled keeprun.json names other commands: they run in this very update, and are owed
+    /// until one finishes, also with no new commit.
+    #[tokio::test]
+    async fn an_update_runs_the_commands_of_the_new_project_file() {
+        let s = sup("deploy-settings");
+        let (id, dir) = repo_app(&s, "settings", UP, &[("build", "echo old")]);
+        let task = |n: &str, c: &str| TaskSpec {
+            name: n.into(),
+            command: c.into(),
+        };
+        let took = keeprun_core::model::Applied {
+            commands: [("install".to_string(), "x".to_string())].into(),
+            ..Default::default()
+        };
+        let req = Request {
+            dependencies: true,
+            settings: Some(UpdateApp {
+                tasks: Some(vec![
+                    task("install", "if not exist ok exit 4"),
+                    task("build", "echo new> built.txt"),
+                    task("migrate", "echo m"),
+                ]),
+                project: Some(took.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = update(&s, &id, req).await;
+        assert_eq!(r.failed.as_deref(), Some("install"));
+        let v = s.view(&id).unwrap();
+        assert!(v.update_owed);
+        assert_eq!(v.spec.project, Some(took));
+        assert_eq!(v.steps.len(), 3);
+        std::fs::write(dir.join("ok"), "").unwrap();
+        let r = update(&s, &id, Request::default()).await;
+        assert_eq!(
+            (r.error.as_deref(), kinds(&r).as_str()),
+            (None, "install build")
+        );
+        assert!(dir.join("built.txt").is_file());
+        assert!(!s.view(&id).unwrap().update_owed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

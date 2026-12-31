@@ -138,6 +138,11 @@
       if (port.trim() && port.trim() !== selectedEnv?.vars.PORT) env.PORT = port.trim();
       const secrets: string[] = [];
       for (const k of Object.keys(env)) if (await desktop.looksSecret(k)) secrets.push(k);
+      // Another mode's start command brings that mode's other commands with it.
+      let d = detection;
+      const label = d?.suggestions.slice(0, own).find((s) => s.command === command)?.detail ?? "";
+      const picked = d?.modes?.find((m) => label.endsWith(`, mode ${m}`));
+      if (d && picked && picked !== d.mode) d = await desktop.detect(cwd, picked);
       let app = await api.add({
         name,
         cwd,
@@ -150,13 +155,14 @@
         restart: "on-failure",
         max_restarts: 5,
         // One-off commands (install, migrate, build) are saved, never run on start.
-        tasks: (detection?.tasks ?? []).map((t) => ({ name: t.name || t.label, command: t.command })),
-        update_task: detection?.update_task ?? null,
-        update_self_restart: detection?.update_self_restart ?? false,
+        tasks: (d?.tasks ?? []).map((t) => ({ name: t.name || t.label, command: t.command })),
+        update_task: d?.update_task ?? null,
+        update_self_restart: d?.update_self_restart ?? false,
+        project: d?.project ?? null,
       });
       // The app is saved from here on. A start or install that does not begin is told on the
       // app itself: this dialog closes either way.
-      if (installTask && installFirst) {
+      if (installTask && installFirst && app.tasks.some((task) => task.name === installTask.name)) {
         try {
           // The agent starts the app when the install succeeds. Its output shows in Tasks.
           app = await api.runTask(app.id, { name: installTask.name, start: startNow });

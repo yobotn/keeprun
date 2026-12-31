@@ -13,7 +13,7 @@ use crate::job::{self, Job};
 use anyhow::{anyhow, Result};
 use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
-    changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
+    changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView, Applied,
     BuildStatus, EnvFileStatus, Event, EventKind, FreePort, FreePortRequest, HealthStatus,
     IssueReport, LogLine, MigrationStatus, NewApp, Notice, NoticeKind, OutsideCopy, PortHolder,
     PortKind, PortMismatch, PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats,
@@ -513,6 +513,18 @@ impl Managed {
         let file = self.file_env(spec);
         let mut env = file.clone().and_then(Result::ok).unwrap_or_default();
         env.extend(spec.env.clone());
+        // As in a terminal with the project's Python environment active.
+        if let Some(scripts) = keeprun_core::detect::venv_scripts(&spec.cwd) {
+            let own = env
+                .keys()
+                .find(|k| k.eq_ignore_ascii_case("PATH"))
+                .cloned()
+                .and_then(|k| env.remove(&k));
+            let path = own
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_default();
+            env.insert("PATH".into(), format!("{};{path}", scripts.display()));
+        }
         (env, file)
     }
 
@@ -632,7 +644,7 @@ impl Managed {
         let error = (state != AppState::Stopped)
             .then(|| self.logs.migration.lock().unwrap().clone())
             .flatten();
-        let task = migrate::task(&spec.tasks).map(|t| t.name.clone());
+        let task = update::migrate_step(&spec).map(|t| t.name.clone());
         // New files alone are news only when there is a task to apply them. An app without
         // one either migrates itself on start (Drizzle, Prisma) or prints a schema error once
         // it needs them, and that error shows with or without a task.
@@ -653,6 +665,7 @@ impl Managed {
             update_owed: deploy.owed(),
             migration,
             build: self.build.lock().unwrap().clone(),
+            steps: update::steps(&spec),
             spec,
             state,
             pid: rt.pid,
@@ -1025,6 +1038,7 @@ impl Supervisor {
                 .filter(|t| !t.is_empty()),
             update_self_restart: new.update_self_restart,
             run_as: None,
+            project: new.project.filter(|p| *p != Applied::default()),
         };
         if let Some(task) = &spec.update_task {
             if !spec.tasks.iter().any(|t| &t.name == task) {
@@ -1157,6 +1171,9 @@ impl Supervisor {
         }
         if let Some(v) = u.update_self_restart {
             spec.update_self_restart = v;
+        }
+        if let Some(v) = u.project {
+            spec.project = (v != Applied::default()).then_some(v);
         }
         if let Some(v) = u.run_as {
             spec.run_as = keeprun_core::account::parse(&v).map_err(SupError::BadRequest)?;
@@ -2202,7 +2219,7 @@ impl Supervisor {
                 return;
             }
             let spec = m2.spec.read().unwrap().clone();
-            if migrate::task(&spec.tasks).is_some_and(|t| Some(&t.name) == name.as_ref()) {
+            if update::migrate_step(&spec).is_some_and(|t| Some(&t.name) == name.as_ref()) {
                 sup.accept_migrations(&m2);
             }
             let is = |t: Option<&TaskSpec>| t.is_some_and(|t| Some(&t.name) == name.as_ref());
@@ -2211,7 +2228,7 @@ impl Supervisor {
             }
             // With no migrate task, applying migrations is the update command's work. With one,
             // only that task says they are applied.
-            if is(update::update_task(&spec)) && migrate::task(&spec.tasks).is_none() {
+            if is(update::update_task(&spec)) && update::migrate_step(&spec).is_none() {
                 sup.accept_migrations(&m2);
             }
             if restart || start {
@@ -2413,7 +2430,7 @@ impl Supervisor {
     /// like a Drizzle or Prisma app that migrates on start. Its files need no notice. An app
     /// that does not would print a schema error once it uses the new tables, which shows again.
     fn ran_on_migrations(m: &Managed, cwd: &std::path::Path, added: &[String]) -> bool {
-        if migrate::task(&m.spec.read().unwrap().tasks).is_some()
+        if update::migrate_step(&m.spec.read().unwrap()).is_some()
             || m.logs.migration.lock().unwrap().is_some()
         {
             return false;
@@ -3207,6 +3224,7 @@ mod tests {
             env_file: None,
             update_task: None,
             update_self_restart: false,
+            project: None,
         })
         .unwrap()
         .spec

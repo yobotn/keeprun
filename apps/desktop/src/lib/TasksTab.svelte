@@ -58,6 +58,21 @@
   });
   const available = $derived(found.filter((s) => !app.tasks.some((task) => task.command === s.command)));
 
+  // An update with the project's own command runs that one, and the other steps on demand only.
+  const ORDER = ["install", "build", "migrate", "update"] as const;
+  const stepOf = (name: string) => ORDER.find((s) => app.steps?.[s] === name && (s === "update" || !app.steps?.update));
+  /** When Keeprun runs a task by itself. Empty: only on demand. */
+  function when(name: string): string {
+    const step = stepOf(name);
+    const inUpdate = step && t(step === "install" ? "tasks.whenInstall" : step === "migrate" ? "tasks.whenMigrate" : "tasks.whenUpdate");
+    return [app.before_start === name && t("tasks.whenBeforeStart"), inUpdate].filter(Boolean).join(" · ");
+  }
+  // Rows are indexes into app.tasks, which the editor saves by.
+  const rows = $derived(app.tasks.map((_, i) => i));
+  const place = (i: number) => ORDER.findIndex((s) => s === stepOf(app.tasks[i].name));
+  const steps = $derived(rows.filter((i) => when(app.tasks[i].name)).sort((a, b) => place(a) - place(b)));
+  const others = $derived(rows.filter((i) => !when(app.tasks[i].name)));
+
   const run = $derived(app.task);
   const running = $derived(run?.running ?? false);
   const appStopped = $derived(app.state === "stopped" || app.state === "exited" || app.state === "failed");
@@ -133,41 +148,23 @@
 <div class="flex min-h-0 flex-1 flex-col">
   <div class="max-h-[50%] shrink-0 overflow-auto border-b border-border px-6 py-4">
     <h3 class="mb-2 text-xs font-medium text-fg-muted">{t("tasks.saved")}</h3>
-    <ul class="mb-3 rounded-md border border-border">
-      <!-- The app's own command, so the list says everything the project can do. -->
+    <ul class="mb-2 flex flex-col overflow-hidden rounded-md border border-border">
+      <!-- The app's own command first: with the steps of an update, all that makes the app run. -->
       <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
-        <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr">kr start</span>
-        <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={app.command}>{app.command}</span>
+        {@render what("kr start", t("tasks.whenStart"), app.command)}
         <button class="btn !h-7" onclick={() => act(() => api.start(app.id))} disabled={busy || running || !appStopped} title={t("tasks.runName", { name: "kr start" })}>
           <Play size={12} class="flip-rtl" /> {t("common.run")}
         </button>
       </li>
+      {#each steps as i (app.tasks[i].name)}{@render row(i)}{/each}
     </ul>
+    {#if app.project}<p class="hint !mt-0">{t("tasks.followsFile", { file: "keeprun.json" })}</p>{/if}
 
-    <p class="hint !mt-0 mb-3">{t("tasks.intro")}</p>
-    {#if app.tasks.length || editing === -1}
+    <h3 class="mt-4 mb-2 text-xs font-medium text-fg-muted">{t("tasks.other")}</h3>
+    <p class="hint !mt-0 mb-2">{t("tasks.intro")}</p>
+    {#if others.length || editing === -1}
       <ul class="flex flex-col overflow-hidden rounded-md border border-border">
-        {#each app.tasks as task, i (task.name)}
-          {#if editing === i}
-            {@render editor()}
-          {:else}
-            <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
-              <span class="w-40 shrink-0 truncate font-mono text-[13px]" dir="ltr" title={taskCommand(task.name)}>{taskCommand(task.name)}</span>
-              <span class="selectable min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={task.command}>{task.command}</span>
-              <button class="btn-icon" onclick={() => edit(i)} title={t("tasks.edit", { name: task.name })} disabled={busy}><Pencil size={14} /></button>
-              {#if removing === i}
-                <!-- A saved task cannot be brought back: one more click, and a way out. -->
-                <button class="btn btn-danger !h-7" onclick={() => removeTask(i)} disabled={busy}>{t("tasks.remove", { name: task.name })}</button>
-                <button class="btn !h-7" onclick={() => (removing = null)}>{t("common.cancel")}</button>
-              {:else}
-                <button class="btn-icon" onclick={() => (removing = i)} title={t("tasks.remove", { name: task.name })} disabled={busy}><Trash2 size={14} /></button>
-              {/if}
-              <button class="btn !h-7" onclick={() => runSaved(task.name)} disabled={busy || running} title={running ? t("tasks.aTaskRunning") : t("tasks.runName", { name: task.name })}>
-                <Play size={12} class="flip-rtl" /> {t("common.run")}
-              </button>
-            </li>
-          {/if}
-        {/each}
+        {#each others as i (app.tasks[i].name)}{@render row(i)}{/each}
         {#if editing === -1}{@render editor()}{/if}
       </ul>
     {/if}
@@ -239,6 +236,36 @@
     <p class="px-6 py-4 text-[13px] text-fg-muted">{t("tasks.outputHere")}</p>
   {/if}
 </div>
+
+{#snippet what(name: string, note: string, command: string)}
+  <span class="w-32 shrink-0 truncate font-mono text-[13px]" dir="ltr" title={name}>{name}</span>
+  <span class="min-w-0 flex-1">
+    {#if note}<span class="block truncate text-xs">{note}</span>{/if}
+    <span class="selectable block truncate font-mono text-xs text-fg-muted" title={command}>{command}</span>
+  </span>
+{/snippet}
+
+{#snippet row(i: number)}
+  {@const task = app.tasks[i]}
+  {#if editing === i}
+    {@render editor()}
+  {:else}
+    <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
+      {@render what(taskCommand(task.name), when(task.name), task.command)}
+      <button class="btn-icon" onclick={() => edit(i)} title={t("tasks.edit", { name: task.name })} disabled={busy}><Pencil size={14} /></button>
+      {#if removing === i}
+        <!-- A saved task cannot be brought back: one more click, and a way out. -->
+        <button class="btn btn-danger !h-7" onclick={() => removeTask(i)} disabled={busy}>{t("tasks.remove", { name: task.name })}</button>
+        <button class="btn !h-7" onclick={() => (removing = null)}>{t("common.cancel")}</button>
+      {:else}
+        <button class="btn-icon" onclick={() => (removing = i)} title={t("tasks.remove", { name: task.name })} disabled={busy}><Trash2 size={14} /></button>
+      {/if}
+      <button class="btn !h-7" onclick={() => runSaved(task.name)} disabled={busy || running} title={running ? t("tasks.aTaskRunning") : t("tasks.runName", { name: task.name })}>
+        <Play size={12} class="flip-rtl" /> {t("common.run")}
+      </button>
+    </li>
+  {/if}
+{/snippet}
 
 {#snippet editor()}
   <li class="border-b border-border bg-bg-subtle px-3 py-2 last:border-0">

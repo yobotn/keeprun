@@ -104,11 +104,16 @@ pub fn check(
             .iter()
             .map(|t| (Some(&t.name), t.command.as_str())),
     );
+    let fresh = keeprun_core::update::fresh(spec);
     let mut seen: Vec<String> = vec![];
     for (task, command) in commands {
         let Some(program) = missing_program(command, cwd, &path) else {
             continue;
         };
+        // `publish\\app.exe` in a fresh clone: the first update builds it, and the app says so.
+        if program.contains(['\\', '/']) && !Path::new(&program).is_absolute() && fresh {
+            continue;
+        }
         if seen.iter().any(|s| s.eq_ignore_ascii_case(&program)) || seen.len() >= MAX_MISSING {
             continue;
         }
@@ -150,28 +155,34 @@ pub fn check(
     out
 }
 
-/// keeprun.json is read when an app is added. Say when it changed since, or stopped being valid.
+/// Say when the app and the keeprun.json in its folder stand apart: the next update takes what
+/// changed, or cannot.
 fn project_file(spec: &AppSpec) -> Option<Notice> {
-    if let Some(n) = keeprun_core::detect::read_project_file(&spec.cwd)
-        .1
-        .into_iter()
-        .find(|n| n.contains("ignored"))
-    {
-        return Some(Notice {
-            kind: NoticeKind::ProjectFile,
-            text: n,
-            fix: None,
-        });
-    }
-    let differs = keeprun_core::check::drift(&spec.cwd, spec);
-    (!differs.is_empty()).then(|| Notice {
-        kind: NoticeKind::ProjectFile,
-        text: format!(
-            "keeprun.json and this app's settings differ: {}. Keeprun reads the file when an app \
-             is added, so a later change has no effect until you apply it:",
-            differs.join(", ")
+    use keeprun_core::check::{drift, Drift};
+    let apply = || Some(format!("keeprun set {} --from-file", spec.id));
+    let (text, fix) = match drift(&spec.cwd, spec)? {
+        Drift::NotUsed => (
+            "The folder has a keeprun.json that this app does not use: it was added without it. \
+             To take its commands from the file, now and in every update:"
+                .to_string(),
+            apply(),
         ),
-        fix: Some(format!("keeprun set {} --from-file", spec.id)),
+        Drift::Changed(names) => (
+            format!(
+                "keeprun.json has something new for: {}. The next update uses it. To use it now:",
+                names.join(", ")
+            ),
+            apply(),
+        ),
+        Drift::Unusable(why) if spec.project.is_some() => {
+            (format!("{why} Until then the app cannot update."), None)
+        }
+        Drift::Unusable(why) => (why, None),
+    };
+    Some(Notice {
+        kind: NoticeKind::ProjectFile,
+        text,
+        fix,
     })
 }
 
@@ -320,14 +331,6 @@ fn search_path(env: &BTreeMap<String, String>) -> Vec<PathBuf> {
     std::env::split_paths(&path).collect()
 }
 
-/// Words cmd.exe runs itself, with no program file.
-const BUILTINS: &[&str] = &[
-    "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date", "del", "dir", "echo",
-    "endlocal", "erase", "exit", "for", "ftype", "goto", "if", "md", "mkdir", "mklink", "move",
-    "path", "pause", "popd", "prompt", "pushd", "rd", "rem", "ren", "rename", "rmdir", "set",
-    "setlocal", "shift", "start", "time", "title", "type", "ver", "verify", "vol",
-];
-
 const EXTENSIONS: &[&str] = &["", ".com", ".exe", ".bat", ".cmd"];
 
 /// The program `command` starts with, when no file for it is found in `cwd` or on `path`.
@@ -342,7 +345,9 @@ fn missing_program(command: &str, cwd: &Path, path: &[PathBuf]) -> Option<String
     if program.is_empty()
         || program.contains(['%', '(', ')', '&', '|', '<', '>', '=', '^', '!', '*', '?'])
         || program.starts_with('@')
-        || BUILTINS.iter().any(|b| b.eq_ignore_ascii_case(program))
+        || keeprun_core::detect::BUILTINS
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(program))
     {
         return None;
     }

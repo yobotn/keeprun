@@ -190,12 +190,8 @@ async fn chain<R: Runtime>(
         let _ = app.emit("git-checked", &c);
     }
     p.commits = pulled.commits;
-    let body = Request {
-        commits: pulled.commits,
-        dependencies: pulled.dependencies,
-        migrations: pulled.migrations,
-        ..Default::default()
-    };
+    // Also reads the pulled keeprun.json: a mistake in it stops the update here.
+    let body = Request::after_pull(&view.spec, &pulled).map_err(|e| (Some("pull".into()), e))?;
     let begun = agent.update(&p.id, &body).await.map_err(|e| (None, e))?;
     let Some(mut run) = begun.app.update.filter(|_| begun.started) else {
         return Ok(());

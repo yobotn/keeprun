@@ -1361,6 +1361,7 @@ async fn run() -> Result<()> {
             };
             let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
             let mut env = BTreeMap::new();
+            let mut project = None;
             // Detected one-off commands (install, migrate, build) are saved as tasks, never run.
             let detected = detect::detect_in_mode(&cwd, mode.as_deref()).ok();
             if let Some(d) = detected.as_ref() {
@@ -1371,6 +1372,7 @@ async fn run() -> Result<()> {
                 if let Some(m) = &d.mode {
                     println!("Mode: {m}.");
                 }
+                project.clone_from(&d.project);
             }
             let detected_port = detected.as_ref().and_then(|d| d.port);
             if let Some(src) = detected.as_ref().and_then(|d| d.source.as_ref()) {
@@ -1459,6 +1461,7 @@ async fn run() -> Result<()> {
                 env_file,
                 update_task,
                 update_self_restart,
+                project,
             };
             let app: AppView = c.send(Method::POST, "/apps", &body).await?;
             println!("Added {} ({}).", app.spec.id, app.spec.command);
@@ -1487,15 +1490,13 @@ async fn run() -> Result<()> {
                     return Ok(());
                 }
             }
-            if let Some(b) = app.build.as_ref().filter(|b| b.never_built()) {
+            if app.not_set_up() {
                 println!(
-                    "{}The app was never built here. Build it first: keeprun update {id}\nThen start it: keeprun start {id}",
+                    "{}Nothing is installed or built here yet. Do that first: keeprun update {id}\nThen start it: keeprun start {id}",
                     if start { "Not started. " } else { "" },
                     id = app.spec.id
                 );
-                if app.spec.update_task.as_ref() != Some(&b.task) {
-                    println!("The update runs the install task, then {}.", b.task);
-                }
+                println!("{}", update_steps(&app));
                 return Ok(());
             }
             if start {
@@ -1531,12 +1532,13 @@ async fn run() -> Result<()> {
             let from_file = if from_file {
                 let spec = &view.spec;
                 let mode = mode
+                    .or_else(|| spec.project.as_ref().and_then(|p| p.mode.clone()))
                     .or_else(|| keeprun_core::check::mode_of(&spec.cwd, spec))
                     .or_else(|| mode_or_saved(None));
                 let d = detect::detect_in_mode(&spec.cwd, mode.as_deref())
                     .map_err(anyhow::Error::msg)?;
                 check_mode(&d, mode.as_deref(), true)?;
-                keeprun_core::check::apply(&d, spec).map_err(anyhow::Error::msg)?
+                keeprun_core::check::apply(&spec.cwd, &d, spec).map_err(anyhow::Error::msg)?
             } else {
                 UpdateApp::default()
             };
@@ -1606,6 +1608,7 @@ async fn run() -> Result<()> {
                 update_self_restart,
                 run_as,
                 tasks: from_file.tasks,
+                project: from_file.project,
                 auto_update: auto_update.map(|t| {
                     if t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") {
                         String::new()
@@ -1905,14 +1908,9 @@ async fn run() -> Result<()> {
                     "No saved tasks. Add one with: keeprun tasks {app} --add <name> -- <command>"
                 );
             }
-            if let Some(t) = keeprun_core::migrate::task(&v.spec.tasks) {
-                println!("\nMigrate task: {} (kr migrate)", t.name);
-            }
+            println!("\n{}", update_steps(&v));
             if let Some(t) = &v.spec.before_start {
                 println!("Runs before every start: {t}");
-            }
-            if let Some(t) = &v.spec.update_task {
-                println!("Updates: {}", update_line(t, v.spec.update_self_restart));
             }
             if let Some(r) = &v.task {
                 let what = r.name.as_deref().unwrap_or(&r.command);
@@ -1979,12 +1977,15 @@ async fn run() -> Result<()> {
                 println!("Pulled {branch}. New commits: {}.", r.commits);
             }
             let body = update::Request {
-                commits: r.commits,
-                dependencies: r.dependencies,
-                migrations: r.migrations,
                 restart: !no_restart,
                 migrate: !no_migrate,
+                ..update::Request::after_pull(&v.spec, &r).map_err(|e| {
+                    anyhow::anyhow!("{e}\n{id} runs on as it was, and the update is still owed.")
+                })?
             };
+            if body.settings.is_some() {
+                println!("keeprun.json changed. The app takes its new commands.");
+            }
             let Some(run) = follow_update(&c, &id, &body).await? else {
                 println!("{id} is up to date ({branch}).");
                 return Ok(());
@@ -2158,7 +2159,7 @@ fn gives_json(cmd: &Cmd) -> bool {
 /// A keeprun.json with a mistake in it: refuse to add the app on a guess in its place.
 pub(crate) fn check_file(d: &detect::Detection) -> Result<()> {
     match d.warnings.iter().find(|w| w.contains("was ignored")) {
-        Some(w) if d.source.is_none() => bail!("{w}"),
+        Some(w) if d.source.is_none() => bail!("{w} Fix it, then add the app again."),
         _ => Ok(()),
     }
 }
@@ -2228,6 +2229,29 @@ pub(crate) fn mode_or_saved(mode: Option<String>) -> Option<String> {
         })
 }
 
+/// What an update of the app runs: "An update runs: install (when packages changed), build,
+/// migrate (when a migration changed), restart."
+fn update_steps(v: &AppView) -> String {
+    if let Some(t) = &v.spec.update_task {
+        return format!("Updates: {}", update_line(t, v.spec.update_self_restart));
+    }
+    let step = |step: &str, when: &str| {
+        v.steps
+            .get(step)
+            .map(|t| format!("{}{when}", task_command(t)))
+    };
+    let mut parts: Vec<String> = [
+        step("install", " (when packages changed)"),
+        step("build", ""),
+        step("migrate", " (when a migration changed)"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    parts.push("restart".into());
+    format!("An update runs: {}.", parts.join(", "))
+}
+
 /// Refuse to add a project whose keeprun.json names commands per mode when no mode applies:
 /// picking one for the user is how a developer machine once ran the production launcher.
 /// A command given on the command line needs no mode for the run, only for the tasks.
@@ -2280,6 +2304,7 @@ pub(crate) fn detected_app(
         env.insert("PORT".to_string(), p.to_string());
     }
     let (update_task, update_self_restart) = (d.update_task.clone(), d.update_self_restart);
+    let project = d.project.clone();
     let app = NewApp {
         name: name.unwrap_or_else(|| d.name.clone()),
         cwd: cwd.to_path_buf(),
@@ -2302,6 +2327,7 @@ pub(crate) fn detected_app(
         env_file,
         update_task,
         update_self_restart,
+        project,
     };
     Ok((app, warnings))
 }
@@ -2461,7 +2487,7 @@ async fn start(c: &Client, app: &str, verb: &str, no_wait: bool, json: bool) -> 
 /// ended or failed, for example on the missing migration.
 async fn migrate(c: &Client, a: &AppView, restart: bool) -> Result<()> {
     let id = &a.spec.id;
-    let Some(t) = keeprun_core::migrate::task(&a.spec.tasks) else {
+    let Some(t) = update::migrate_step(&a.spec) else {
         bail!(
             "{id} has no migrate task. Add one, e.g.: kr tasks {id} --add migrate -- npx prisma migrate deploy"
         );

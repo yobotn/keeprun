@@ -117,6 +117,26 @@ pub struct AppSpec {
     /// a repository does not choose its own rights.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_as: Option<String>,
+    /// What the app took from its keeprun.json. None: the app does not follow the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Applied>,
+}
+
+/// The commands of the project's keeprun.json an app took over, as they stand in the file. An
+/// update compares the file with them, and applies only what changed in the file since: a
+/// command the user changed in Keeprun stays.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Applied {
+    /// The mode whose commands were taken, when the file names commands per mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// "run", "install", "build", "migrate", "update" and the names of other tasks, with their
+    /// commands.
+    #[serde(default)]
+    pub commands: BTreeMap<String, String>,
+    /// The update command restarts the app itself.
+    #[serde(default)]
+    pub update_restarts: bool,
 }
 
 /// Whether an `auto_update` value is "now" or a time of day "HH:MM".
@@ -194,10 +214,13 @@ pub struct NewApp {
     pub update_task: Option<String>,
     #[serde(default)]
     pub update_self_restart: bool,
+    /// What was taken from the project's keeprun.json, so updates follow the file.
+    #[serde(default)]
+    pub project: Option<Applied>,
 }
 
 /// Body of `PATCH /apps/{id}`. Missing fields keep their value.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct UpdateApp {
     pub name: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -228,6 +251,8 @@ pub struct UpdateApp {
     /// NetworkService, LocalService or a managed service account (`DOMAIN\name$`). An empty
     /// string goes back to LocalSystem.
     pub run_as: Option<String>,
+    /// What was taken from the project's keeprun.json. Empty: the app no longer follows it.
+    pub project: Option<Applied>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +402,10 @@ pub struct AppView {
     /// folder is not in a Git repository.
     #[serde(default)]
     pub build: Option<BuildStatus>,
+    /// The saved tasks an update runs, by step: "install", "build", "migrate" and "update".
+    /// With "update", that one runs in place of the others.
+    #[serde(default)]
+    pub steps: BTreeMap<String, String>,
     /// The running or last update. None before the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<crate::update::Run>,
@@ -407,6 +436,15 @@ pub struct AppView {
     /// still runs on the old ones until it restarts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart_needed: bool,
+}
+
+impl AppView {
+    /// Nothing was installed or built in the app's folder yet, such as in a fresh clone: an
+    /// update does that, and a start before it fails.
+    pub fn not_set_up(&self) -> bool {
+        (self.deployed.is_none() && self.update_owed)
+            || self.build.as_ref().is_some_and(|b| b.never_built())
+    }
 }
 
 /// Something about the app's folder, command, port or project file that will make a start or a

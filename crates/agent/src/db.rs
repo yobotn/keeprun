@@ -278,6 +278,7 @@ mod tests {
             update_task: None,
             update_self_restart: false,
             run_as: None,
+            project: None,
         };
         db.insert_app(&spec).unwrap();
         let raw: String = db

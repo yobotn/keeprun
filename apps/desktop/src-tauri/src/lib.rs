@@ -167,10 +167,10 @@ fn enc(id: &str) -> String {
 }
 
 #[tauri::command(async)]
-fn detect(path: PathBuf) -> Result<Detection, String> {
+fn detect(path: PathBuf, mode: Option<String>) -> Result<Detection, String> {
     // keeprun.json may name commands per mode: those of the mode set with `keeprun mode`.
     let user = keeprun_core::user::UserSettings::load();
-    keeprun_core::detect::detect_in_mode(&path, user.mode())
+    keeprun_core::detect::detect_in_mode(&path, mode.as_deref().or(user.mode()))
 }
 
 /// Whether the Add dialog's folder field holds a Git URL.
@@ -399,7 +399,6 @@ pub fn run() {
             remotes::git_behind,
             remotes::set_git_watch,
             git::git_pull,
-            git::migrate_task,
             app_update::update_app,
             app_update::app_update,
             app_update::discard_and_update,

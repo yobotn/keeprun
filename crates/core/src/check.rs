@@ -9,7 +9,7 @@
 //! further: it clones the last commit and really installs, builds and starts it.
 
 use crate::detect::{self, Detection, PROJECT_FILE};
-use crate::model::{AppSpec, TaskSpec, UpdateApp};
+use crate::model::{AppSpec, Applied, TaskSpec, UpdateApp};
 use crate::{build, git, migrate, update};
 use serde::Serialize;
 use std::path::Path;
@@ -38,22 +38,24 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         id: "install",
-        rule: "Commit the lock file, and name an `install` task that installs exactly what it \
+        rule: "Commit the lock file, and name an `install` command that installs exactly what it \
                lists: `npm ci`, not `npm install`.",
         why: "`npm install` may rewrite the lock file on the server, and Git then refuses the \
-              next pull. Without the task, an update that changes packages cannot install them.",
+              next pull. Without the command, an update that changes packages cannot install them.",
     },
     Rule {
         id: "build",
-        rule: "When the app runs from a build, name a `build` task.",
-        why: "A fresh clone has no build, so the first start fails. Without the task, an update \
-              restarts the app on the old build.",
+        rule: "When the app runs from a build, name a `build` command, and let `run` only start \
+               the app.",
+        why: "A fresh clone has no build, so the first start fails. Without the command, an \
+              update restarts the app on the old build. An app that builds in `run` builds again \
+              after every crash and reboot, and is down for as long.",
     },
     Rule {
-        id: "update",
-        rule: "A project's own update command goes in the `update` field. A task that is only \
-               named `update` is not part of an update.",
-        why: "Keeprun would pull and restart, and never run it.",
+        id: "steps",
+        rule: "Name the steps next to `run`: `install`, `build` and `migrate`, or one `update` \
+               command that does all of them. `tasks` is for every other command.",
+        why: "An update runs the steps by their names. It never runs anything under `tasks`.",
     },
     Rule {
         id: "port",
@@ -140,8 +142,40 @@ const NPM_LOCKS: &[&str] = &[
 ];
 
 /// What is wrong with the project in `dir`, problems first. `mode`: whose commands to check
-/// when keeprun.json names commands per mode.
+/// when keeprun.json names commands per mode. None: those of every mode.
 pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
+    let modes = match (mode, detect::read_project_file(dir).0) {
+        (None, Some(p)) => p.modes(),
+        _ => vec![],
+    };
+    if modes.len() < 2 {
+        return check_mode(dir, mode);
+    }
+    let each: Vec<(String, Vec<Finding>)> = modes
+        .into_iter()
+        .map(|m| {
+            let found = check_mode(dir, Some(&m))?;
+            Ok((m, found))
+        })
+        .collect::<Result<_, String>>()?;
+    let everywhere = |f: &Finding| each.iter().all(|(_, found)| found.contains(f));
+    let mut out: Vec<Finding> = each[0]
+        .1
+        .iter()
+        .filter(|f| everywhere(f))
+        .cloned()
+        .collect();
+    for (m, found) in &each {
+        out.extend(found.iter().filter(|f| !everywhere(f)).map(|f| Finding {
+            text: format!("Mode {m}: {}", f.text),
+            ..f.clone()
+        }));
+    }
+    out.sort_by_key(|f| f.level != Level::Problem);
+    Ok(out)
+}
+
+fn check_mode(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
     let d = detect::detect_in_mode(dir, mode)?;
     let mut out: Vec<Finding> = vec![];
     let mut add = |rule: &'static str, level: Level, text: String| {
@@ -154,12 +188,17 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
     for n in &notes {
         let ignored = n.contains("ignored");
         add(
-            "project-file",
+            // The error names a step that stands under "tasks".
+            if n.contains("under \"tasks\"") {
+                "steps"
+            } else {
+                "project-file"
+            },
             if ignored { Problem } else { Warning },
             n.clone(),
         );
     }
-    if file.is_none() && notes.is_empty() {
+    if !dir.join(PROJECT_FILE).is_file() {
         add(
             "project-file",
             Problem,
@@ -186,10 +225,19 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
 
     // The rest of the notes are about commands: a program that is not found, a missing mode.
     for w in d.warnings.iter().filter(|w| !notes.contains(w)) {
-        if w.starts_with("Dependencies are not installed") {
+        if ["Dependencies are not installed", "No virtual environment"]
+            .iter()
+            .any(|s| w.starts_with(s))
+        {
             continue; // about this computer, not about the project
         }
-        add("run", Warning, w.clone());
+        // A mode the file does not have: nothing of it can be checked.
+        let level = if w.contains("names no mode") {
+            Problem
+        } else {
+            Warning
+        };
+        add("run", level, w.clone());
     }
     let run = d.suggestions.first().map(|s| s.command.clone());
     if !d.modes.is_empty() && d.mode.is_none() {
@@ -203,11 +251,14 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
     }
     let pkg = detect::package_json(dir);
     if let Some(pkg) = &pkg {
-        let commands = run.iter().map(|c| ("run".to_string(), c.as_str())).chain(
-            d.tasks
-                .iter()
-                .map(|t| (format!("The task {}", t.name), t.command.as_str())),
-        );
+        let commands = run
+            .iter()
+            .map(|c| ("\"run\"".to_string(), c.as_str()))
+            .chain(
+                d.tasks
+                    .iter()
+                    .map(|t| (format!("\"{}\"", t.name), t.command.as_str())),
+            );
         for (what, c) in commands {
             if let Some(s) = script_named(c).filter(|s| pkg["scripts"].get(s).is_none()) {
                 add(
@@ -221,7 +272,11 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
 
     let tasks = task_specs(&d);
     let own_update = d.update_task.is_some();
-    let install = update::install_task(&tasks);
+    // Without a file, what Keeprun would guess.
+    let install = match &file {
+        Some(_) => tasks.iter().find(|t| t.name == "install"),
+        None => update::install_task(&tasks),
+    };
     let has_packages = pkg.as_ref().is_some_and(|p| {
         ["dependencies", "devDependencies"]
             .iter()
@@ -236,13 +291,16 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
                 .into(),
         );
     }
-    let lists_packages = has_packages || dir.join("requirements.txt").is_file();
+    let lists_packages = has_packages
+        || ["requirements.txt", "uv.lock"]
+            .iter()
+            .any(|f| dir.join(f).is_file());
     if lists_packages && install.is_none() && !own_update {
         add(
             "install",
             Problem,
-            "No task installs the packages, so an update that changes them breaks the app. Add \
-             an \"install\" task, such as \"npm ci\"."
+            "Nothing installs the packages, so an update that changes them breaks the app. Add \
+             \"install\", such as \"npm ci\" or \"pip install -r requirements.txt\"."
                 .into(),
         );
     }
@@ -254,8 +312,8 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
             "install",
             Warning,
             format!(
-                "The task {} runs \"npm install\", which may rewrite package-lock.json, and Git \
-                 then refuses the next pull. Use \"npm ci\".",
+                "\"{}\" runs \"npm install\", which may rewrite package-lock.json, and Git then \
+                 refuses the next pull. Use \"npm ci\".",
                 t.name
             ),
         );
@@ -274,25 +332,43 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
     let has_build_script = pkg
         .as_ref()
         .is_some_and(|p| p["scripts"].get("build").is_some());
-    if has_build_script && !dev && !own_update && build::task(&tasks).is_none() {
+    let builds = tasks.iter().any(|t| t.name == "build") || build::task(&tasks).is_some();
+    if has_build_script && !dev && !own_update && !builds {
         add(
             "build",
             Warning,
-            "package.json has a build script, and no task runs it: an update restarts the app \
-             without building. Add a \"build\" task, unless the start command builds by itself."
+            "package.json has a build script, and nothing runs it: an update restarts the app \
+             without building. Add \"build\"."
+                .into(),
+        );
+    }
+    if run.as_deref().is_some_and(|c| builds_first(dir, c)) {
+        add(
+            "build",
+            Warning,
+            "\"run\" builds before it starts the app, so every restart takes as long as a build, \
+             also after a crash. Move that part to \"build\"."
                 .into(),
         );
     }
 
-    if !own_update {
-        if let Some(t) = tasks.iter().find(|t| t.name.eq_ignore_ascii_case("update")) {
+    if file.is_some() && !own_update && !tasks.iter().any(|t| t.name == "migrate") {
+        let found: Vec<TaskSpec> = d
+            .found_tasks
+            .iter()
+            .map(|t| TaskSpec {
+                name: t.name.clone(),
+                command: t.label.clone(),
+            })
+            .collect();
+        if let Some(t) = migrate::task(&found) {
             add(
-                "update",
-                Problem,
+                "steps",
+                Warning,
                 format!(
-                    "The task {} is not part of an update: Keeprun pulls and restarts without \
-                     running it. Move the command to the \"update\" field.",
-                    t.name
+                    "The project has \"{}\", which applies migrations, and an update does not run \
+                     it. Add \"migrate\", unless the app migrates when it starts.",
+                    t.command
                 ),
             );
         }
@@ -350,11 +426,33 @@ pub fn check(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
     Ok(out)
 }
 
-/// A command as it belongs in keeprun.json: with no path of this computer in it.
+/// Whether a start command builds first: `npm run build && npm start`, itself or in the script
+/// it names. `node build/index.js` runs a build.
+fn builds_first(dir: &Path, command: &str) -> bool {
+    let body = build::npm_script_named(dir, command).map(|(_, body)| body);
+    [Some(command.to_string()), body]
+        .into_iter()
+        .flatten()
+        .any(|c| {
+            let parts: Vec<&str> = c.split("&&").collect();
+            parts[..parts.len() - 1]
+                .iter()
+                .any(|p| p.split_whitespace().any(|w| w == "build" || w == "publish"))
+        })
+}
+
+/// A command as it belongs in keeprun.json: with no path of this computer in it, and `python`
+/// and `pip` for those of the virtual environment, which Keeprun finds again.
 fn portable(dir: &Path, command: &str) -> String {
+    let command = match command.strip_prefix("(if not exist ") {
+        Some(rest) => rest.split_once(") && ").map_or(command, |(_, c)| c),
+        None => command,
+    };
     let (program, rest) = split(command);
     let p = Path::new(program);
+    let scripts = p.parent().is_some_and(|d| d.ends_with("Scripts"));
     let program = match p.strip_prefix(dir) {
+        Ok(_) if scripts && p.ends_with("python.exe") => "python".to_string(),
         Ok(rel) => rel.display().to_string(),
         Err(_) if p.is_absolute() => p
             .file_stem()
@@ -362,6 +460,9 @@ fn portable(dir: &Path, command: &str) -> String {
             .unwrap_or_else(|| program.to_string()),
         Err(_) => program.to_string(),
     };
+    if let ("python", Some(args)) = (program.as_str(), rest.strip_prefix(" -m pip ")) {
+        return format!("pip {args}").trim().to_string();
+    }
     let program = if program.contains(' ') {
         format!("\"{program}\"")
     } else {
@@ -372,26 +473,24 @@ fn portable(dir: &Path, command: &str) -> String {
 }
 
 /// The text of a keeprun.json for the project in `dir`, from what Keeprun detects: the start
-/// command, the install, build and migrate tasks, and the port. Nothing is written.
+/// command, install, build and migrate, and the port. Nothing is written.
 pub fn init(dir: &Path) -> Result<String, String> {
-    let (file, notes) = detect::read_project_file(dir);
     if dir.join(PROJECT_FILE).is_file() {
         return Err(format!(
             "{PROJECT_FILE} exists already. Check it with: keeprun check"
         ));
     }
-    if file.is_some() || !notes.is_empty() {
-        return Err(
-            "package.json has a \"keeprun\" key already. Check it with: keeprun check".into(),
-        );
-    }
     let d = detect::detect(dir)?;
+    if let Some(note) = d.warnings.iter().find(|w| w.contains("\"keeprun\" key")) {
+        return Err(note.clone());
+    }
     let run = d.suggestions.first().ok_or(
         "Nothing that starts the app was found. Write keeprun.json yourself, with the start \
          command in \"run\".",
     )?;
     let specs = task_specs(&d);
     let dev = build::dev_server(dir, &run.command);
+    let mut run = portable(dir, &run.command);
     let mut tasks: Vec<(&str, String)> = vec![];
     if let Some(t) = update::install_task(&specs) {
         let c = portable(dir, &t.command);
@@ -409,55 +508,97 @@ pub fn init(dir: &Path) -> Result<String, String> {
     if let Some(t) = migrate::task(&specs) {
         tasks.push(("migrate", portable(dir, &t.command)));
     }
-    let text = |s: &str| serde_json::Value::from(s).to_string();
-    let mut fields = vec![format!("  \"run\": {}", text(&portable(dir, &run.command)))];
-    if !tasks.is_empty() {
-        let rows: Vec<String> = tasks
-            .iter()
-            .map(|(n, c)| format!("    {}: {}", text(n), text(c)))
-            .collect();
-        fields.push(format!("  \"tasks\": {{\n{}\n  }}", rows.join(",\n")));
+    // `dotnet run` builds on every start. The build step publishes the program: run that.
+    if d.kind == detect::Kind::Dotnet && run.starts_with("dotnet run ") {
+        let exe = format!(r"publish\{}.exe", d.name);
+        run = if exe.contains(' ') {
+            format!("\"{exe}\"")
+        } else {
+            exe
+        };
     }
+    let text = |s: &str| serde_json::Value::from(s).to_string();
+    let mut fields = vec![format!("  \"run\": {}", text(&run))];
+    fields.extend(tasks.iter().map(|(n, c)| format!("  \"{n}\": {}", text(c))));
     if let Some(p) = d.port {
         fields.push(format!("  \"port\": {p}"));
     }
     Ok(format!("{{\n{}\n}}\n", fields.join(",\n")))
 }
 
-/// What keeprun.json says otherwise than the settings of the app added from it: "the start
-/// command", "the task build". Keeprun reads the file when an app is added, so a change that
-/// came later has no effect until it is applied. Tasks the user added are fine, and so is the
-/// port, which the environment may set. Empty when all agree or there is no file.
-pub fn drift(dir: &Path, spec: &AppSpec) -> Vec<String> {
-    let Some((file, _)) = detect::read_project_file(dir).0 else {
-        return vec![];
+/// Where an app and the keeprun.json in its folder stand apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Drift {
+    /// The app does not take its settings from the file.
+    NotUsed,
+    /// The file changed since the app last took its settings: "the start command", "build".
+    /// The next update applies it.
+    Changed(Vec<String>),
+    /// An update cannot use the file: it is not valid, or lacks the app's mode.
+    Unusable(String),
+}
+
+/// The app's mode is not in the file any more, or the file now has modes and none is chosen.
+fn mode_lost(modes: &[String], now: &Applied, old: &Applied, id: &str) -> Option<String> {
+    if modes.is_empty() || now.mode.is_some() {
+        return None;
+    }
+    let what = match &old.mode {
+        Some(m) => format!("has no mode \"{m}\" any more"),
+        None if old.commands.contains_key("run") => "names commands per mode now".to_string(),
+        // Added with a command of its own, and no mode, on purpose.
+        None => return None,
     };
-    let same = |cmds: &detect::Commands, have: &str| cmds.all().any(|c| plain(c) == plain(have));
-    let mut out = vec![];
-    if file.run.as_ref().is_some_and(|r| !same(r, &spec.command)) {
-        out.push("the start command".to_string());
+    Some(format!(
+        "{PROJECT_FILE} {what}. Its modes: {}. Choose one: keeprun set {id} --from-file --mode {}",
+        modes.join(", "),
+        modes[0]
+    ))
+}
+
+/// Names of the commands that differ between what the app took and what the file says now.
+fn changes(old: &Applied, now: &Applied) -> Vec<String> {
+    let mut names: Vec<&String> = old
+        .commands
+        .keys()
+        .chain(now.commands.keys())
+        .filter(|n| {
+            old.commands.get(*n) != now.commands.get(*n)
+                || (*n == "update" && old.update_restarts != now.update_restarts)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names.into_iter().cloned().collect()
+}
+
+/// Whether the keeprun.json in `dir` says something else than what the app took from it. Reads
+/// one file: the agent asks every few seconds.
+pub fn drift(dir: &Path, spec: &AppSpec) -> Option<Drift> {
+    let (file, notes) = detect::read_project_file(dir);
+    let Some(file) = file else {
+        let note = notes.into_iter().find(|n| n.contains("ignored"))?;
+        return Some(Drift::Unusable(note));
+    };
+    let Some(old) = &spec.project else {
+        let empty = file.run.is_none() && file.applied(None).commands.is_empty();
+        return (!empty).then_some(Drift::NotUsed);
+    };
+    let now = file.applied(old.mode.as_deref());
+    if let Some(e) = mode_lost(&file.modes(), &now, old, &spec.id) {
+        return Some(Drift::Unusable(e));
     }
-    for (name, cmds) in file.tasks.iter().flatten() {
-        let have = spec.tasks.iter().find(|t| t.name == name.trim());
-        let differs = match have {
-            Some(t) => !same(cmds, &t.command),
-            // A task for some modes only may be left out on purpose.
-            None => matches!(cmds, detect::Commands::One(c) if !c.trim().is_empty()),
-        };
-        if differs {
-            out.push(format!("the task {}", name.trim()));
-        }
-    }
-    if let Some(u) = &file.update {
-        let ok = update::update_task(spec).is_some_and(|t| {
-            same(&u.command, &t.command)
-                && spec.update_self_restart == (u.restart == detect::UpdateRestart::Itself)
-        });
-        if !ok {
-            out.push("the update command".into());
-        }
-    }
-    out
+    let names: Vec<String> = changes(old, &now)
+        .into_iter()
+        .map(|n| {
+            if n == "run" {
+                "the start command".into()
+            } else {
+                n
+            }
+        })
+        .collect();
+    (!names.is_empty()).then_some(Drift::Changed(names))
 }
 
 /// The mode of keeprun.json the app was added in: the one whose start command it runs. None
@@ -471,38 +612,106 @@ pub fn mode_of(dir: &Path, spec: &AppSpec) -> Option<String> {
     })
 }
 
-/// The settings that bring an app in line with its keeprun.json. Tasks the file does not name
-/// stay. `d` is what was detected in the app's folder.
-pub fn apply(d: &Detection, spec: &AppSpec) -> Result<UpdateApp, String> {
-    if d.source.is_none() {
+/// The settings the app takes from its keeprun.json after a pull: only what changed in the file
+/// since the last time, so a command changed in Keeprun stays until the file has a new one.
+/// None when nothing changed, or the app does not follow the file. An error when the file
+/// cannot be used: the update stops before it does anything on a guess.
+pub fn sync(dir: &Path, spec: &AppSpec) -> Result<Option<UpdateApp>, String> {
+    let Some(old) = &spec.project else {
+        return Ok(None);
+    };
+    let (file, notes) = detect::read_project_file(dir);
+    let Some(file) = file else {
+        return match notes.into_iter().find(|n| n.contains("ignored")) {
+            Some(n) => Err(format!("{n} Fix it, push, and update again.")),
+            // Deleted: the app keeps its settings, and they are the user's from now on.
+            None => Ok(Some(UpdateApp {
+                project: Some(Applied::default()),
+                ..Default::default()
+            })),
+        };
+    };
+    let now = file.applied(old.mode.as_deref());
+    if let Some(e) = mode_lost(&file.modes(), &now, old, &spec.id) {
+        return Err(e);
+    }
+    if now == *old {
+        return Ok(None);
+    }
+    let d = detect::detect_in_mode(dir, old.mode.as_deref())?;
+    Ok(Some(settings(dir, &d, spec, &changes(old, &now))))
+}
+
+/// The settings that bring an app in line with everything its keeprun.json says, for
+/// `keeprun set --from-file`. Tasks the user added stay. `d` is what was detected in `dir`.
+pub fn apply(dir: &Path, d: &Detection, spec: &AppSpec) -> Result<UpdateApp, String> {
+    let Some(now) = &d.project else {
         return Err(d
             .warnings
             .iter()
             .find(|w| w.contains("ignored"))
             .cloned()
             .unwrap_or_else(|| format!("The app's folder has no {PROJECT_FILE}.")));
-    }
-    let own = task_specs(d);
-    // Without tasks in the file, the detected ones are only what Keeprun guesses.
-    let from_file = |t: &TaskSpec| {
-        d.tasks.iter().any(|x| {
-            x.name == t.name && x.detail.as_deref().is_some_and(|s| s.starts_with("From "))
-        })
+    };
+    let old = spec.project.clone().unwrap_or_default();
+    let mut names: Vec<String> = old
+        .commands
+        .keys()
+        .chain(now.commands.keys())
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(settings(dir, d, spec, &names))
+}
+
+/// The settings that take over the commands `names` from the file: new and changed ones are
+/// saved, and those the file no longer has go, unless the user changed them or runs them
+/// before every start.
+fn settings(dir: &Path, d: &Detection, spec: &AppSpec, names: &[String]) -> UpdateApp {
+    let old = spec.project.clone().unwrap_or_default();
+    let installed = old.commands.contains_key("install");
+    let mut u = UpdateApp {
+        project: Some(d.project.clone().unwrap_or_default()),
+        ..Default::default()
     };
     let mut tasks = spec.tasks.clone();
-    for t in own.into_iter().filter(from_file) {
-        match tasks.iter_mut().find(|x| x.name == t.name) {
-            Some(x) => *x = t,
-            None => tasks.push(t),
+    for name in names {
+        if name == "run" {
+            u.command = (d.own_commands > 0).then(|| d.suggestions[0].command.clone());
+            continue;
+        }
+        if let Some(t) = d.tasks.iter().find(|t| &t.name == name) {
+            match tasks.iter_mut().find(|x| &x.name == name) {
+                Some(x) => x.command.clone_from(&t.command),
+                None => tasks.push(TaskSpec {
+                    name: name.clone(),
+                    command: t.command.clone(),
+                }),
+            }
+            if name == "update" {
+                u.update_task = Some(name.clone());
+                u.update_self_restart = Some(d.update_self_restart);
+            }
+            continue;
+        }
+        let Some(was) = old.commands.get(name) else {
+            continue;
+        };
+        let was = detect::resolve(dir, was, installed);
+        let before = tasks.len();
+        if spec.before_start.as_ref() != Some(name) {
+            tasks.retain(|t| &t.name != name || plain(&t.command) != plain(&was));
+        }
+        if tasks.len() < before && spec.update_task.as_ref() == Some(name) {
+            u.update_task = Some(String::new());
+            u.update_self_restart = Some(false);
         }
     }
-    Ok(UpdateApp {
-        command: (d.own_commands > 0).then(|| d.suggestions[0].command.clone()),
-        tasks: Some(tasks),
-        update_task: d.update_task.clone(),
-        update_self_restart: d.update_task.as_ref().map(|_| d.update_self_restart),
-        ..Default::default()
-    })
+    if tasks != spec.tasks {
+        u.tasks = Some(tasks);
+    }
+    u
 }
 
 /// docs/playbook.md.
@@ -533,7 +742,7 @@ On the server:
 
 ```powershell
 keeprun add https://github.com/acme/hr-portal.git    # clone and add
-keeprun update hr-portal                             # install and build the first time
+keeprun update hr-portal                             # installs and builds, also the first time
 keeprun start hr-portal
 ```
 
@@ -547,13 +756,30 @@ Later versions: `keeprun update hr-portal`, or let the app
 ```json
 {
   "run": "npm run start",
-  "tasks": { "install": "npm ci", "build": "npm run build" },
+  "install": "npm ci",
+  "build": "npm run build",
+  "migrate": "npm run db:migrate",
   "port": 3000
 }
 ```
 
-An update pulls, runs `install` when the packages changed, `build`, and `migrate` when a migration
-changed, then restarts. A project that does this itself names one command instead:
+The same names for every language: no `.bat` files, and nothing to look up in each project. Leave
+out what the app does not need.
+
+| | Node | Python | .NET |
+|---|---|---|---|
+| `run` | `npm run start` | `python -m uvicorn main:app --port %PORT%` | `publish\Api.exe` |
+| `install` | `npm ci` | `pip install -r requirements.txt` | |
+| `build` | `npm run build` | | `dotnet publish -c Release -o publish` |
+| `migrate` | `npm run db:migrate` | `alembic upgrade head` | `dotnet ef database update` |
+
+In a Python project, `python`, `pip` and the programs of its packages are those of its virtual
+environment. `install` makes `.venv` when there is none.
+
+`run` starts the app, on every start, restart and reboot. The others run in an update: it pulls,
+runs `install` when the packages changed, `build` always, and `migrate` when a migration changed,
+then restarts the app. Any other command goes under `tasks` and runs only when you ask for it. A
+project that updates itself names one command instead of the three:
 
 ```json
 { "run": "start.cmd", "update": { "command": "start.cmd update --no-pull", "restart": "self" } }
@@ -567,8 +793,7 @@ Every field is described under [Project settings file](cli.md#project-settings-f
 when there is a problem, so a Git hook or a build server can run it. `--json` is for scripts.
 
 `keeprun check --fresh` proves it. Your own folder has packages, builds and files that a server
-does not have. This clones the last commit into a temporary folder, runs the install and build
-tasks, starts the app on a free port and waits until it listens. Then it stops the app and removes
+does not have. This clones the last commit into a temporary folder, runs `install` and `build`, starts the app on a free port and waits until it listens. Then it stops the app and removes
 the folder. It uses no variables from your `.env`, so it never touches your real data. An app that
 cannot start without some gets them with `--env-file <file>`: use one with test values.
 
@@ -601,8 +826,9 @@ const PLAYBOOK_END: &str = r#"## 4. On the server
   migrates. An update that fails keeps the running version, but nothing undoes a migration.
 - **`.env`.** Copy `.env.example`, and fill it in on the server.
 
-When `keeprun.json` changes later, Keeprun says so on the app. Use the new settings with
-`keeprun set <app> --from-file`.
+When `keeprun.json` changes later, the next update uses what changed in it. A command you changed
+in Keeprun stays, until the file changes that same command. For an app that was added before the
+project had a `keeprun.json`, run `keeprun set <app> --from-file` once.
 "#;
 
 #[cfg(test)]
@@ -647,7 +873,7 @@ mod tests {
                 ("package-lock.json", "{}"),
                 (
                     "keeprun.json",
-                    r#"{"run":"npm run start","tasks":{"install":"npm ci","build":"npm run build"},"port":3000}"#,
+                    r#"{"run":"npm run start","install":"npm ci","build":"npm run build","port":3000}"#,
                 ),
             ],
         );
@@ -656,7 +882,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_named_update_is_a_problem() {
+    fn a_step_under_tasks_is_a_problem() {
         let dir = folder(
             "update",
             &[
@@ -669,7 +895,15 @@ mod tests {
                 ),
             ],
         );
-        assert_eq!(rules(&dir, Level::Problem), ["install", "update"]);
+        assert!(rules(&dir, Level::Problem).contains(&"steps"));
+        let text = check(&dir, None).unwrap()[0].text.clone();
+        assert!(text.contains("Move it out, next to \"run\""), "{text}");
+        std::fs::write(
+            dir.join("keeprun.json"),
+            r#"{"run":"start.cmd","tasks":{"go":"start.cmd update"},"port":3000}"#,
+        )
+        .unwrap();
+        assert_eq!(rules(&dir, Level::Problem), ["install"]);
         assert!(rules(&dir, Level::Warning).contains(&"build"));
         // Named in the field, it covers installing and building too.
         std::fs::write(
@@ -691,7 +925,7 @@ mod tests {
         assert!(rules(&dir, Level::Problem).contains(&"project-file"));
         std::fs::write(
             dir.join("keeprun.json"),
-            r#"{"run":"npm run serve","tasks":{"install":"npm install"},"port":1}"#,
+            r#"{"run":"npm run serve","install":"npm install","port":1}"#,
         )
         .unwrap();
         std::fs::write(dir.join("package-lock.json"), "{}").unwrap();
@@ -709,7 +943,7 @@ mod tests {
         let text = init(&dir).unwrap();
         assert_eq!(
             text,
-            "{\n  \"run\": \"npm run start\",\n  \"tasks\": {\n    \"install\": \"npm ci\",\n    \"build\": \"npm run build\"\n  }\n}\n"
+            "{\n  \"run\": \"npm run start\",\n  \"install\": \"npm ci\",\n  \"build\": \"npm run build\"\n}\n"
         );
         std::fs::write(dir.join("keeprun.json"), text).unwrap();
         assert_eq!(rules(&dir, Level::Problem), Vec::<&str>::new());
@@ -727,7 +961,11 @@ mod tests {
             ),
             (
                 r#""C:\my apps\x\.venv\Scripts\python.exe" -m uvicorn main:app --port %PORT%"#,
-                r".venv\Scripts\python.exe -m uvicorn main:app --port %PORT%",
+                "python -m uvicorn main:app --port %PORT%",
+            ),
+            (
+                r#"(if not exist .venv\Scripts\python.exe C:\Python\python.exe -m venv .venv) && "C:\my apps\x\.venv\Scripts\python.exe" -m pip install -r requirements.txt"#,
+                "pip install -r requirements.txt",
             ),
             ("start.cmd", "start.cmd"),
         ] {
@@ -735,45 +973,169 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sees_when_the_file_says_something_else() {
-        let dir = folder(
-            "drift",
-            &[
-                ("start.cmd", ""),
-                (
-                    "keeprun.json",
-                    r#"{"run":"npm run start","tasks":{"build":"npm run build"}}"#,
-                ),
-            ],
-        );
-        let full = r#""C:\Program Files\nodejs\npm.cmd" run start"#;
-        let build = r#""C:\Program Files\nodejs\npm.cmd" run build"#;
-        // The same commands, with the path Keeprun saved, and a task of the user's own.
-        assert!(drift(&dir, &spec(full, &[("build", build), ("mine", "x")])).is_empty());
-        assert_eq!(
-            drift(&dir, &spec("node x.js", &[])),
-            ["the start command", "the task build"]
-        );
+    /// The app after `u` was saved, as the agent does.
+    fn saved(s: &AppSpec, u: UpdateApp) -> AppSpec {
+        let mut s = s.clone();
+        s.command = u.command.unwrap_or(s.command);
+        s.tasks = u.tasks.unwrap_or(s.tasks);
+        if let Some(t) = u.update_task {
+            s.update_task = (!t.is_empty()).then_some(t);
+        }
+        s.update_self_restart = u.update_self_restart.unwrap_or(s.update_self_restart);
+        if let Some(p) = u.project {
+            s.project = (p != Applied::default()).then_some(p);
+        }
+        s
+    }
 
-        std::fs::write(
-            dir.join("keeprun.json"),
-            r#"{"run":{"demo":"npm run dev","production":"start.cmd"},"update":{"command":"start.cmd update","restart":"self"}}"#,
-        )
-        .unwrap();
-        let mut s = spec("start.cmd", &[("mine", "x")]);
-        assert_eq!(drift(&dir, &s), ["the update command"]);
-        // Applying the file settles it and keeps the user's own task.
+    fn task<'a>(s: &'a AppSpec, name: &str) -> Option<&'a str> {
+        s.tasks
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.command.as_str())
+    }
+
+    #[test]
+    fn an_update_follows_the_file_and_keeps_what_the_user_changed() {
+        let dir = folder("sync", &[("start.cmd", ""), ("a.cmd", ""), ("b.cmd", "")]);
+        let write = |text: &str| std::fs::write(dir.join("keeprun.json"), text).unwrap();
+        write(
+            r#"{"run":"start.cmd","install":"a.cmd i","build":"a.cmd b","tasks":{"seed":"a.cmd s","old":"a.cmd o"}}"#,
+        );
+        // Added before keeprun.json was there: nothing follows it until the user says so.
+        let s = spec("node x.js", &[("mine", "x")]);
+        assert_eq!(sync(&dir, &s), Ok(None));
+        assert_eq!(drift(&dir, &s), Some(Drift::NotUsed));
+        let d = detect::detect(&dir).unwrap();
+        let mut s = saved(&s, apply(&dir, &d, &s).unwrap());
+        assert_eq!(
+            (s.command.as_str(), task(&s, "seed")),
+            ("start.cmd", Some("a.cmd s"))
+        );
+        assert_eq!(task(&s, "mine"), Some("x"));
+        assert_eq!(drift(&dir, &s), None);
+        assert_eq!(sync(&dir, &s), Ok(None));
+
+        // The user changes the start command. A pull changes the build and drops two tasks, one
+        // of which the user changed.
+        s.command = "start.cmd --mine".into();
+        s.tasks
+            .iter_mut()
+            .find(|t| t.name == "old")
+            .unwrap()
+            .command = "b.cmd".into();
+        write(r#"{"run":"start.cmd","install":"a.cmd i","build":"b.cmd","tasks":{}}"#);
+        assert_eq!(
+            drift(&dir, &s),
+            Some(Drift::Changed(vec![
+                "build".into(),
+                "old".into(),
+                "seed".into()
+            ]))
+        );
+        let u = sync(&dir, &s).unwrap().unwrap();
+        assert_eq!(u.command, None);
+        let s = saved(&s, u);
+        assert_eq!(task(&s, "build"), Some("b.cmd"));
+        assert_eq!((task(&s, "seed"), task(&s, "old")), (None, Some("b.cmd")));
+        assert_eq!(drift(&dir, &s), None);
+        // Taking everything from the file undoes the user's own start command.
+        let d = detect::detect(&dir).unwrap();
+        assert_eq!(saved(&s, apply(&dir, &d, &s).unwrap()).command, "start.cmd");
+
+        // An update command comes and goes.
+        write(r#"{"run":"start.cmd","update":{"command":"start.cmd up","restart":"self"}}"#);
+        let s = saved(&s, sync(&dir, &s).unwrap().unwrap());
+        assert_eq!(
+            (s.update_task.as_deref(), s.update_self_restart),
+            (Some("update"), true)
+        );
+        assert_eq!(task(&s, "install"), None);
+        write(r#"{"run":"start.cmd"}"#);
+        let s = saved(&s, sync(&dir, &s).unwrap().unwrap());
+        assert_eq!((s.update_task.as_deref(), task(&s, "update")), (None, None));
+
+        // A mistake in the file stops the update. Without the file, the settings stay.
+        write(r#"{"run":"start.cmd","buidl":"x"}"#);
+        assert!(sync(&dir, &s).unwrap_err().contains("buidl"));
+        assert!(matches!(drift(&dir, &s), Some(Drift::Unusable(_))));
+        std::fs::remove_file(dir.join("keeprun.json")).unwrap();
+        let s = saved(&s, sync(&dir, &s).unwrap().unwrap());
+        assert_eq!(
+            (s.command.as_str(), &s.project),
+            ("start.cmd --mine", &None)
+        );
+        assert_eq!(drift(&dir, &s), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_app_stays_in_its_mode() {
+        let dir = folder("sync-mode", &[("start.cmd", "")]);
+        let write = |text: &str| std::fs::write(dir.join("keeprun.json"), text).unwrap();
+        write(r#"{"run":{"demo":"start.cmd dev","production":"start.cmd"}}"#);
+        let s = spec("start.cmd", &[]);
         assert_eq!(mode_of(&dir, &s).as_deref(), Some("production"));
         let d = detect::detect_in_mode(&dir, Some("production")).unwrap();
-        let u = apply(&d, &s).unwrap();
-        s.command = u.command.unwrap();
-        s.tasks = u.tasks.unwrap();
-        s.update_task = u.update_task;
-        s.update_self_restart = u.update_self_restart.unwrap();
-        assert!(drift(&dir, &s).is_empty());
-        assert!(s.tasks.iter().any(|t| t.name == "mine"));
-        assert_eq!(detect::detect(&dir).unwrap().kind, detect::Kind::Custom);
+        let s = saved(&s, apply(&dir, &d, &s).unwrap());
+        // Another mode's command is nothing to this app.
+        write(r#"{"run":{"demo":"start.cmd x","production":"start.cmd"}}"#);
+        assert_eq!((sync(&dir, &s), drift(&dir, &s)), (Ok(None), None));
+        write(r#"{"run":{"demo":"start.cmd","live":"start.cmd"}}"#);
+        assert!(sync(&dir, &s).unwrap_err().contains("--mode demo"));
+        // With no mode given, every mode is checked.
+        write(r#"{"run":{"demo":"npm run nope","live":"start.cmd"},"port":3000}"#);
+        std::fs::write(dir.join("package.json"), PKG).unwrap();
+        let found = check(&dir, None).unwrap();
+        assert!(found
+            .iter()
+            .any(|f| f.text.starts_with("Mode demo: \"run\" uses the script")));
+        assert!(!found
+            .iter()
+            .any(|f| f.text.starts_with("Mode live: \"run\" uses")));
+        assert!(rules(&dir, Level::Problem).contains(&"install"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_command_that_builds_is_named() {
+        let pkg =
+            r#"{"scripts":{"start":"next build && next start","serve":"node build/index.js"}}"#;
+        let dir = folder("builds-first", &[("package.json", pkg)]);
+        assert!(builds_first(&dir, "npm run start"));
+        assert!(!builds_first(&dir, "npm run serve"));
+        assert!(!builds_first(&dir, "node build"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_writes_short_commands_for_python_and_dotnet() {
+        let dir = folder(
+            "init-py",
+            &[("requirements.txt", "fastapi\nuvicorn\n"), ("main.py", "")],
+        );
+        let text = init(&dir).unwrap();
+        assert_eq!(
+            text,
+            "{\n  \"run\": \"python -m uvicorn main:app --host 127.0.0.1 --port %PORT%\",\n  \"install\": \"pip install -r requirements.txt\",\n  \"port\": 8000\n}\n"
+        );
+        // Read back, it is what was detected.
+        let before = detect::detect(&dir).unwrap();
+        std::fs::write(dir.join("keeprun.json"), text).unwrap();
+        let after = detect::detect(&dir).unwrap();
+        assert_eq!(after.suggestions[0].command, before.suggestions[0].command);
+        assert_eq!(after.tasks[0].command, before.tasks[0].command);
+        assert!(
+            !after.warnings.iter().any(|w| w.contains("not found")),
+            "{:?}",
+            after.warnings
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let dir = folder("init-net", &[("Api.csproj", "<Project/>")]);
+        let text = init(&dir).unwrap();
+        assert!(text.contains(r#""run": "publish\\Api.exe""#), "{text}");
+        assert!(text.contains(r#""build": "dotnet publish Api.csproj -c Release -o publish""#));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

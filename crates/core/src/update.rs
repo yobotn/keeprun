@@ -12,7 +12,8 @@
 //!
 //! Most apps keep running during the build and restart once it is done. An app whose build
 //! writes over the files it serves (Next.js, for one) is stopped before the build instead,
-//! with `stop_to_build`, and started again afterwards, also when a step failed.
+//! with `stop_to_build`, and started again afterwards, also when a step failed. So is every
+//! .NET, Rust and Go app: Windows does not let a build replace a program that runs.
 //!
 //! A development server builds as it runs: its update never runs the build task.
 //!
@@ -22,8 +23,8 @@
 //!
 //! This module only plans. The agent runs the steps.
 
-use crate::model::{AppSpec, TaskSpec};
-use crate::{build, migrate};
+use crate::model::{AppSpec, TaskSpec, UpdateApp};
+use crate::{build, check, git, migrate};
 use serde::{Deserialize, Serialize};
 
 /// One step after the pull.
@@ -136,6 +137,10 @@ pub struct Request {
     /// Run the migrate task when migrations changed.
     #[serde(default = "yes")]
     pub migrate: bool,
+    /// What the pulled keeprun.json says otherwise than the one the app took its settings from.
+    /// The agent saves it before it plans the steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<UpdateApp>,
 }
 
 fn yes() -> bool {
@@ -150,7 +155,30 @@ impl Default for Request {
             migrations: false,
             restart: true,
             migrate: true,
+            settings: None,
         }
+    }
+}
+
+impl Request {
+    /// What to ask the agent after `pulled` arrived in the app's folder. An error is about the
+    /// project's keeprun.json, and nothing was changed: the app runs on, and the update is owed.
+    pub fn after_pull(spec: &AppSpec, pulled: &git::Pulled) -> Result<Self, String> {
+        let settings = check::sync(&spec.cwd, spec)?;
+        let install = |p: &Option<crate::model::Applied>| {
+            p.as_ref().and_then(|p| p.commands.get("install").cloned())
+        };
+        let installs_otherwise = settings
+            .as_ref()
+            .and_then(|s| install(&s.project))
+            .is_some_and(|new| Some(new) != install(&spec.project));
+        Ok(Self {
+            commits: pulled.commits,
+            dependencies: pulled.dependencies || installs_otherwise,
+            migrations: pulled.migrations,
+            settings,
+            ..Default::default()
+        })
     }
 }
 
@@ -223,6 +251,41 @@ pub fn install_task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
         })
 }
 
+/// The saved task named `step`: an app that follows its keeprun.json has its steps by name, and
+/// nothing is guessed.
+fn named<'a>(spec: &'a AppSpec, step: &str) -> Option<&'a TaskSpec> {
+    spec.tasks.iter().find(|t| t.name == step)
+}
+
+/// The task an update installs the packages with.
+pub fn install_step(spec: &AppSpec) -> Option<&TaskSpec> {
+    match spec.project {
+        Some(_) => named(spec, "install"),
+        None => install_task(&spec.tasks),
+    }
+}
+
+/// The task that applies pending migrations.
+pub fn migrate_step(spec: &AppSpec) -> Option<&TaskSpec> {
+    match spec.project {
+        Some(_) => named(spec, "migrate"),
+        None => migrate::task(&spec.tasks),
+    }
+}
+
+/// The tasks an update runs, by step, for the screens that say so.
+pub fn steps(spec: &AppSpec) -> std::collections::BTreeMap<String, String> {
+    [
+        ("install", install_step(spec)),
+        ("build", build_task(spec)),
+        ("migrate", migrate_step(spec)),
+        ("update", update_task(spec)),
+    ]
+    .into_iter()
+    .filter_map(|(step, t)| Some((step.to_string(), t?.name.clone())))
+    .collect()
+}
+
 /// The project's own update command, when the app has one.
 pub fn update_task(spec: &AppSpec) -> Option<&TaskSpec> {
     let name = spec.update_task.as_ref()?;
@@ -241,7 +304,10 @@ pub fn build_task(spec: &AppSpec) -> Option<&TaskSpec> {
     if build::dev_server(&spec.cwd, &spec.command) {
         return None;
     }
-    build::task(&spec.tasks)
+    match spec.project {
+        Some(_) => named(spec, "build"),
+        None => build::task(&spec.tasks),
+    }
 }
 
 /// The steps that bring an app to the checked-out code. `runs`: the app runs, or should.
@@ -249,7 +315,6 @@ pub fn build_task(spec: &AppSpec) -> Option<&TaskSpec> {
 /// fresh clone, so every step is owed.
 pub fn plan(spec: &AppSpec, runs: bool, first: bool, r: &Request) -> Plan {
     let mut plan = Plan::default();
-    let tasks = &spec.tasks;
     // The project's own command decides what the new code needs: nothing is guessed, and
     // nothing is missing.
     if let Some(t) = update_task(spec) {
@@ -266,14 +331,14 @@ pub fn plan(spec: &AppSpec, runs: bool, first: bool, r: &Request) -> Plan {
         return plan;
     }
     if first || r.dependencies || build::packages_missing(&spec.cwd) {
-        match install_task(tasks) {
+        match install_step(spec) {
             Some(t) => plan.steps.push(Step::Install(t.name.clone())),
             None if r.dependencies => plan.notes.push(Note::NoInstallTask),
             None => {}
         }
     }
     let build = build_task(spec);
-    let stop = build.is_some() && runs && spec.stop_to_build;
+    let stop = build.is_some() && runs && (spec.stop_to_build || build::locks_output(&spec.cwd));
     if stop {
         plan.steps.push(Step::Stop);
     }
@@ -281,7 +346,7 @@ pub fn plan(spec: &AppSpec, runs: bool, first: bool, r: &Request) -> Plan {
         plan.steps.push(Step::Build(t.name.clone()));
     }
     if (first || r.migrations) && r.migrate {
-        match migrate::task(tasks) {
+        match migrate_step(spec) {
             Some(t) => plan.steps.push(Step::Migrate(t.name.clone())),
             None if r.migrations => plan.notes.push(Note::NoMigrateTask),
             None => {}
@@ -300,7 +365,7 @@ pub fn plan(spec: &AppSpec, runs: bool, first: bool, r: &Request) -> Plan {
 pub fn fresh(spec: &AppSpec) -> bool {
     build::packages_missing(&spec.cwd)
         || (build_task(spec).is_some() && build::never_built(&spec.cwd))
-        || install_task(&spec.tasks).is_some_and(|t| build::venv_missing(&spec.cwd, &t.command))
+        || install_step(spec).is_some_and(|t| build::venv_missing(&spec.cwd, &t.command))
 }
 
 /// One line that says what happened: "New commits: 4. Installed, built, restarted."
@@ -496,5 +561,35 @@ mod tests {
         a.command = "npm run dev".into();
         let p = plan(&a, true, false, &changed(false, false));
         assert_eq!(p.steps, [Step::Restart]);
+    }
+
+    #[test]
+    fn an_app_with_a_keeprun_json_has_its_steps_by_name() {
+        let mut a = app(&[
+            ("setup", "npm ci"),
+            ("bundle", "npm run build"),
+            ("install", "x.cmd"),
+        ]);
+        assert_eq!(steps(&a)["build"], "bundle");
+        a.project = Some(crate::model::Applied::default());
+        let s = steps(&a);
+        assert_eq!(s.get("install").map(String::as_str), Some("install"));
+        assert_eq!((s.get("build"), s.get("migrate")), (None, None));
+    }
+
+    #[test]
+    fn a_program_windows_locks_stops_for_its_build() {
+        let dir = std::env::temp_dir().join(format!("keeprun-plan-net-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = app(&[("build", "dotnet publish -c Release -o publish")]);
+        a.cwd.clone_from(&dir);
+        let kinds = |a: &AppSpec| {
+            let p = plan(a, true, false, &Request::default());
+            p.steps.iter().map(Step::kind).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(&a), ["build", "restart"]);
+        std::fs::write(dir.join("Api.csproj"), "<Project/>").unwrap();
+        assert_eq!(kinds(&a), ["stop", "build", "start"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

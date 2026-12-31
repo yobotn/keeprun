@@ -1,6 +1,6 @@
 //! `keeprun check --fresh`: does the project work from what is in Git, on a computer that has
 //! nothing else? Clones the last commit into a temporary folder, runs the install and build
-//! tasks, starts the app on a free port and waits until it listens. Everything it started is
+//! steps, starts the app on a free port and waits until it listens. Everything it started is
 //! stopped and the folder removed at the end, also when a step fails.
 //!
 //! It runs without the agent, as the user who runs the check.
@@ -253,8 +253,22 @@ pub fn run(dir: &Path, o: &Options, mut report: impl FnMut(&Step)) -> Result<Vec
         })
         .collect();
     let mut env = o.env.clone();
-    let install = update::install_task(&tasks);
-    let build = build::task(&tasks).filter(|b| install.is_none_or(|i| i.name != b.name));
+    // With a keeprun.json, its steps by name. Without, what an update would pick.
+    let named = |step: &str| tasks.iter().find(|t| t.name == step);
+    let (install, build) = match d.project {
+        Some(_) => (named("install"), named("build")),
+        None => (update::install_task(&tasks), build::task(&tasks)),
+    };
+    let build = build.filter(|b| install.is_none_or(|i| i.name != b.name));
+    // As the agent does: the project's Python environment comes first.
+    if let Some(scripts) = detect::venv_scripts(&cwd) {
+        let own = env.keys().find(|k| k.eq_ignore_ascii_case("PATH")).cloned();
+        let path = own
+            .and_then(|k| env.remove(&k))
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default();
+        env.insert("PATH".into(), format!("{};{path}", scripts.display()));
+    }
     for t in install.into_iter().chain(build) {
         if !step(&t.name, &mut || run_task(&t.command, &cwd, &env, &log)) {
             return Ok(steps);
@@ -317,7 +331,7 @@ mod tests {
     fn checks_the_commit_and_not_the_folder() {
         let run_ps = r#"powershell -NoProfile -ExecutionPolicy Bypass -File serve.ps1"#;
         let file = format!(
-            r#"{{"run":"{run_ps}","tasks":{{"build":"if not exist missing.txt (echo made> built.txt) else (exit 3)"}}}}"#
+            r#"{{"run":"{run_ps}","build":"if not exist missing.txt (echo made> built.txt) else (exit 3)"}}"#
         );
         let Some(dir) = project("ok", &file, LISTEN) else {
             return;

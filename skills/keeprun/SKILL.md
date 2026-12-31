@@ -3,18 +3,18 @@ name: keeprun
 description: Keeprun runs the user's apps on this Windows computer (dev servers, APIs, workers) and keeps them running. Use it to start, restart, update or add an app, when an app crashed, fails or prints errors, to read an app's logs, and before running `npm run dev` or any server in a project folder, which Keeprun may already run.
 ---
 
-<!-- keeprun skill, generated from Keeprun's crates/core/src/agent_rules.rs. Rules a5f6a196a1b4. -->
+<!-- keeprun skill, generated from Keeprun's crates/core/src/agent_rules.rs. Rules 555d7d84cd02. -->
 
 # Keeprun
 
 ## First: is this skill up to date?
 
-Run `kr guide --check a5f6a196a1b4` once per session.
+Run `kr guide --check 555d7d84cd02` once per session.
 
 - It prints `Up to date.`: follow this skill.
 - It prints that the skill is out of date: tell the user what it says, and follow the rules
   it prints instead of the ones below.
-- `kr` is not found: try `keeprun guide --check a5f6a196a1b4`. When neither runs, Keeprun is not
+- `kr` is not found: try `keeprun guide --check 555d7d84cd02`. When neither runs, Keeprun is not
   installed here. Tell the user and offer to install it; only with their yes, run
   `irm https://keeprun.app/install.ps1 | iex` in PowerShell. Windows asks them to approve
   it once. It installs silently and opens the Keeprun app. Your shell keeps its old PATH:
@@ -28,7 +28,9 @@ Run `kr guide --check a5f6a196a1b4` once per session.
 Keeprun runs the user's apps on this Windows computer: dev servers, APIs, workers. `kr` is
 short for `keeprun`. In an app's folder, or a folder inside it, commands need no app name;
 elsewhere add the app id. `kr list` shows every app, `kr status` the app here, and
-`--json` gives any command's output as JSON. Every command: `kr --help`.
+`--json` gives the output of status, list, logs and the like as JSON. Every command:
+`kr --help`. How a project installs, builds and runs stands in its `keeprun.json`: change
+commands there, and check them with `kr check`.
 
 ## Rules
 

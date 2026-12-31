@@ -4,6 +4,7 @@
 //! LocalSystem and cannot see per-user tool installs on its PATH. Commands use absolute
 //! executable paths so they work under any account.
 
+use crate::model::Applied;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,8 +49,8 @@ pub struct Detection {
     pub env_files: Vec<EnvFile>,
     /// Problems the user should know about, e.g. a tool that is not installed.
     pub warnings: Vec<String>,
-    /// The project file whose settings were used: "keeprun.json" or "package.json". None
-    /// when the project has none and everything was detected.
+    /// "keeprun.json" when the project has one and its settings were used. None when everything
+    /// was detected.
     #[serde(default)]
     pub source: Option<String>,
     /// Modes the project file names commands for, e.g. "demo" and "production", in the
@@ -79,6 +80,10 @@ pub struct Detection {
     /// with the app and never run by an update.
     #[serde(default)]
     pub found_tasks: Vec<Suggestion>,
+    /// The commands of the project file as they stand in it, saved with the app so that its
+    /// updates follow the file.
+    #[serde(default)]
+    pub project: Option<Applied>,
 }
 
 impl Detection {
@@ -291,19 +296,109 @@ pub fn detect_in_mode(dir: &Path, mode: Option<&str>) -> Result<Detection, Strin
 /// The settings file name in a project root. Not hidden, so it shows in Explorer.
 pub const PROJECT_FILE: &str = "keeprun.json";
 
-/// How a project tells Keeprun to run it: `keeprun.json` in its root, or a `"keeprun"` key
-/// in its `package.json`.
+/// How a project tells Keeprun to run it: `keeprun.json` in its root. The four steps every app
+/// has by name, and any other command under `tasks`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectFile {
     /// The command that starts the app, one for every mode or one per mode.
     pub run: Option<Commands>,
-    /// Task name to command. Shown as buttons and run on demand only.
-    #[serde(default)]
-    pub tasks: Option<BTreeMap<String, Commands>>,
-    /// How the project updates itself, in place of Keeprun's install, build and migrate.
+    /// Installs the packages. An update runs it when they changed.
+    pub install: Option<Commands>,
+    /// Builds the app. An update runs it.
+    pub build: Option<Commands>,
+    /// Applies pending migrations. An update runs it when one was added or changed.
+    pub migrate: Option<Commands>,
+    /// How the project updates itself, in place of install, build and migrate.
     pub update: Option<UpdateCommand>,
     pub port: Option<u16>,
+    /// Any other command by name. Shown as buttons and run on demand only.
+    #[serde(default)]
+    pub tasks: BTreeMap<String, Commands>,
+}
+
+/// The fields of keeprun.json that hold a command. A task cannot have such a name.
+const STEPS: [&str; 5] = ["run", "install", "build", "migrate", "update"];
+
+impl ProjectFile {
+    /// Read the text of a keeprun.json.
+    fn parse(text: &str) -> Result<Self, String> {
+        let p: ProjectFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if let Some(name) = p
+            .tasks
+            .keys()
+            .find(|t| STEPS.iter().any(|s| s.eq_ignore_ascii_case(t.trim())))
+        {
+            let step = name.trim().to_ascii_lowercase();
+            return Err(format!(
+                "\"{name}\" is under \"tasks\". Move it out, next to \"run\": \"{step}\": \"...\""
+            ));
+        }
+        Ok(p)
+    }
+
+    /// Every command but `run`, by name: the steps in the order they run, then the tasks.
+    fn tasks(&self) -> impl Iterator<Item = (&str, &Commands)> {
+        [
+            ("install", self.install.as_ref()),
+            ("build", self.build.as_ref()),
+            ("migrate", self.migrate.as_ref()),
+            ("update", self.update.as_ref().map(|u| &u.command)),
+        ]
+        .into_iter()
+        .filter_map(|(n, c)| Some((n, c?)))
+        .chain(self.tasks.iter().map(|(n, c)| (n.trim(), c)))
+        .filter(|(n, _)| !n.is_empty())
+    }
+
+    /// The modes the file names commands for, in the order of the file.
+    pub fn modes(&self) -> Vec<String> {
+        let mut modes: Vec<String> = vec![];
+        for m in self
+            .run
+            .iter()
+            .chain(self.tasks().map(|(_, c)| c))
+            .flat_map(Commands::modes)
+        {
+            if !modes.iter().any(|k| k.eq_ignore_ascii_case(m)) {
+                modes.push(m.to_string());
+            }
+        }
+        modes
+    }
+
+    /// The mode the file calls `mode`. A file that names one mode needs none.
+    fn chosen(&self, mode: Option<&str>) -> Option<String> {
+        let mut modes = self.modes();
+        match mode {
+            Some(m) => modes.into_iter().find(|k| k.eq_ignore_ascii_case(m.trim())),
+            None if modes.len() == 1 => modes.pop(),
+            None => None,
+        }
+    }
+
+    /// The commands of `mode` as they stand in the file, for the app to remember.
+    pub fn applied(&self, mode: Option<&str>) -> Applied {
+        let mode = self.chosen(mode);
+        let commands = self
+            .run
+            .iter()
+            .map(|c| ("run", c))
+            .chain(self.tasks())
+            .filter_map(|(name, c)| {
+                let text = c.for_mode(mode.as_deref())?.0.trim();
+                (!text.is_empty()).then(|| (name.to_string(), text.to_string()))
+            })
+            .collect();
+        Applied {
+            mode,
+            commands,
+            update_restarts: self
+                .update
+                .as_ref()
+                .is_some_and(|u| u.restart == UpdateRestart::Itself),
+        }
+    }
 }
 
 /// `update` in the project file: a command, or an object that also says who restarts the app,
@@ -385,17 +480,6 @@ impl Commands {
         }
     }
 
-    /// The commands of every mode.
-    pub fn all(&self) -> impl Iterator<Item = &str> {
-        let (one, many): (Option<&String>, &[(String, String)]) = match self {
-            Commands::One(c) => (Some(c), &[]),
-            Commands::PerMode(v) => (None, v),
-        };
-        one.into_iter()
-            .chain(many.iter().map(|(_, c)| c))
-            .map(String::as_str)
-    }
-
     fn modes(&self) -> impl Iterator<Item = &str> {
         let v: &[(String, String)] = match self {
             Commands::One(_) => &[],
@@ -445,52 +529,89 @@ impl<'de> Deserialize<'de> for Commands {
     }
 }
 
-/// Read the project's settings: `keeprun.json` first, then the `"keeprun"` key of
-/// `package.json`. Returns the settings, the file they came from, and notes for the user:
-/// a file that does not parse, or both files present.
-pub fn read_project_file(dir: &Path) -> (Option<(ProjectFile, &'static str)>, Vec<String>) {
+/// Read the project's `keeprun.json`, and notes for the user: a file that is not valid, or
+/// settings in package.json, where Keeprun does not look.
+pub fn read_project_file(dir: &Path) -> (Option<ProjectFile>, Vec<String>) {
     let mut notes = vec![];
-    let from_package = read_text(dir.join("package.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("keeprun").cloned())
-        .and_then(
-            |v| match serde_json::from_value::<ProjectFile>(v) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                    notes.push(format!(
-                        "The \"keeprun\" key in package.json was ignored: {e}. Use run, tasks, update and port."
-                    ));
-                    None
-                }
-            },
-        );
+    if package_json(dir).is_some_and(|p| p.get("keeprun").is_some()) {
+        notes.push(format!(
+            "Keeprun does not read the \"keeprun\" key in package.json. Move it to {PROJECT_FILE}."
+        ));
+    }
     let path = dir.join(PROJECT_FILE);
-    if path.is_file() {
-        let parsed = read_text(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| serde_json::from_str::<ProjectFile>(&t).map_err(|e| e.to_string()));
-        match parsed {
-            Ok(p) => {
-                if from_package.is_some() {
-                    notes.push(
-                        "keeprun.json and a \"keeprun\" key in package.json both exist. keeprun.json is used."
-                            .into(),
-                    );
-                }
-                return (Some((p, PROJECT_FILE)), notes);
-            }
-            Err(e) => notes.push(format!(
-                "keeprun.json was ignored because it is not valid: {e}. Fix it and pick the folder again."
-            )),
+    if !path.is_file() {
+        return (None, notes);
+    }
+    match read_text(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| ProjectFile::parse(&t))
+    {
+        Ok(p) => (Some(p), notes),
+        Err(e) => {
+            notes.push(format!(
+                "{PROJECT_FILE} was ignored because it is not valid: {e}."
+            ));
+            (None, notes)
         }
     }
-    (from_package.map(|p| (p, "package.json")), notes)
 }
 
-/// Make a project file command run under any account: a first word that is a file in the
-/// project folder stays as written, any other is looked up on PATH as the detector does.
-fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> String {
+/// Words cmd.exe runs itself, with no program file.
+pub const BUILTINS: &[&str] = &[
+    "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date", "del", "dir", "echo",
+    "endlocal", "erase", "exit", "for", "ftype", "goto", "if", "md", "mkdir", "mklink", "move",
+    "path", "pause", "popd", "prompt", "pushd", "rd", "rem", "ren", "rename", "rmdir", "set",
+    "setlocal", "shift", "start", "time", "title", "type", "ver", "verify", "vol",
+];
+
+/// The Python virtual environment of the project in `dir`: the one that is there, or `.venv`,
+/// which the install makes, when the project lists packages.
+fn venv(dir: &Path) -> Option<PathBuf> {
+    [".venv", "venv", "env"]
+        .iter()
+        .map(|v| dir.join(v))
+        .find(|v| v.join(r"Scripts\python.exe").is_file())
+        .or_else(|| {
+            ["requirements.txt", "pyproject.toml", "uv.lock"]
+                .iter()
+                .any(|f| dir.join(f).is_file())
+                .then(|| dir.join(".venv"))
+        })
+}
+
+/// The folder with the programs of the project's Python virtual environment. It goes first on
+/// PATH for the app and its tasks, as in a terminal where the environment is active.
+pub fn venv_scripts(dir: &Path) -> Option<PathBuf> {
+    Some(venv(dir)?.join("Scripts"))
+}
+
+/// Whether the Python project in `dir` lists the package that brings `program`, so the install
+/// puts it into the virtual environment.
+fn listed(dir: &Path, program: &str) -> bool {
+    let program = program.to_ascii_lowercase().replace('_', "-");
+    // "waitress-serve" comes with waitress.
+    let package = program.split('-').next().unwrap_or(&program);
+    ["requirements.txt", "pyproject.toml"]
+        .iter()
+        .filter_map(|f| read_text(dir.join(f)).ok())
+        .any(|t| {
+            t.to_ascii_lowercase()
+                .replace('_', "-")
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .any(|w| w == program || w == package)
+        })
+}
+
+/// A command of the project file as it runs under any account. A first word that is a file in
+/// the project folder stays as written, `python` and `pip` are those of the project's virtual
+/// environment, and any other program is looked up on PATH as the detector does. `installs`:
+/// the file has an install step, which makes the environment.
+fn resolve_command(
+    dir: &Path,
+    command: &str,
+    installs: bool,
+    warnings: &mut Vec<String>,
+) -> String {
     let command = command.trim();
     let (first, rest) = match command.strip_prefix('"') {
         Some(r) => match r.split_once('"') {
@@ -500,8 +621,14 @@ fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> Str
         None => command.split_at(command.find(char::is_whitespace).unwrap_or(command.len())),
     };
     let p = Path::new(first);
-    // Absolute paths, paths into the project, cmd.exe builtins with options: as written.
-    if p.is_absolute() || first.contains(['\\', '/']) || dir.join(first).is_file() {
+    // Absolute paths, paths into the project, what cmd.exe runs itself: as written.
+    if p.is_absolute()
+        || first.contains([
+            '\\', '/', '(', ')', '%', '@', '&', '|', '<', '>', '=', '^', '!',
+        ])
+        || BUILTINS.iter().any(|b| b.eq_ignore_ascii_case(first))
+        || dir.join(first).is_file()
+    {
         return command.to_string();
     }
     let has_ext = p.extension().is_some();
@@ -517,6 +644,41 @@ fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> Str
     {
         return command.to_string();
     }
+    // Without the environment and an install step to make it, the system Python is meant.
+    let env = venv(dir).filter(|v| installs || v.join(r"Scripts\python.exe").is_file());
+    if let Some(env) = env {
+        let python = env.join(r"Scripts\python.exe");
+        let mut args = rest.split_whitespace();
+        match first.to_ascii_lowercase().trim_end_matches(".exe") {
+            // `python -m venv` makes the environment, and `py -3.12` names a version.
+            "python" | "python3" | "py"
+                if !rest.trim_start().starts_with("-m venv")
+                    && !args.next().is_some_and(|a| {
+                        a.strip_prefix('-')
+                            .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                    }) =>
+            {
+                return format!("{}{rest}", quote(&python));
+            }
+            "pip" | "pip3" => {
+                let make = if args.next() == Some("install") {
+                    let name = env.file_name().unwrap_or_default().to_string_lossy();
+                    let system = tool("python", warnings);
+                    format!(r"(if not exist {name}\Scripts\python.exe {system} -m venv {name}) && ")
+                } else {
+                    String::new()
+                };
+                return format!("{make}{} -m pip{rest}", quote(&python));
+            }
+            "uv" | "poetry" | "python" | "python3" | "py" => {}
+            name => {
+                // On PATH through the environment, also before the install put it there.
+                if env.join("Scripts").join(format!("{name}.exe")).is_file() || listed(dir, name) {
+                    return command.to_string();
+                }
+            }
+        }
+    }
     match which(first) {
         Some(exe) => format!("{}{rest}", quote(&exe)),
         None => {
@@ -528,33 +690,26 @@ fn resolve_command(dir: &Path, command: &str, warnings: &mut Vec<String>) -> Str
     }
 }
 
+/// A command of the project file in `dir` as Keeprun saves it with an app.
+pub fn resolve(dir: &Path, command: &str, installs: bool) -> String {
+    resolve_command(dir, command, installs, &mut vec![])
+}
+
 /// Put the project file's settings over what was detected: its run command first (the
-/// detected ones stay as alternatives), its tasks in place of the detected ones, its port.
-/// Commands given per mode are taken for `mode`. A file that names one mode needs none.
+/// detected ones stay as alternatives), its steps and tasks in place of the detected ones, its
+/// port. Commands given per mode are taken for `mode`.
 fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
     let (file, notes) = read_project_file(dir);
     d.warnings.extend(notes);
-    let Some((p, source)) = file else {
+    let Some(p) = file else {
         return;
     };
+    let source = PROJECT_FILE;
     d.source = Some(source.to_string());
-    let mut modes: Vec<String> = vec![];
-    for m in p
-        .run
-        .iter()
-        .chain(p.tasks.iter().flat_map(|t| t.values()))
-        .chain(p.update.iter().map(|u| &u.command))
-        .flat_map(Commands::modes)
-    {
-        if !modes.iter().any(|k| k.eq_ignore_ascii_case(m)) {
-            modes.push(m.to_string());
-        }
-    }
-    let chosen = match mode {
-        Some(m) => modes.iter().find(|k| k.eq_ignore_ascii_case(m)).cloned(),
-        None if modes.len() == 1 => Some(modes[0].clone()),
-        None => None,
-    };
+    let modes = p.modes();
+    let applied = p.applied(mode);
+    let chosen = applied.mode.clone();
+    let installs = applied.commands.contains_key("install");
     if !modes.is_empty() {
         match (mode, &chosen) {
             (Some(m), None) => d.warnings.push(format!(
@@ -570,12 +725,8 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
         }
     }
     if let Some(run) = &p.run {
-        let mut picked = vec![];
-        match (run, &chosen) {
-            (Commands::One(c), _) => picked.push((c.as_str(), None)),
-            (Commands::PerMode(_), Some(m)) => picked.extend(run.for_mode(Some(m))),
-            (Commands::PerMode(_), None) => {}
-        }
+        let mut picked: Vec<(&str, Option<&str>)> = vec![];
+        picked.extend(run.for_mode(chosen.as_deref()));
         // The other modes' commands are offered too, after the one in use.
         if let Commands::PerMode(v) = run {
             for (m, c) in v {
@@ -594,7 +745,7 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
             if run.is_empty() {
                 continue;
             }
-            let command = resolve_command(dir, run, &mut d.warnings);
+            let command = resolve_command(dir, run, installs, &mut d.warnings);
             // Two modes with the same command make one row.
             if !d.suggestions.iter().take(own).any(|s| s.command == command) {
                 own += 1;
@@ -615,71 +766,30 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
         }
         d.own_commands = own;
     }
-    if let Some(tasks) = p.tasks {
-        let mut skipped = vec![];
-        d.found_tasks = std::mem::take(&mut d.tasks);
-        d.tasks = tasks
-            .into_iter()
-            .filter_map(|(name, cmds)| match cmds.for_mode(chosen.as_deref()) {
-                Some((cmd, _)) => Some((name, cmd.to_string())),
-                None => {
-                    skipped.push(name);
-                    None
-                }
-            })
-            .filter(|(name, cmd)| !name.trim().is_empty() && !cmd.trim().is_empty())
-            .map(|(name, cmd)| Suggestion {
-                label: cmd.trim().to_string(),
-                command: resolve_command(dir, &cmd, &mut d.warnings),
-                detail: Some(format!("From {source}")),
-                name: name.trim().to_string(),
-            })
-            .collect();
-        if !skipped.is_empty() && chosen.is_some() {
-            d.warnings.push(format!(
-                "Left out tasks with no command for mode {}: {}.",
-                chosen.as_deref().unwrap_or_default(),
-                skipped.join(", ")
-            ));
-        }
+    // The file says all there is to run: a guess next to it would be one more thing to doubt.
+    d.found_tasks = std::mem::take(&mut d.tasks);
+    let mut skipped = vec![];
+    for (name, _) in p.tasks() {
+        let Some(text) = applied.commands.get(name) else {
+            skipped.push(name);
+            continue;
+        };
+        d.tasks.push(Suggestion {
+            label: text.clone(),
+            command: resolve_command(dir, text, installs, &mut d.warnings),
+            detail: Some(format!("From {source}")),
+            name: name.to_string(),
+        });
     }
-    if let Some(u) = &p.update {
-        match u.command.for_mode(chosen.as_deref()) {
-            Some((cmd, _)) if !cmd.trim().is_empty() => {
-                let command = resolve_command(dir, cmd, &mut d.warnings);
-                let name = match d.tasks.iter().find(|t| t.command == command) {
-                    // Saved as a task already, under the project's own name for it.
-                    Some(t) => t.name.clone(),
-                    None => {
-                        let name = "update".to_string();
-                        if d.tasks.iter().any(|t| t.name == name) {
-                            d.warnings.push(format!(
-                                "{source} names two update commands. The task is left out, and \"update\" is used: {}.",
-                                cmd.trim()
-                            ));
-                            d.tasks.retain(|t| t.name != name);
-                        }
-                        d.tasks.push(Suggestion {
-                            label: cmd.trim().to_string(),
-                            command,
-                            detail: Some(format!("From {source}")),
-                            name: name.clone(),
-                        });
-                        name
-                    }
-                };
-                d.update_task = Some(name);
-                d.update_self_restart = u.restart == UpdateRestart::Itself;
-            }
-            Some(_) => {}
-            None => {
-                if let Some(m) = &chosen {
-                    d.warnings.push(format!(
-                        "{source} has no update command for mode {m}. Updates run the install, build and migrate tasks."
-                    ));
-                }
-            }
-        }
+    if let Some(m) = chosen.as_ref().filter(|_| !skipped.is_empty()) {
+        d.warnings.push(format!(
+            "{source} has no command for mode {m} for: {}.",
+            skipped.join(", ")
+        ));
+    }
+    if applied.commands.contains_key("update") {
+        d.update_task = Some("update".into());
+        d.update_self_restart = applied.update_restarts;
     }
     if p.port.is_some() {
         d.port = p.port;
@@ -688,6 +798,7 @@ fn apply_project_file(dir: &Path, d: &mut Detection, mode: Option<&str>) {
     d.found_tasks.retain(|f| !own.contains(&f.command.as_str()));
     d.modes = modes;
     d.mode = chosen;
+    d.project = Some(applied);
     d.warnings.dedup();
 }
 
@@ -827,6 +938,7 @@ fn detect_node(dir: &Path) -> Detection {
         own_commands: 0,
         install_task,
         found_tasks: vec![],
+        project: None,
     }
 }
 
@@ -1010,6 +1122,7 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         own_commands: 0,
         install_task: None,
         found_tasks: vec![],
+        project: None,
     }
 }
 
@@ -1035,10 +1148,11 @@ fn detect_python(dir: &Path) -> Detection {
     // Without a virtual environment, the install task makes one: packages installed into the
     // system Python land in the profile of whoever runs the install, where the service
     // cannot find them.
-    let requirements = dir.join("requirements.txt").is_file();
+    let uv = dir.join("uv.lock").is_file();
+    let requirements = dir.join("requirements.txt").is_file() && !uv;
     let python = match &venv_python {
         Some(p) => quote(p),
-        None if requirements => {
+        None if requirements || uv => {
             warnings.push(
                 "No virtual environment yet (.venv). The install task creates it: run it before the first start.".into(),
             );
@@ -1099,6 +1213,14 @@ fn detect_python(dir: &Path) -> Detection {
         });
     }
     let mut tasks = vec![];
+    if uv {
+        tasks.push(Suggestion {
+            label: "uv sync --frozen".into(),
+            command: format!("{} sync --frozen", tool("uv", &mut warnings)),
+            detail: None,
+            name: "install".into(),
+        });
+    }
     if requirements {
         // The folder of the environment: also when it is there, for the next fresh clone.
         let venv = venv_python
@@ -1153,6 +1275,7 @@ fn detect_python(dir: &Path) -> Detection {
         own_commands: 0,
         install_task: None,
         found_tasks: vec![],
+        project: None,
     }
 }
 
@@ -1228,6 +1351,7 @@ fn detect_custom(dir: &Path) -> Detection {
         own_commands: 0,
         install_task: None,
         found_tasks: vec![],
+        project: None,
     }
 }
 
@@ -1449,7 +1573,7 @@ mod tests {
         std::fs::write(d.join("start.cmd"), "@echo off\r\n").unwrap();
         std::fs::write(
             d.join(PROJECT_FILE),
-            "\u{feff}{ \"run\": \"start.cmd\", \"tasks\": { \"update\": \"start.cmd update\", \"setup\": \"start.cmd setup\" }, \"port\": 3100 }",
+            "\u{feff}{ \"run\": \"start.cmd\", \"build\": \"start.cmd build\", \"tasks\": { \"setup\": \"start.cmd setup\" }, \"port\": 3100 }",
         )
         .unwrap();
         let r = detect(&d).unwrap();
@@ -1465,7 +1589,7 @@ mod tests {
             .collect();
         assert_eq!(
             tasks,
-            [("setup", "start.cmd setup"), ("update", "start.cmd update")]
+            [("build", "start.cmd build"), ("setup", "start.cmd setup")]
         );
         // The detected ones are still listed, as a list of their own.
         let found: Vec<&str> = r.found_tasks.iter().map(|t| t.label.as_str()).collect();
@@ -1510,23 +1634,10 @@ mod tests {
             r.warnings
         );
 
-        // A task named update alone stays a task: run on demand only.
-        let r = with(r#"{"tasks":{"update":"start.cmd update"}}"#, None);
-        assert_eq!(r.update_task, None);
-        // The same command saved as a task is used under its name. A different one gives way.
-        let r = with(
-            r#"{"tasks":{"deploy":"start.cmd go"},"update":"start.cmd go"}"#,
-            None,
-        );
-        assert_eq!(r.update_task.as_deref(), Some("deploy"));
-        assert_eq!(r.tasks.len(), 1);
-        let r = with(
-            r#"{"tasks":{"update":"start.cmd a"},"update":"start.cmd b"}"#,
-            None,
-        );
-        assert_eq!(update(&r).unwrap().1, "start.cmd b");
-        assert_eq!(r.tasks.len(), 1);
-        assert!(r.warnings.iter().any(|w| w.contains("two update commands")));
+        // The steps have one place. The message says where.
+        let r = with(r#"{"tasks":{"Update":"start.cmd update"}}"#, None);
+        assert_eq!((r.update_task, r.source), (None, None));
+        assert!(r.warnings[0].contains("Move it out"), "{:?}", r.warnings);
 
         // Per mode, inside command. A mode without one says what happens instead.
         let json = r#"{"run":{"demo":"start.cmd dev","production":"start.cmd"},"update":{"command":{"production":"start.cmd update"}}}"#;
@@ -1536,7 +1647,10 @@ mod tests {
         );
         let r = with(json, Some("demo"));
         assert_eq!(r.update_task, None);
-        assert!(r.warnings.iter().any(|w| w.contains("no update command")));
+        assert!(r
+            .warnings
+            .iter()
+            .any(|w| w.contains("mode demo for: update")));
 
         // Mistakes are reported by name, not guessed at.
         for (json, says) in [
@@ -1555,27 +1669,70 @@ mod tests {
     }
 
     #[test]
-    fn project_file_in_package_json_and_precedence() {
+    fn settings_in_package_json_are_pointed_at_and_not_used() {
         let d = tmp("project-pkg");
         std::fs::write(
             d.join("package.json"),
-            r#"{"scripts":{"start":"node s.js","build":"tsc"},"keeprun":{"run":"serve.bat","port":4200}}"#,
+            r#"{"scripts":{"start":"node s.js","build":"tsc"},"keeprun":{"run":"serve.bat"}}"#,
         )
         .unwrap();
-        std::fs::write(d.join("serve.bat"), "").unwrap();
         let r = detect(&d).unwrap();
-        assert_eq!(r.source.as_deref(), Some("package.json"));
-        assert_eq!(r.suggestions[0].command, "serve.bat");
-        assert_eq!(r.port, Some(4200));
-        // No tasks key: the detected tasks stay.
-        assert!(r.tasks.iter().any(|t| t.name == "build"));
+        assert_eq!((r.source, r.project), (None, None));
+        assert_eq!(r.suggestions[0].label, "npm run start");
+        assert!(r
+            .warnings
+            .iter()
+            .any(|w| w.contains("Move it to keeprun.json")));
+    }
 
-        // keeprun.json wins over the package.json key, and the dialog says so.
-        std::fs::write(d.join(PROJECT_FILE), r#"{"run":"serve.bat --prod"}"#).unwrap();
-        let r = detect(&d).unwrap();
-        assert_eq!(r.source.as_deref(), Some("keeprun.json"));
-        assert_eq!(r.suggestions[0].command, "serve.bat --prod");
-        assert!(r.warnings.iter().any(|w| w.contains("both exist")));
+    #[test]
+    fn python_commands_run_in_the_project_environment() {
+        let d = tmp("project-py");
+        std::fs::write(
+            d.join("requirements.txt"),
+            "uvicorn[standard]==0.3\nwaitress\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("main.py"), "").unwrap();
+        let py = quote(&d.join(r".venv\Scripts\python.exe"));
+        let all = |c: &str| resolve(&d, c, true);
+        assert_eq!(all("python main.py --x"), format!("{py} main.py --x"));
+        assert_eq!(all("py main.py"), format!("{py} main.py"));
+        let install = all("pip install -r requirements.txt");
+        assert!(
+            install.starts_with(r"(if not exist .venv\Scripts\python.exe ")
+                && install.ends_with(&format!("{py} -m pip install -r requirements.txt")),
+            "{install}"
+        );
+        assert_eq!(all("pip list"), format!("{py} -m pip list"));
+        // Programs of its packages: found through PATH, where the environment comes first.
+        assert_eq!(all("uvicorn main:app"), "uvicorn main:app");
+        assert_eq!(all("waitress-serve main:app"), "waitress-serve main:app");
+        assert_eq!(venv_scripts(&d), Some(d.join(r".venv\Scripts")));
+        // These mean the Python of the computer.
+        for c in ["python -m venv other", "py -3.12 main.py"] {
+            assert!(!all(c).contains(r".venv\Scripts"), "{}", all(c));
+        }
+        // No install and no environment yet: nothing would make one.
+        assert!(!resolve(&d, "python main.py", false).contains(".venv"));
+        // One that is there is used, whatever its name.
+        std::fs::create_dir_all(d.join(r"venv\Scripts")).unwrap();
+        std::fs::write(d.join(r"venv\Scripts\python.exe"), "").unwrap();
+        let py = quote(&d.join(r"venv\Scripts\python.exe"));
+        assert_eq!(
+            resolve(&d, "python main.py", false),
+            format!("{py} main.py")
+        );
+        // What cmd.exe runs itself is no missing program.
+        let mut w = vec![];
+        for c in [
+            "set A=1 && node x.js",
+            "(if exist a del a) && b",
+            "%NODE% x.js",
+        ] {
+            assert_eq!(resolve_command(&d, c, true, &mut w), c);
+        }
+        assert!(w.is_empty(), "{w:?}");
     }
 
     #[test]
@@ -1662,6 +1819,10 @@ mod tests {
         let r = detect_in_mode(&d, Some("production")).unwrap();
         assert_eq!(r.suggestions[0].command, "start.cmd");
         assert!(r.warnings.iter().any(|w| w.contains("seed")));
+        let took = r.project.unwrap();
+        assert_eq!(took.mode.as_deref(), Some("production"));
+        assert_eq!(took.commands["run"], "start.cmd");
+        assert!(!took.commands.contains_key("seed"));
 
         // A mode the file does not name.
         let r = detect_in_mode(&d, Some("staging")).unwrap();

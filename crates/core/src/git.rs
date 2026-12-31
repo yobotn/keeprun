@@ -341,7 +341,14 @@ pub fn pull(cwd: &Path, interactive: bool) -> Result<Pulled, String> {
 /// `since`, the last one the app was updated to, and not only by this pull.
 pub fn pull_since(cwd: &Path, since: Option<&str>, interactive: bool) -> Result<Pulled, String> {
     let before = git(cwd, &["rev-parse", "HEAD"], false, QUICK)?;
-    git(
+    // A repository on this computer only has nowhere to pull from: its commits are all there is.
+    let remote = !git(cwd, &["remote"], false, QUICK)?.trim().is_empty();
+    let pull = if remote {
+        git
+    } else {
+        |_: &Path, _: &[&str], _, _| Ok(String::new())
+    };
+    pull(
         cwd,
         &["pull", "--ff-only", "--no-rebase", "--quiet", "--prune"],
         interactive,
@@ -671,6 +678,14 @@ mod tests {
     }
 
     /// A real repository: a clone is behind until it pulls, and a lockfile change is spotted.
+    #[test]
+    fn a_repository_without_a_remote_has_nothing_to_pull() {
+        let r = Repos::new("no-remote");
+        r.run(&r.clone, &["remote", "remove", "origin"]);
+        let p = pull(&r.clone, false).unwrap();
+        assert_eq!((p.commits, p.dependencies), (0, false));
+    }
+
     #[test]
     fn pulls_a_fast_forward() {
         let root = std::env::temp_dir().join(format!("keeprun-git-{}", std::process::id()));

@@ -113,6 +113,15 @@ export interface AppSpec {
   update_self_restart?: boolean;
   /** Windows account the app and its tasks run as, e.g. "NT AUTHORITY\\NetworkService". Null: LocalSystem. */
   run_as?: string | null;
+  /** What the app took from its keeprun.json. Null: it does not follow the file. */
+  project?: Applied | null;
+}
+
+/** Commands of a keeprun.json as they stand in it, by name: "run", "install", the tasks. */
+export interface Applied {
+  mode?: string;
+  commands: Record<string, string>;
+  update_restarts: boolean;
 }
 
 /** The build against the checked-out commit, for an app with a build task in a Git folder. */
@@ -260,6 +269,8 @@ export interface AppView extends AppSpec {
   migration: MigrationStatus | null;
   /** Null without a build task or a Git repository. Absent from older agents. */
   build?: BuildStatus | null;
+  /** The saved tasks an update runs, by step. With "update", that one in place of the others. */
+  steps?: Partial<Record<"install" | "build" | "migrate" | "update", string>>;
   /** The running or last update. */
   update?: UpdateRun | null;
   /** The checked-out commit is not the one the app was last updated to. */
@@ -442,7 +453,7 @@ export interface Detection {
   /** `.env` and `.env.*` files in the folder. `.env` first, templates last. */
   env_files: EnvFile[];
   warnings: string[];
-  /** The project file whose settings were used: "keeprun.json" or "package.json". */
+  /** "keeprun.json" when the project has one and its settings were used. */
   source: string | null;
   /** Modes the project file names commands for, e.g. "demo" and "production". */
   modes?: string[];
@@ -456,6 +467,8 @@ export interface Detection {
   own_commands?: number;
   /** Set when the dependencies are not installed yet: the task in `tasks` that installs them. */
   install_task?: string | null;
+  /** The project file's commands as they stand in it. Saved with the app, so updates follow the file. */
+  project?: Applied | null;
 }
 
 export interface EnvFile {
@@ -619,7 +632,8 @@ export const api = {
 };
 
 export const desktop = {
-  detect: (path: string) => invoke<Detection>("detect", { path }),
+  /** `mode`: whose commands of keeprun.json to use. Without it, the mode set with `keeprun mode`. */
+  detect: (path: string, mode?: string) => invoke<Detection>("detect", { path, mode: mode ?? null }),
   /** Whether text is a Git remote URL (https, ssh, git@) rather than a folder. */
   isGitUrl: (text: string) => invoke<boolean>("is_git_url", { text }),
   /** The folder new clones go in. Shared with `keeprun clone-dir`. */
@@ -667,7 +681,6 @@ export const desktop = {
   /** Fast-forward only. Rejects with Git's message when it cannot. */
   gitPull: (cwd: string) => invoke<GitPulled>("git_pull", { cwd }),
   /** The saved task that applies database migrations, as `kr migrate` picks it. */
-  migrateTask: (tasks: TaskSpec[]) => invoke<string | null>("migrate_task", { tasks }),
   /** Folder Keeprun was started with from the Explorer menu, once. */
   takeLaunchFolder: () => invoke<string | null>("take_launch_folder"),
 };

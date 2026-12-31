@@ -161,6 +161,22 @@ pub fn never_built(cwd: &Path) -> bool {
     project && none(&["bin", "obj", "publish", "out"])
 }
 
+/// Whether the project builds a program Windows locks while it runs, so the app has to stop for
+/// its build: .NET, Rust and Go.
+pub fn locks_output(cwd: &Path) -> bool {
+    ["Cargo.toml", "go.mod"]
+        .iter()
+        .any(|f| cwd.join(f).is_file())
+        || std::fs::read_dir(cwd).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                matches!(
+                    e.path().extension().and_then(|x| x.to_str()),
+                    Some("csproj" | "fsproj" | "vbproj" | "sln" | "slnx")
+                )
+            })
+        })
+}
+
 /// Whether an install command fills a Python virtual environment that is not there yet.
 pub fn venv_missing(cwd: &Path, command: &str) -> bool {
     // As a folder with the environment's programs in it: `-m venv` names a module.

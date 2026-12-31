@@ -121,7 +121,9 @@ pub fn guide() -> String {
          Keeprun runs the user's apps on this Windows computer: dev servers, APIs, workers. `kr` is\n\
          short for `keeprun`. In an app's folder, or a folder inside it, commands need no app name;\n\
          elsewhere add the app id. `kr list` shows every app, `kr status` the app here, and\n\
-         `--json` gives any command's output as JSON. Every command: `kr --help`.\n\
+         `--json` gives the output of status, list, logs and the like as JSON. Every command:\n\
+         `kr --help`. How a project installs, builds and runs stands in its `keeprun.json`: change\n\
+         commands there, and check them with `kr check`.\n\
          \n\
          ## Rules\n\
          \n\

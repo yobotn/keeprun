@@ -228,7 +228,7 @@ impl Server {
             tools.push(json!({
                 "name": "add_app",
                 "title": "Add app",
-                "description": "Add an app to Keeprun from a folder, or clone it from a Git URL first. The run command, tasks and port come from the project's keeprun.json (or the \"keeprun\" key of package.json), or else are detected. A clone uses this computer's Git credentials and goes to the user's clone folder unless dir is given. Returns the new app.",
+                "description": "Add an app to Keeprun from a folder, or clone it from a Git URL first. The run command, tasks and port come from the project's keeprun.json, or else are detected. A clone uses this computer's Git credentials and goes to the user's clone folder unless dir is given. Returns the new app.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -470,7 +470,7 @@ impl Server {
             "migrate_app" => {
                 let a = self.app(args).await?;
                 let restart = args.get("restart").and_then(Value::as_bool).unwrap_or(true);
-                let Some(task) = keeprun_core::migrate::task(&a.spec.tasks) else {
+                let Some(task) = keeprun_core::update::migrate_step(&a.spec) else {
                     bail!(
                         "{} has no migrate task. Ask the user to add one, e.g. `keeprun tasks {} --add migrate -- npx prisma migrate deploy`.",
                         a.spec.id,
@@ -567,10 +567,10 @@ impl Server {
                 })?;
                 notes.push(format!("Added {} ({}).", a.spec.id, a.spec.command));
                 let start = args.get("start").and_then(Value::as_bool).unwrap_or(false);
-                let never_built = a.build.as_ref().is_some_and(|b| b.never_built());
+                let never_built = a.not_set_up();
                 if start && never_built {
                     notes.push(format!(
-                        "Not started: the app was never built here. Ask the user to run `keeprun update {id}`, which installs and builds, then call start_app.",
+                        "Not started: nothing is installed or built here yet. Ask the user to run `keeprun update {id}`, which installs and builds, then call start_app.",
                         id = a.spec.id
                     ));
                 }
