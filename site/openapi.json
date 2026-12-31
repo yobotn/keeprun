@@ -154,6 +154,23 @@
         }
       }
     },
+    "/apps/{id}/update": {
+      "parameters": [{ "$ref": "#/components/parameters/AppId" }],
+      "post": {
+        "operationId": "deployApp",
+        "tags": ["Tasks"],
+        "summary": "Bring an app to the code that is checked out",
+        "description": "Runs the install, build and migrate steps the code needs, or the app's own update command, then restarts the app. Call it after a git pull: the agent never pulls. Returns once it has started. Follow the update field of the app.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequest" } } } },
+        "responses": {
+          "200": { "description": "started is false when there was nothing to do.", "content": { "application/json": { "schema": { "type": "object", "required": ["started", "app"], "properties": { "started": { "type": "boolean" }, "app": { "$ref": "#/components/schemas/AppView" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
     "/apps/{id}/tasks/run": {
       "parameters": [{ "$ref": "#/components/parameters/AppId" }],
       "post": {
@@ -192,7 +209,8 @@
         "summary": "Get the latest log lines of an app",
         "description": "For live output, open the WebSocket /apps/{id}/logs?token=<token>. It sends the buffered lines, then each new LogLine as a JSON message.",
         "parameters": [
-          { "name": "tail", "in": "query", "description": "Number of lines.", "schema": { "type": "integer", "minimum": 1, "default": 200 } }
+          { "name": "tail", "in": "query", "description": "Number of lines.", "schema": { "type": "integer", "minimum": 1, "default": 200 } },
+          { "name": "run", "in": "query", "description": "previous for the run before this one, such as after a crash.", "schema": { "type": "string", "enum": ["previous"] } }
         ],
         "responses": {
           "200": { "description": "Log lines, oldest first.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/LogLine" } } } } },
@@ -339,7 +357,8 @@
           "watch_errors": { "type": "boolean", "default": true, "description": "Watch the output for errors while the app runs, and report them as issue." },
           "update_task": { "type": ["string", "null"], "description": "Saved task that is the project's own update command. An update pulls, then runs it in place of the install, build and migrate tasks.", "examples": ["update"] },
           "update_self_restart": { "type": "boolean", "default": false, "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." },
-          "env_file": { "type": ["string", "null"], "description": "Env file the agent reads on every start, such as .env.local. Relative to cwd, or absolute. Variables in env override it.", "examples": [".env.local"] }
+          "env_file": { "type": ["string", "null"], "description": "Env file the agent reads on every start, such as .env.local. Relative to cwd, or absolute. Variables in env override it.", "examples": [".env.local"] },
+          "project": { "oneOf": [{ "$ref": "#/components/schemas/Applied" }, { "type": "null" }], "description": "What the app took from its keeprun.json, so that updates follow the file." }
         }
       },
       "UpdateApp": {
@@ -365,7 +384,45 @@
           "auto_update": { "type": "string", "description": "Update the app on new commits without being asked: now, or a time of day such as 03:00. The desktop app does it, as the signed-in user. An empty string turns it off.", "examples": ["now", "03:00"] },
           "stop_to_build": { "type": "boolean", "description": "Stop the app while an update builds it, and start it again afterwards. For apps whose build writes over the files they serve, such as Next.js." },
           "update_task": { "type": "string", "description": "Saved task that is the project's own update command. An update pulls, then runs it in place of the install, build and migrate tasks. An empty string turns it off.", "examples": ["update"] },
-          "update_self_restart": { "type": "boolean", "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." }
+          "update_self_restart": { "type": "boolean", "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." },
+          "project": { "$ref": "#/components/schemas/Applied", "description": "What the app took from its keeprun.json. Send it with no commands to stop following the file." }
+        }
+      },
+      "Applied": {
+        "type": "object",
+        "description": "The commands as they stand in the project's keeprun.json. An update applies what changed in the file since.",
+        "required": ["commands"],
+        "properties": {
+          "mode": { "type": "string", "description": "The mode whose commands were taken, when the file names commands per mode." },
+          "commands": { "type": "object", "additionalProperties": { "type": "string" }, "description": "run, install, build, migrate, update and the names of other tasks.", "examples": [{ "run": "npm run start", "install": "npm ci" }] },
+          "update_restarts": { "type": "boolean", "default": false, "description": "The update command restarts the app itself." }
+        }
+      },
+      "UpdateRequest": {
+        "type": "object",
+        "description": "What the pull changed since the last update that finished. Every field is optional.",
+        "properties": {
+          "commits": { "type": "integer", "default": 0, "description": "New commits, for the summary." },
+          "dependencies": { "type": "boolean", "default": false, "description": "A lockfile or other list of dependencies changed." },
+          "migrations": { "type": "boolean", "default": false, "description": "A migration was added or changed." },
+          "restart": { "type": "boolean", "default": true, "description": "Restart the app at the end, when it runs." },
+          "migrate": { "type": "boolean", "default": true, "description": "Run the migrate step when migrations changed." },
+          "settings": { "$ref": "#/components/schemas/UpdateApp", "description": "What changed in the pulled keeprun.json, saved before the steps run." }
+        }
+      },
+      "UpdateRun": {
+        "type": "object",
+        "required": ["running", "started_at", "commit"],
+        "properties": {
+          "running": { "type": "boolean" },
+          "step": { "type": ["string", "null"], "description": "The step running now, such as install, build, migrate, update or restart." },
+          "started_at": { "type": "integer", "description": "Unix time in milliseconds." },
+          "finished_at": { "type": ["integer", "null"] },
+          "commit": { "type": "string", "description": "The commit it brings the app to." },
+          "commits": { "type": "integer" },
+          "failed": { "type": ["string", "null"], "description": "The step that failed." },
+          "error": { "type": ["string", "null"], "description": "Why the update stopped. Null when it worked." },
+          "tries": { "type": "integer", "description": "Failed updates to this commit in a row, this one included." }
         }
       },
       "RunTask": {
@@ -445,6 +502,10 @@
           "stop_to_build": { "type": "boolean" },
           "update_task": { "type": "string", "description": "Saved task an update runs in place of install, build and migrate. Absent when there is none." },
           "update_self_restart": { "type": "boolean" },
+          "project": { "$ref": "#/components/schemas/Applied", "description": "What the app took from its keeprun.json. Absent when it does not follow one." },
+          "deployed": { "type": ["string", "null"], "description": "Commit of the last update that finished." },
+          "update_owed": { "type": "boolean", "description": "The app has not been updated to the checked-out commit: deployApp runs the steps." },
+          "update": { "oneOf": [{ "$ref": "#/components/schemas/UpdateRun" }, { "type": "null" }], "description": "The running or last update." },
           "restart": { "$ref": "#/components/schemas/RestartPolicy" },
           "max_restarts": { "type": "integer" },
           "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
@@ -461,7 +522,8 @@
           "health": { "oneOf": [{ "$ref": "#/components/schemas/HealthStatus" }, { "type": "null" }], "description": "Last health check of the current run. Null without a check, before the first one, or when the app does not run." },
           "outside": { "type": "array", "items": { "$ref": "#/components/schemas/OutsideCopy" }, "description": "Copies of the app running outside Keeprun, e.g. npm run dev started by a coding agent. Checked every 10 seconds." },
           "migration": { "oneOf": [{ "$ref": "#/components/schemas/MigrationStatus" }, { "type": "null" }], "description": "The database seems to need migrating. Null when nothing says so." },
-          "build": { "oneOf": [{ "$ref": "#/components/schemas/BuildStatus" }, { "type": "null" }], "description": "The build against the checked-out commit. Null without a build task, outside a Git repository, or for a development server." }
+          "build": { "oneOf": [{ "$ref": "#/components/schemas/BuildStatus" }, { "type": "null" }], "description": "The build against the checked-out commit. Null without a build task, outside a Git repository, or for a development server." },
+          "steps": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The saved tasks an update runs, by step: install, build, migrate and update. With update, that one runs in place of the others.", "examples": [{ "install": "install", "build": "build" }] }
         }
       },
       "HealthStatus": {

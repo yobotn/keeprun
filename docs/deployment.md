@@ -129,6 +129,15 @@ were running start again. The desktop app and CLI read the same file, so they fo
 changes. In the desktop app, the same is available from the server button in the header
 (Windows asks for administrator approval).
 
+## Monitoring
+
+An app that does not run, and that Keeprun could not bring back, is an error in the Windows Event
+Log: **Application**, source **Keeprun**, once per outage. Any tool that reads the Event Log can
+alert on it. The desktop app shows a notification too.
+
+For more detail, `keeprun list --json` gives the state of every app, and `keeprun status --json`
+exits with code 1 when the agent does not answer.
+
 ## Code signing
 
 Unsigned agents running as SYSTEM are often flagged by antivirus. Sign every release.

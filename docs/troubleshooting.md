@@ -43,7 +43,12 @@ allows the server to use the account, then `Install-ADServiceAccount web-app` ru
 **Dependencies are not installed (no `node_modules`).**
 The Add dialog offers "Install dependencies first": it runs the app's `install` task, then
 starts the app when the install succeeds. For an app already added, run the `install` task in
-the Tasks tab. When the project's `keeprun.json` names its own tasks, run the one that installs.
+the Tasks tab. A `keeprun.json` without `install` has none: add it there.
+
+**"keeprun.json was ignored because it is not valid."**
+The message names the field. `install`, `build`, `migrate` and `update` go next to `run`, not under
+`tasks`. `keeprun check` in the project folder shows every mistake. Until it is fixed, the app keeps
+running and does not update.
 
 **An app is Failed.**
 It crashed more times in a row than "Max restarts" allows. Read the Logs tab, fix the cause,

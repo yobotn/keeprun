@@ -184,6 +184,38 @@
       </div>
     </section>
 
+    <section class="file wrap" id="keeprun-json" aria-labelledby="file-h">
+      <div class="split">
+        <div>
+          <p class="kicker" data-t="file.kicker">One file</p>
+          <h2 id="file-h" data-t="file.title">Every project runs the same way</h2>
+          <p class="muted" data-t="file.lead">Commit <code>keeprun.json</code> to the project. It says how to install, build, migrate and run it, by the same names for Node.js, Python, .NET or any other program. No .bat files to decipher, and nothing to look up on the server. Updates follow the file.</p>
+          <a class="button" href="/docs/playbook.html"><span data-t="file.button">The playbook</span> {{icon:arrow-right}}</a>
+        </div>
+        <div class="code-card" dir="ltr">
+          <div class="code-head">{{icon:scroll-text}} keeprun.json</div>
+<pre><code>{
+  "run": "npm run start",
+  "install": "npm ci",
+  "build": "npm run build",
+  "migrate": "npm run db:migrate",
+  "tasks": { "seed": "node seed.js" },
+  "port": 3000
+}</code></pre>
+          <table>
+            <tr><th data-t="file.th1">Command</th><th data-t="file.th2">When it runs</th></tr>
+            <tr><td><code>run</code></td><td data-t="file.run">At every start, restart and reboot</td></tr>
+            <tr><td><code>install</code></td><td data-t="file.install">In an update, when packages changed</td></tr>
+            <tr><td><code>build</code></td><td data-t="file.build">In every update</td></tr>
+            <tr><td><code>migrate</code></td><td data-t="file.migrate">In an update, when a migration changed</td></tr>
+            <tr><td><code>tasks</code></td><td data-t="file.tasks">Only when you ask for it</td></tr>
+          </table>
+<pre><code><span class="p">&gt;</span> keeprun init    <span class="c"># writes the file from the project</span>
+<span class="p">&gt;</span> keeprun check   <span class="c"># finds mistakes before a server does</span></code></pre>
+        </div>
+      </div>
+    </section>
+
     <section class="security wrap" id="security" aria-labelledby="sec-h">
       <div class="split">
         <div>

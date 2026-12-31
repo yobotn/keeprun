@@ -1,7 +1,8 @@
 # Keeprun CLI
 
-`keeprun` talks to the local agent. Add `--env dev` to use the dev agent and `--json` for
-machine-readable output.
+`keeprun` talks to the local agent. Add `--env dev` to use the dev agent. `--json` gives
+machine-readable output, with secrets masked, for the commands that show something and for start,
+stop and restart. The others refuse it.
 
 `kr` is the short name: installed Keeprun puts `kr.exe` next to `keeprun.exe`. In an app's
 folder, or a folder inside it, commands that take an app need no app name, and words such as
@@ -73,7 +74,8 @@ keeprun run <app> -- <command line>    Run a command once in the app folder with
 kr <task>                              Run a saved task of the app in the current folder.
                                        Built-in commands win: a task named update runs only
                                        with kr run update.
-keeprun logs <app> [-n 200] [-f]       Recent lines, -f to follow
+keeprun logs <app> [-n 200] [-f]       Recent lines of this run, -f to follow
+                   [--previous]        The run before this one, such as after a crash
 keeprun update <app> [--no-restart]    Bring it to the newest code: fast-forward its Git
     [--no-migrate]                     branch, then run its install task when dependencies
                                        changed, its build task when it has one, its migrate
@@ -132,56 +134,73 @@ folder that has one up to date. It adds no note or skill that was not there.
 
 ## Project settings file
 
-A project can tell Keeprun how to run it, so detection does not guess. Put `keeprun.json` in the
-project root, or a `"keeprun"` key in `package.json`:
+`keeprun.json` in the project root says how to run the project, by the same names in every
+language. It is the one place for these commands: nobody has to know which `.bat` file or script
+does what. `keeprun init` writes it.
 
 ```json
-{ "run": "start.cmd", "update": "deploy.cmd", "tasks": { "setup": "start.cmd setup" }, "port": 3000 }
+{
+  "run": "npm run start",
+  "install": "npm ci",
+  "build": "npm run build",
+  "migrate": "npm run db:migrate",
+  "tasks": { "seed": "node seed.js" },
+  "port": 3000
+}
 ```
 
-| Field | Meaning |
-|---|---|
-| `run` | The command that starts the app. It is offered first. The detected commands stay as alternatives. |
-| `tasks` | Task name to command. When present, these are the app's tasks instead of the detected ones. |
-| `update` | The project's own update command. An update runs it in place of the install, build and migrate tasks. See [Your own update command](#your-own-update-command). |
-| `port` | The port the app listens on. Sets PORT, unless the linked env file sets PORT: the file wins, so editing it there takes effect. |
+| Field | Meaning | When it runs |
+|---|---|---|
+| `run` | Starts the app. | Every start, restart and reboot |
+| `install` | Installs the packages. | In an update, when they changed |
+| `build` | Builds the app. | In every update |
+| `migrate` | Applies pending database migrations. | In an update, when one was added or changed |
+| `update` | The project's own way to update, in place of the three above. See [Your own update command](#your-own-update-command). | In every update |
+| `tasks` | Any other command, by name. | Only when you run it |
+| `port` | The port the app listens on. Sets PORT, unless the linked env file sets PORT: the file wins, so editing it there takes effect. | |
+
+All fields are optional. With a file, the app's tasks are the ones it names. What Keeprun finds in
+the project otherwise is listed apart, and never runs by itself. A command Keeprun does not know,
+or a step under `tasks`, is an error that says what to change.
+
+**Programs.** A first word that is a file in the project folder (`start.cmd`) stays as written. Any
+other program is looked up on PATH and saved with its full path, so it works for the service. In a
+Python project, `python`, `pip` and the programs of its packages (`uvicorn`, `alembic`) are those
+of its virtual environment: `.venv`, `venv` or `env`. `"install": "pip install -r requirements.txt"`
+makes `.venv` when there is none. `uv sync` works too.
+
+**Later changes.** An update reads the pulled file and takes over what changed in it: a new `build`
+command runs in that same update, and a task the file no longer has goes. A command you changed in
+Keeprun stays, until the file changes that same command. The port and the account the app runs as
+never change this way. When the file has a mistake, the update stops before it runs anything, and
+the app keeps running as it was. `keeprun set <app> --from-file` takes over everything in the file
+now, and is how an app added before the project had one starts to follow it. When the file is
+deleted, the app keeps its settings.
+
+`keeprun check` finds mistakes in the file before it ships. The [playbook](playbook.md) has the
+rules.
 
 ### Commands per mode
 
-The same project often runs one way on a developer's machine and another on a server. `run`,
-any task, and the `command` of `update` can name a command per mode instead of one for all:
+The same project often runs one way on a developer's machine and another on a server. Every
+command, also the `command` of `update`, can name one per mode instead of one for all:
 
 ```json
 {
   "run": { "demo": "npm run dev", "production": "start.cmd" },
-  "tasks": { "setup": "start.cmd setup", "seed": { "demo": "npm run seed" } }
+  "install": "npm ci",
+  "tasks": { "seed": { "demo": "npm run seed" } }
 }
 ```
 
 Mode names are yours: `demo`, `production`, `staging`. Keeprun takes the commands of the mode
 given with `keeprun add --mode <name>`, or else of the mode set once for your account with
 `keeprun mode <name>` (also used by the desktop app and the MCP server). A plain string is the
-command for every mode. A task with no command for the mode is left out, and `keeprun add` says
+command for every mode. A step or task with no command for the mode is left out, and `keeprun add` says
 so. When the file names several modes and none is chosen, `keeprun add` stops and lists them: it
 never picks one for you, because the wrong one can, say, point an app at its production
 database. A file that names only one mode needs no choice. `keeprun detect` shows the modes and
-the one in use. Keeprun 0.10 and older read only plain strings and report such a file as not
-valid.
-
-All fields are optional. `keeprun.json` wins over the `package.json` key, and the Add dialog says
-when both exist. A file that does not parse is reported and ignored. A command whose first word is
-a file in the project folder (`start.cmd`) is kept as written, any other is resolved to a full path
-on PATH, as detected commands are. Tasks run only on demand, also one named `update`: only
-the `update` field makes a command part of an update. The file is read when the app is added, from
-a folder or a fresh clone. When it changes later, the Overview tab and `keeprun status` say what
-differs, and `keeprun set <app> --from-file` uses it: the start command, the tasks it names and the
-update command. Tasks of your own stay, and the port stays as it is.
-
-`keeprun init` writes the file and `keeprun check` finds mistakes in it before it ships. The
-[playbook](playbook.md) has the rules.
-
-Keeprun 0.10 and older do not know `update` and report a file that has it as not valid, so update
-Keeprun first.
+the one in use. The app stays in its mode: an update takes that mode's commands from the file.
 
 ## Tasks
 
@@ -283,19 +302,20 @@ pushes: the pull is a fast-forward, and a branch with local changes or its own c
 reported, not touched.
 
 - **What runs.** `keeprun update <app>` and **Update and restart** fast-forward the branch,
-  then run the `install` task when a lockfile or other dependency list changed, the build task
-  when the app has one, the migrate task when a migration changed, and restart the app when it
-  runs. Each task shows in the app's task log. Git runs as you, with your credentials: in the
-  desktop app or the CLI, never in the agent.
-- **After a failed step.** The new commits are already checked out, so the next pull brings
-  nothing. In the desktop app, **Try again** on the Git row runs the steps the failed update
-  still owed, the install and the migration included. The CLI prints the `kr run` lines for
-  the tasks that did not finish. Quitting the desktop app while an update runs waits for the
-  update to end.
+  then run `install` when a lockfile or other dependency list changed, `build` when the app has
+  one, `migrate` when a migration changed, and restart the app when it runs. The Tasks tab and
+  `keeprun tasks <app>` show which commands these are. Each task shows in the app's task log. Git runs as you, with your credentials: in the
+  desktop app or the CLI, never in the agent. The steps after the pull run in the agent, so
+  closing the terminal or the desktop app does not stop them.
+- **After a failed step.** The app runs on as it was. Keeprun knows the commit of the last update
+  that finished, so the next `keeprun update`, or **Try again** on the Git row, runs everything
+  that is still owed, the install and the migration included. An app that does not stay up on
+  the new code is a failed update too.
 - **Your own command instead.** A project that knows how it updates names one command, and
   Keeprun runs that in place of install, build and migrate. See
   [Your own update command](#your-own-update-command).
-- **The build task** is the saved task named `build`, or else the first one whose name or
+- **The build task** is `build` in `keeprun.json`. For an app without the file, it is the saved
+  task named `build`, or else the first one whose name or
   command says it builds: `npm run build`, `dotnet build`, `vite build` and similar. Watchers,
   dev servers and checks (`build:watch`, `build:dev`, `lint`) are never picked. The Add app
   dialog saves an app's `build` script as a task. A development server (`npm run dev`,
@@ -318,7 +338,8 @@ reported, not touched.
   notification area with the window closed: it checks such apps every 15 minutes whatever the
   background check preference says, and sends a Windows notification with what an update did
   or why it stopped. Nothing updates while the desktop app is closed.
-- **While it builds.** By default the app keeps running during the build and restarts once
+- **While it builds.** A .NET, Rust or Go app is stopped for its build and started again, since
+  Windows locks a program that runs. Any other app keeps running during the build and restarts once
   the chain is done, so a failed step leaves it on the code it runs. Some tools, Next.js among
   them, write the new build over the files the running app serves, which breaks it until the
   build ends, and leaves it broken when the build fails. For such an app turn on **Stop the app

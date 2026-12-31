@@ -145,9 +145,9 @@ img { max-width: 100%; height: auto; display: block; }
 /* Sections */
 .kicker { margin: 0 0 10px; color: var(--accent); font-weight: 650; font-size: 13.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 section h2 { font-size: clamp(28px, 4.2vw, 42px); font-weight: 720; letter-spacing: -0.03em; max-width: 24ch; }
-.problem, .features, .security, .cli, .dev, .faq { padding-top: 112px; }
+.problem, .features, .file, .security, .cli, .dev, .faq { padding-top: 112px; }
 /* A header link lands on the kicker, just under the nav: each section cancels its own top padding. */
-.problem, .features, .security, .cli, .dev, .faq { scroll-margin-top: -112px; }
+.problem, .features, .file, .security, .cli, .dev, .faq { scroll-margin-top: -112px; }
 .how, .fleet, .final { scroll-margin-top: -96px; }
 
 .cols { display: grid; gap: 20px; margin-top: 36px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }

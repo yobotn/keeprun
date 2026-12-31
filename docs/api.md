@@ -29,7 +29,8 @@ The table below is the complete list.
 | DELETE | `/apps/{id}/migration` | | `AppView`. The database is up to date: clears `migration` without running anything. |
 | DELETE | `/apps/{id}/build` | | `AppView`. The app is built, e.g. from a terminal: the checked-out commit counts as built. |
 | POST | `/apps/{id}/tasks/stop` | | `AppView`. Ends the task's process tree. |
-| GET | `/apps/{id}/logs/recent` | `?tail=200` | `LogLine[]` |
+| POST | `/apps/{id}/update` | `{commits, dependencies, migrations, restart, migrate, settings?}`, all optional: what a pull changed | `{started, app}`. Runs the steps the checked-out code needs, see `update` in the app. Call it after the pull: the agent never pulls. `started` is false when nothing is owed. 409 while a task or an update runs. |
+| GET | `/apps/{id}/logs/recent` | `?tail=200`, `&run=previous` for the run before this one | `LogLine[]` |
 | WS | `/apps/{id}/logs` | `?token=` | Buffered lines, then live `LogLine` JSON messages |
 | GET | `/apps/{id}/issue` | | `{issue, prompt}`: errors the app printed while running, and a prompt for a coding agent. Both null when there are none. |
 | DELETE | `/apps/{id}/issue` | | `AppView`. Dismisses the issue; a new error starts a new one. |
@@ -60,7 +61,12 @@ NewApp = {
   update_task?: string | null;                       // saved task an update runs in place of install,
                                                      // build and migrate. PATCH "" turns it off.
   update_self_restart?: boolean;                     // that task restarts the app itself; default false
+  project?: Applied | null;                          // what the app took from its keeprun.json
 }
+// The commands as they stand in keeprun.json: "run", "install", "build", "migrate", "update" and
+// the tasks. An update compares the file with them. PATCH with no commands: the app no longer
+// follows the file.
+Applied = { mode?: string; commands: Record<string, string>; update_restarts?: boolean }
 AppView = NewApp & {
   id: string;
   disabled: boolean;                                 // switched off: cannot start, never autostarts
@@ -82,14 +88,22 @@ AppView = NewApp & {
   stop_to_build: boolean;                            // stop the app while an update builds it
   migration: MigrationStatus | null;                 // the database seems to need migrating
   build: BuildStatus | null;                         // null without a build task or update_task, or a Git folder
+  steps: Record<string, string>;                     // the saved tasks an update runs: install, build, migrate, update
+  deployed?: string;                                 // commit of the last update that finished
+  update_owed?: boolean;                             // the checked-out commit is another one: POST /update runs the steps
+  update?: UpdateRun;                                // the running or last update
   notices?: Notice[];                                // what will make a start or a task fail, checked every 10 seconds
   failure?: string;                                  // why the app is "failed" when its start or before-start task failed. Absent after crashes in a row
   restart_needed?: boolean;                          // folder, command or environment changed since this run started
 }
 // kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use"
-//       | "project_file" (keeprun.json changed since the app was added, or is not valid).
+//       | "secret_unreadable" (enter its value again)
+//       | "project_file" (keeprun.json changed since the last update, is not used, or is not valid).
 // text says what is wrong and what to do. fix is a command for a terminal, when one fixes it.
 Notice = { kind: string; text: string; fix?: string }
+// step: "install", "stop", "build", "migrate", "update", "start" or "restart".
+UpdateRun = { running: boolean; step: string | null; started_at: number; finished_at: number | null;
+              commit: string; commits: number; failed: string | null; error: string | null; tries: number }
 // stale: the checked-out commit is not the one the last build through Keeprun came from.
 BuildStatus = { task: string; commit: string; built_commit: string | null; built_at: number | null; stale: boolean }
 // error: an output line of this run that says the schema is behind (strong). new_files:
