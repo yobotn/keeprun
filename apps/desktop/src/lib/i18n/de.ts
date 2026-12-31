@@ -160,6 +160,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "Prompt zur Fehlerbehebung für {name} kopieren",
   "tray.copied": "Prompt kopiert. Füge ihn in deinen Coding-Agenten ein.",
   "tray.quitWaits": "Eine App wird gerade aktualisiert. Keeprun wird beendet, sobald das Update fertig ist.",
+  "tray.notRunning": "{name} läuft nicht",
+  "tray.notRunningBody": "Öffne Keeprun, um den Grund zu sehen.",
 
   // Overview
   "overview.restarting": "Mit Code {code} beendet. Neustart in {seconds}s (Versuch {attempt}).",
@@ -355,6 +357,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "Aufgabe",
   "logs.taskBadgeHint": "Aufgabenausgabe",
   "logs.latest": "Neueste",
+  "logs.previous": "Voriger Lauf",
+  "logs.previousHint": "Ausgabe des Laufs vor diesem anzeigen",
+  "logs.noPrevious": "Kein früherer Lauf.",
 
   // Tasks
   "tasks.intro":

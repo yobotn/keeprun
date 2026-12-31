@@ -160,6 +160,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "Herstelprompt voor {name} kopiëren",
   "tray.copied": "Prompt gekopieerd. Plak hem in je codeeragent.",
   "tray.quitWaits": "Er wordt een app bijgewerkt. Keeprun sluit af zodra de update klaar is.",
+  "tray.notRunning": "{name} draait niet",
+  "tray.notRunningBody": "Open Keeprun om te zien waarom.",
 
   // Overview
   "overview.restarting": "Afgesloten met code {code}. Opnieuw starten over {seconds}s (poging {attempt}).",
@@ -355,6 +357,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "taak",
   "logs.taskBadgeHint": "Taakuitvoer",
   "logs.latest": "Nieuwste",
+  "logs.previous": "Vorige run",
+  "logs.previousHint": "Uitvoer van de run voor deze tonen",
+  "logs.noPrevious": "Geen eerdere run.",
 
   // Tasks
   "tasks.intro":

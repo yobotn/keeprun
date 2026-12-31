@@ -256,7 +256,7 @@ export interface AppView extends AppSpec {
 
 /** Something about the folder, a command or the port that will make a start or a task fail. */
 export interface Notice {
-  kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use" | "project_file";
+  kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use" | "project_file" | "secret_unreadable";
   /** What is wrong and what to do. From the agent, in English. */
   text: string;
   /** A command that fixes it, to copy into a terminal. */
@@ -385,7 +385,7 @@ export interface LogLine {
   task?: boolean;
   /** Error or warning by the text of the line; null for other lines. Absent from older agents. */
   level?: "error" | "warn" | null;
-  /** The first line of a run the user started: the app output shown before it goes. */
+  /** The first line of a run, or of a task: the output shown before it goes. */
   new_run?: boolean;
 }
 
@@ -590,6 +590,8 @@ export const api = {
   dismissBuild: (id: string) => call<AppView>("DELETE", `/apps/${enc(id)}/build`),
   endOutside: (id: string) => call<AppView>("POST", `/apps/${enc(id)}/outside/end`),
   events: (id: string, limit = 100) => call<AppEvent[]>("GET", `/apps/${enc(id)}/events?limit=${limit}`),
+  /** Output of the run before the current one. */
+  previousLogs: (id: string) => call<LogLine[]>("GET", `/apps/${enc(id)}/logs/recent?run=previous&tail=${config.logMaxLines}`),
   async logSocket(id: string): Promise<LogFeed> {
     return new LogFeed(id);
   },
@@ -680,6 +682,9 @@ export interface TrayText {
   copied: string;
   /** Notification when Quit waits for the update of an app to end. */
   quitWaits: string;
+  /** Notification when an app stops running for good: "{name} is not running". */
+  notRunning: string;
+  notRunningBody: string;
 }
 
 export const config = {

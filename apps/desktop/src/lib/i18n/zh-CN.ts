@@ -160,6 +160,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "复制 {name} 的修复提示词",
   "tray.copied": "已复制提示词。请粘贴到你的编程智能体中。",
   "tray.quitWaits": "有应用正在更新。更新结束后 Keeprun 将退出。",
+  "tray.notRunning": "{name} 未在运行",
+  "tray.notRunningBody": "打开 Keeprun 查看原因。",
 
   // 概述
   "overview.restarting": "已退出，代码为 {code}。将在 {seconds} 秒后重启(第 {attempt} 次尝试)。",
@@ -354,6 +356,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "任务",
   "logs.taskBadgeHint": "任务输出",
   "logs.latest": "最新",
+  "logs.previous": "上次运行",
+  "logs.previousHint": "显示本次运行之前那次的输出",
+  "logs.noPrevious": "没有更早的运行。",
 
   // 任务
   "tasks.intro":

@@ -4,6 +4,7 @@ use crate::dpapi;
 use anyhow::{Context, Result};
 use keeprun_core::model::{AppSpec, Event, EventKind};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -15,8 +16,13 @@ pub struct Db {
     unreadable: Mutex<Vec<String>>,
 }
 
+/// Secrets that could not be decrypted, as stored. Kept until the user enters them again.
+pub type Locked = BTreeMap<String, String>;
+
 pub struct StoredApp {
+    /// A secret in `locked` is empty here.
     pub spec: AppSpec,
+    pub locked: Locked,
     pub desired_running: bool,
 }
 
@@ -75,25 +81,34 @@ impl Db {
         }
     }
 
-    fn encode(spec: &AppSpec) -> Result<String> {
+    fn encode(spec: &AppSpec, locked: &Locked) -> Result<String> {
         let mut s = spec.clone();
         for (k, v) in s.env.iter_mut() {
-            if spec.secrets.contains(k) {
+            if let Some(stored) = locked.get(k).filter(|_| v.is_empty()) {
+                *v = stored.clone();
+            } else if spec.secrets.contains(k) {
                 *v = dpapi::encrypt(v)?;
             }
         }
         Ok(serde_json::to_string(&s)?)
     }
 
-    fn decode(json: &str) -> Result<AppSpec> {
+    fn decode(json: &str) -> Result<(AppSpec, Locked)> {
         let mut s: AppSpec = serde_json::from_str(json)?;
         let secrets = s.secrets.clone();
+        let mut locked = Locked::new();
         for (k, v) in s.env.iter_mut() {
             if secrets.contains(k) {
-                *v = dpapi::decrypt(v).with_context(|| format!("Env {k} of app {}", s.id))?;
+                match dpapi::decrypt(v) {
+                    Ok(plain) => *v = plain,
+                    Err(e) => {
+                        tracing::error!(app = %s.id, "cannot read the secret {k}: {e:#}");
+                        locked.insert(k.clone(), std::mem::take(v));
+                    }
+                }
             }
         }
-        Ok(s)
+        Ok((s, locked))
     }
 
     /// Ids of the saved apps the last `load_apps` could not read.
@@ -110,13 +125,13 @@ impl Db {
         for row in rows {
             let (json, desired_running) = row?;
             match Self::decode(&json) {
-                Ok(spec) => out.push(StoredApp {
+                Ok((spec, locked)) => out.push(StoredApp {
                     spec,
+                    locked,
                     desired_running,
                 }),
                 Err(e) => {
                     tracing::error!("skipping app: {e:#}");
-                    // The id is plain text in the row, also when a secret cannot be read.
                     let id = serde_json::from_str::<serde_json::Value>(&json)
                         .ok()
                         .and_then(|v| v.get("id")?.as_str().map(str::to_string))
@@ -133,16 +148,16 @@ impl Db {
         let now = crate::supervisor::now_ms() as i64;
         self.conn.lock().unwrap().execute(
             "INSERT INTO apps (id, spec, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![spec.id, Self::encode(spec)?, now],
+            params![spec.id, Self::encode(spec, &Locked::new())?, now],
         )?;
         Ok(())
     }
 
-    pub fn update_app(&self, spec: &AppSpec) -> Result<()> {
+    pub fn update_app(&self, spec: &AppSpec, locked: &Locked) -> Result<()> {
         let now = crate::supervisor::now_ms() as i64;
         self.conn.lock().unwrap().execute(
             "UPDATE apps SET spec = ?2, updated_at = ?3 WHERE id = ?1",
-            params![spec.id, Self::encode(spec)?, now],
+            params![spec.id, Self::encode(spec, locked)?, now],
         )?;
         Ok(())
     }
@@ -152,6 +167,15 @@ impl Db {
         conn.execute("DELETE FROM apps WHERE id = ?1", [id])?;
         conn.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
         Ok(())
+    }
+
+    /// Whether the app should run: the user started it and did not stop it since.
+    pub fn desired_running(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.lock().unwrap().query_row(
+            "SELECT desired_running FROM apps WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn set_desired_running(&self, id: &str, running: bool) -> Result<()> {
@@ -209,7 +233,6 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    #[allow(dead_code)]
     pub fn app_exists(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -267,7 +290,31 @@ mod tests {
         db.set_desired_running("a", true).unwrap();
         let apps = db.load_apps().unwrap();
         assert_eq!(apps[0].spec, spec);
-        assert!(apps[0].desired_running);
+        assert!(apps[0].desired_running && apps[0].locked.is_empty());
+
+        // A secret from another computer: the app stays, and saving something else keeps it.
+        let damaged = raw.replace(&raw_secret(&raw), "dpapi:00ff");
+        let set = |json: &str| {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("UPDATE apps SET spec = ?1", [json])
+                .unwrap()
+        };
+        set(&damaged);
+        let mut app = db.load_apps().unwrap().remove(0);
+        assert!(db.unreadable().is_empty());
+        assert_eq!(app.spec.env["TOKEN"], "");
+        assert_eq!(app.locked["TOKEN"], "dpapi:00ff");
+        app.spec.name = "B".into();
+        db.update_app(&app.spec, &app.locked).unwrap();
+        let app = db.load_apps().unwrap().remove(0);
+        assert_eq!((app.spec.name.as_str(), app.locked.len()), ("B", 1));
+    }
+
+    fn raw_secret(json: &str) -> String {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        v["env"]["TOKEN"].as_str().unwrap().to_string()
     }
 
     #[test]

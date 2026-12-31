@@ -5,7 +5,7 @@
 //! stopped stays stopped. Agent shutdown does not change desired state.
 
 use crate::copies;
-use crate::db::Db;
+use crate::db::{Db, Locked};
 use crate::health;
 use crate::job::{self, Job};
 use anyhow::{anyhow, Result};
@@ -13,9 +13,9 @@ use keeprun_core::issue::{self, IssueTracker, Levels};
 use keeprun_core::model::{
     changed_keys, read_env_file, slugify, valid_auto_update, AppSpec, AppState, AppView,
     BuildStatus, EnvFileStatus, Event, EventKind, FreePort, FreePortRequest, HealthStatus,
-    IssueReport, LogLine, MigrationStatus, NewApp, Notice, OutsideCopy, PortHolder, PortKind,
-    PortMismatch, PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats, Stream,
-    TaskRun, TaskSpec, UpdateApp,
+    IssueReport, LogLine, MigrationStatus, NewApp, Notice, NoticeKind, OutsideCopy, PortHolder,
+    PortKind, PortMismatch, PortUse, PortsReport, ProcUse, RestartPolicy, RunPhase, RunTask, Stats,
+    Stream, TaskRun, TaskSpec, UpdateApp,
 };
 use keeprun_core::phase::PhaseTracker;
 use keeprun_core::Settings;
@@ -31,6 +31,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::broadcast;
 
 const LOG_BUFFER_LINES: usize = 2000;
+/// Failed starts after the agent started before the user is told, for an app without a limit.
+const BOOT_TRIES: u32 = 5;
 const LOG_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// A run longer than this resets the restart counter.
 const STABLE_RUN: Duration = Duration::from_secs(60);
@@ -105,6 +107,9 @@ pub struct Supervisor {
 
 struct Managed {
     spec: RwLock<AppSpec>,
+    /// Secrets that could not be read, as stored. The app does not start until they are
+    /// entered again.
+    locked: Mutex<Locked>,
     rt: Mutex<Runtime>,
     logs: LogHub,
     task: Mutex<TaskSlot>,
@@ -210,13 +215,25 @@ struct Runtime {
     /// The folder, command or environment changed since this run started: it still runs on
     /// the old ones.
     restart_needed: bool,
+    /// Started with the agent, and not up for long since: tried again until it is. What it
+    /// needs, such as a database on this or another computer, may come up later.
+    boot: bool,
+    /// The user was told that the app does not come up after the agent started.
+    boot_told: bool,
+    /// The task before start has not succeeded for this start yet.
+    owes_prestart: bool,
 }
 
 pub struct LogHub {
     tx: broadcast::Sender<LogLine>,
+    /// The current run, and the last task.
     buffer: Mutex<VecDeque<LogLine>>,
-    /// The user started a run and its first line was not added yet.
+    /// The app output of the run before the current one.
+    previous: Mutex<VecDeque<LogLine>>,
+    /// A run began and its first line was not added yet.
     fresh: AtomicBool,
+    /// The same for a task.
+    fresh_task: AtomicBool,
     file: Mutex<Option<(PathBuf, File)>>,
     /// Errors in the app output of the current run. Task output does not count.
     issue: Mutex<IssueTracker>,
@@ -228,9 +245,56 @@ pub struct LogHub {
     phase: Mutex<PhaseTracker>,
 }
 
+/// How much of the log file is read for the last run when the agent starts.
+const TAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+/// The app output of the last run in a log file, so a crash before a restart of the computer
+/// can still be read.
+fn last_run(path: &std::path::Path) -> VecDeque<LogLine> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut bytes = vec![];
+    let _ = File::open(path).and_then(|mut f| {
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))?;
+        f.take(TAIL_BYTES).read_to_end(&mut bytes)
+    });
+    let mut levels = Levels::default();
+    let mut lines: Vec<LogLine> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, ' ');
+            let ts = parts.next()?.parse().ok()?;
+            let stream = match parts.next()? {
+                "out" => Stream::Stdout,
+                "err" => Stream::Stderr,
+                "sys" => Stream::System,
+                _ => return None,
+            };
+            let text = parts.next().unwrap_or_default().to_string();
+            Some(LogLine {
+                ts,
+                level: (stream != Stream::System)
+                    .then(|| levels.next(&text))
+                    .flatten(),
+                stream,
+                text,
+                task: false,
+                new_run: false,
+            })
+        })
+        .collect();
+    let start = lines
+        .iter()
+        .rposition(|l| l.stream == Stream::System && l.text.starts_with("Started: "))
+        .unwrap_or(0);
+    lines.drain(..start.max(lines.len().saturating_sub(LOG_BUFFER_LINES)));
+    lines.into()
+}
+
 impl LogHub {
     fn new(dir: PathBuf) -> Self {
         let (tx, _) = broadcast::channel(1024);
+        let previous = last_run(&dir.join("current.log"));
         let file = std::fs::create_dir_all(&dir).ok().and_then(|_| {
             let path = dir.join("current.log");
             OpenOptions::new()
@@ -243,7 +307,9 @@ impl LogHub {
         LogHub {
             tx,
             buffer: Mutex::new(VecDeque::with_capacity(LOG_BUFFER_LINES)),
+            previous: Mutex::new(previous),
             fresh: AtomicBool::new(false),
+            fresh_task: AtomicBool::new(false),
             file: Mutex::new(file),
             issue: Mutex::default(),
             migration: Mutex::default(),
@@ -252,12 +318,23 @@ impl LogHub {
         }
     }
 
-    /// A run the user starts shows alone: the app output of earlier runs leaves the buffer,
-    /// and the next line tells open log views to drop it too. Task output stays, and the
-    /// log file keeps every run.
+    /// A run shows alone, whatever started it: the output of the run before moves aside, where
+    /// it can still be read, and the next line tells open log views to drop it too. The log
+    /// file keeps every run.
     fn new_run(&self) {
-        self.buffer.lock().unwrap().retain(|l| l.task);
+        let mut buffer = self.buffer.lock().unwrap();
+        let (task, app): (VecDeque<_>, VecDeque<_>) = buffer.drain(..).partition(|l| l.task);
+        *buffer = task;
+        if !app.is_empty() {
+            *self.previous.lock().unwrap() = app;
+        }
         self.fresh.store(true, Ordering::Relaxed);
+    }
+
+    /// The same for a task: the output of the one before it goes.
+    fn new_task(&self) {
+        self.buffer.lock().unwrap().retain(|l| !l.task);
+        self.fresh_task.store(true, Ordering::Relaxed);
     }
 
     pub fn push(&self, stream: Stream, text: String) {
@@ -265,17 +342,12 @@ impl LogHub {
     }
 
     /// Add a line of output. `stale` marks output of an earlier run that arrives after the
-    /// next run has started, e.g. from a pipe a crashed tree still held. It is shown with a
-    /// "(previous run)" prefix and does not count towards the new run's errors or phase.
+    /// next run has started, e.g. from a pipe a crashed tree still held. It joins that run's
+    /// output and does not count towards the new run's errors or phase.
     fn push_line(&self, stream: Stream, text: String, task: bool, stale: bool) {
         // Terminal codes such as colors or `ESC[?25h` (show the cursor) mean nothing here.
         let text = if text.contains('\u{1b}') {
             issue::strip_ansi(&text)
-        } else {
-            text
-        };
-        let text = if stale {
-            format!("(previous run) {text}")
         } else {
             text
         };
@@ -294,8 +366,23 @@ impl LogHub {
             text,
             task,
             level,
-            new_run: !task && !stale && self.fresh.swap(false, Ordering::Relaxed),
+            new_run: !stale
+                && if task {
+                    self.fresh_task.swap(false, Ordering::Relaxed)
+                } else {
+                    self.fresh.swap(false, Ordering::Relaxed)
+                },
         };
+        if stale {
+            let mut previous = self.previous.lock().unwrap();
+            if previous.len() == LOG_BUFFER_LINES {
+                previous.pop_front();
+            }
+            previous.push_back(line.clone());
+            drop(previous);
+            self.write_file(&line);
+            return;
+        }
         {
             let mut buf = self.buffer.lock().unwrap();
             if buf.len() == LOG_BUFFER_LINES {
@@ -303,7 +390,7 @@ impl LogHub {
             }
             buf.push_back(line.clone());
         }
-        if !task && !stale && stream != Stream::System {
+        if !task && stream != Stream::System {
             self.issue.lock().unwrap().feed(&line.text, line.ts);
             self.phase.lock().unwrap().feed(&line.text, line.ts);
             if migrate::is_pending(&line.text) {
@@ -354,6 +441,15 @@ impl LogHub {
             .collect()
     }
 
+    /// The last `tail` lines of the run before the current one.
+    pub fn previous(&self, tail: usize) -> Vec<LogLine> {
+        let buf = self.previous.lock().unwrap();
+        buf.iter()
+            .skip(buf.len().saturating_sub(tail))
+            .cloned()
+            .collect()
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<LogLine> {
         self.tx.subscribe()
     }
@@ -375,6 +471,18 @@ impl Supervisor {
 }
 
 impl Managed {
+    /// Why the app cannot start, when a secret of it cannot be read.
+    fn locked_error(&self) -> Option<String> {
+        let locked = self.locked.lock().unwrap();
+        let names: Vec<&str> = locked.keys().map(String::as_str).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "Windows cannot decrypt {} on this computer, so the app does not start. Enter the value again in the Environment tab, or remove the variable.",
+                names.join(", ")
+            )
+        })
+    }
+
     fn state(&self) -> AppState {
         self.rt.lock().unwrap().state.unwrap_or(AppState::Stopped)
     }
@@ -557,7 +665,7 @@ impl Managed {
             port_mismatch,
             phase,
             notices: self.notices.lock().unwrap().clone(),
-            failure: (state == AppState::Failed)
+            failure: (state == AppState::Failed || state == AppState::Restarting)
                 .then(|| rt.failure.clone())
                 .flatten(),
             restart_needed: state.is_active() && rt.restart_needed,
@@ -600,7 +708,10 @@ impl Supervisor {
         {
             let mut apps = sup.apps.write().unwrap();
             for stored in sup.db.load_apps()? {
-                apps.insert(stored.spec.id.clone(), sup.managed(stored.spec));
+                apps.insert(
+                    stored.spec.id.clone(),
+                    sup.managed(stored.spec, stored.locked),
+                );
             }
         }
         Ok(sup)
@@ -611,7 +722,18 @@ impl Supervisor {
         for stored in self.db.load_apps()? {
             if stored.desired_running && stored.spec.autostart && !stored.spec.disabled {
                 if let Ok(m) = self.get(&stored.spec.id) {
-                    if let Some(generation) = Self::begin(&m, None, false) {
+                    if let Some(msg) = m.locked_error() {
+                        {
+                            let mut rt = m.rt.lock().unwrap();
+                            rt.state = Some(AppState::Failed);
+                            rt.failure = Some(msg.clone());
+                        }
+                        self.failed(&m, EventKind::StartFailed, msg);
+                        continue;
+                    }
+                    let why = "Started with the agent.".to_string();
+                    if let Some(generation) = Self::begin(&m, None, false, Some(why)) {
+                        m.rt.lock().unwrap().boot = true;
                         tracing::info!(app = %stored.spec.id, "autostart");
                         let _ = self.launch(&m, generation, Trigger::Boot);
                     }
@@ -621,7 +743,7 @@ impl Supervisor {
         Ok(())
     }
 
-    fn managed(&self, spec: AppSpec) -> Arc<Managed> {
+    fn managed(&self, spec: AppSpec, locked: Locked) -> Arc<Managed> {
         let logs = LogHub::new(self.settings.logs_dir().join(&spec.id));
         let fingerprint = std::fs::read_to_string(self.fingerprint_path(&spec.id))
             .ok()
@@ -632,6 +754,7 @@ impl Supervisor {
             .and_then(|t| t.trim().parse().ok());
         Arc::new(Managed {
             spec: RwLock::new(spec),
+            locked: Mutex::new(locked),
             rt: Mutex::new(Runtime {
                 auto_port,
                 ..Runtime::default()
@@ -674,6 +797,20 @@ impl Supervisor {
             .add_event(id, kind, &message.into(), user.as_deref())
         {
             tracing::warn!("cannot write event: {e:#}");
+        }
+    }
+
+    /// The app does not run and nothing starts it again soon: an event, and an error in the
+    /// Windows Event Log for whoever watches the server.
+    fn failed(&self, m: &Managed, kind: EventKind, msg: String) {
+        let (id, name) = {
+            let s = m.spec.read().unwrap();
+            (s.id.clone(), s.name.clone())
+        };
+        m.logs.push(Stream::System, msg.clone());
+        self.event(&id, kind, msg.clone());
+        if self.settings.env == keeprun_core::Env::Prod {
+            crate::eventlog::app_failed(&format!("The app {name} ({id}) does not run. {msg}"));
         }
     }
 
@@ -898,13 +1035,14 @@ impl Supervisor {
             self.db.insert_app(&spec).map_err(|e| {
                 if format!("{e:#}").contains("UNIQUE") {
                     SupError::Conflict(format!(
-                        "An app with id \"{id}\" exists in the database but could not be loaded. Check agent.log."
+                        "An app with id \"{id}\" is saved but could not be read. Remove it first: keeprun remove {id}"
                     ))
                 } else {
                     SupError::Internal(e)
                 }
             })?;
-            apps.insert(id.clone(), self.managed(spec));
+            self.forget_state(&id);
+            apps.insert(id.clone(), self.managed(spec, Locked::new()));
         }
         if let Ok(m) = self.get(&id) {
             self.check_migrations(&m);
@@ -1052,10 +1190,18 @@ impl Supervisor {
         if job::port_of(&env) != job::port_of(&Self::spec_env(&before)) {
             Self::port_taken(&self.apps.read().unwrap(), id, &env)?;
         }
+        // A secret that cannot be read stays as stored until a value is entered for it.
+        let locked: Locked = {
+            let mut l = m.locked.lock().unwrap().clone();
+            l.retain(|k, _| spec.env.get(k).is_some_and(String::is_empty));
+            l
+        };
+        spec.secrets.extend(locked.keys().cloned());
         if spec == before {
             return self.view(id);
         }
-        self.db.update_app(&spec)?;
+        self.db.update_app(&spec, &locked)?;
+        *m.locked.lock().unwrap() = locked;
         if spec.cwd != before.cwd {
             // Migrations and builds of the old folder say nothing about the new one.
             let _ = std::fs::remove_file(self.migrations_path(id));
@@ -1086,8 +1232,30 @@ impl Supervisor {
         self.view(id)
     }
 
+    /// What an app of this name knew about its folder says nothing about a new one.
+    fn forget_state(&self, id: &str) {
+        for p in [
+            self.migrations_path(id),
+            self.built_path(id),
+            self.fingerprint_path(id),
+            self.auto_port_path(id),
+        ] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
     pub fn remove(&self, id: &str) -> Result<(), SupError> {
-        let m = self.get(id)?;
+        let m = match self.get(id) {
+            Ok(m) => m,
+            // Saved but not readable, so not in the list: it can still be removed.
+            Err(_) if self.db.app_exists(id)? => {
+                self.db.delete_app(id)?;
+                let _ = self.db.load_apps();
+                tracing::info!(app = %id, "app that could not be read removed");
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         if m.state().is_active() {
             return Err(SupError::Conflict(format!(
                 "App \"{id}\" is running. Stop it before removing it."
@@ -1100,6 +1268,7 @@ impl Supervisor {
         }
         self.db.delete_app(id)?;
         self.apps.write().unwrap().remove(id);
+        self.forget_state(id);
         tracing::info!(app = %id, "app removed");
         Ok(())
     }
@@ -1136,6 +1305,10 @@ impl Supervisor {
         Ok(self.get(id)?.logs.recent(tail))
     }
 
+    pub fn previous_logs(&self, id: &str, tail: usize) -> Result<Vec<LogLine>, SupError> {
+        Ok(self.get(id)?.logs.previous(tail))
+    }
+
     pub fn subscribe_logs(
         &self,
         id: &str,
@@ -1155,7 +1328,10 @@ impl Supervisor {
                 "App \"{id}\" is disabled. Enable it before starting it."
             )));
         }
-        let Some(generation) = Self::begin(&m, None, true) else {
+        if let Some(msg) = m.locked_error() {
+            return Err(SupError::Conflict(msg));
+        }
+        let Some(generation) = Self::begin(&m, None, true, None) else {
             let s = m.state().to_string().to_lowercase();
             return Err(SupError::Conflict(format!("App \"{id}\" is already {s}.")));
         };
@@ -1313,7 +1489,13 @@ impl Supervisor {
     /// Claim a new run in one critical section, so two starts, or a start and a stop, cannot
     /// interleave. `expect` is the generation a restart timer was armed with: the run is only
     /// claimed when the app is still waiting on that timer. Without it, the app must be idle.
-    fn begin(m: &Managed, expect: Option<u64>, reset_restarts: bool) -> Option<u64> {
+    /// `why` says what started a run the user did not, as the first line of its output.
+    fn begin(
+        m: &Managed,
+        expect: Option<u64>,
+        reset_restarts: bool,
+        why: Option<String>,
+    ) -> Option<u64> {
         let mut rt = m.rt.lock().unwrap();
         match expect {
             Some(g) if rt.generation != g || rt.state != Some(AppState::Restarting) => return None,
@@ -1326,8 +1508,13 @@ impl Supervisor {
         rt.restart_needed = false;
         rt.exit_code = None;
         rt.next_restart_at = None;
+        m.logs.new_run();
+        if let Some(why) = why {
+            m.logs.push(Stream::System, why);
+        }
         if reset_restarts {
-            m.logs.new_run();
+            rt.boot = false;
+            rt.boot_told = false;
         }
         if reset_restarts && rt.restarts > 0 {
             let n = rt.restarts;
@@ -1419,9 +1606,8 @@ impl Supervisor {
             Ok(v) => v,
             Err(e) => {
                 let msg = format!("{e:#}");
-                m.logs.push(Stream::System, format!("Start failed: {msg}"));
-                self.event(&id, EventKind::StartFailed, msg.clone());
                 if trigger == Trigger::User {
+                    self.failed(m, EventKind::StartFailed, format!("Start failed: {msg}"));
                     let mut rt = m.rt.lock().unwrap();
                     if rt.generation == generation && rt.state == Some(AppState::Starting) {
                         rt.state = Some(AppState::Failed);
@@ -1432,6 +1618,8 @@ impl Supervisor {
                     return Err(SupError::BadRequest(msg));
                 }
                 // Boot and restarts keep trying, e.g. a network drive that mounts late.
+                m.logs.push(Stream::System, format!("Start failed: {msg}"));
+                self.event(&id, EventKind::StartFailed, msg);
                 self.after_exit(m, generation, None, Duration::ZERO);
                 return Ok(());
             }
@@ -1497,7 +1685,11 @@ impl Supervisor {
             Trigger::Restart => self.event(
                 &id,
                 EventKind::Restarted,
-                format!("Restarted after exit, attempt {restarts}{pid_s}"),
+                if restarts > 0 {
+                    format!("Restarted after exit, attempt {restarts}{pid_s}")
+                } else {
+                    format!("Restarted{pid_s}")
+                },
             ),
         }
         tracing::info!(app = %id, pid = ?pid, "started");
@@ -1577,6 +1769,7 @@ impl Supervisor {
         let count_reset = ran >= STABLE_RUN && rt.restarts > 0;
         if ran >= STABLE_RUN {
             rt.restarts = 0;
+            rt.boot = false;
         }
         let failed = code != Some(0);
         let restart = match spec.restart {
@@ -1596,12 +1789,16 @@ impl Supervisor {
             self.event(&spec.id, kind, format!("Exited with {code_s}"));
             return;
         }
+        if rt.boot {
+            drop(rt);
+            self.retry_boot(m, generation, format!("Exited with {code_s}."));
+            return;
+        }
         if spec.max_restarts > 0 && rt.restarts >= spec.max_restarts {
             rt.state = Some(AppState::Failed);
             drop(rt);
             let msg = format!("Exited with {code_s}. Gave up after {} restarts in a row. Check the logs, then Start.", spec.max_restarts);
-            m.logs.push(Stream::System, msg.clone());
-            self.event(&spec.id, EventKind::Failed, msg);
+            self.failed(m, EventKind::Failed, msg);
             return;
         }
         rt.restarts += 1;
@@ -1639,14 +1836,70 @@ impl Supervisor {
             msg,
         );
 
+        let why = format!("Restarted: the last run exited with {code_s} (attempt {n}{of}).");
+        self.start_later(m, generation, delay, why);
+    }
+
+    /// Start again after `delay`, unless something else happened to the app by then.
+    fn start_later(
+        self: &Arc<Self>,
+        m: &Arc<Managed>,
+        generation: u64,
+        delay: Duration,
+        why: String,
+    ) {
         let sup = self.clone();
         let m = m.clone();
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
-            if let Some(next) = Self::begin(&m, Some(generation), false) {
-                let _ = sup.spawn_run(&m, next, Trigger::Restart);
+            if let Some(next) = Self::begin(&m, Some(generation), false, Some(why)) {
+                // A task before start that failed runs again: without it the app would start
+                // on a database that was never migrated. One that succeeded does not.
+                let trigger = if m.rt.lock().unwrap().owes_prestart {
+                    Trigger::Boot
+                } else {
+                    Trigger::Restart
+                };
+                let _ = sup.launch(&m, next, trigger);
             }
         });
+    }
+
+    /// The app did not come up after the agent started. Keep trying, at least once a minute,
+    /// until it does: after a reboot nobody may be there to press Start once the database it
+    /// waits for is up. Said once, not on every try.
+    fn retry_boot(self: &Arc<Self>, m: &Arc<Managed>, generation: u64, how: String) {
+        let max = match m.spec.read().unwrap().max_restarts {
+            0 => BOOT_TRIES,
+            n => n,
+        };
+        let (delay, tell) = {
+            let mut rt = m.rt.lock().unwrap();
+            if rt.generation != generation {
+                return;
+            }
+            rt.restarts += 1;
+            let delay = backoff(rt.restarts);
+            rt.state = Some(AppState::Restarting);
+            rt.next_restart_at = Some(now_ms() + delay.as_millis() as u64);
+            let mut tell = false;
+            if rt.restarts > max {
+                tell = !std::mem::replace(&mut rt.boot_told, true);
+                rt.failure = Some(format!(
+                    "{how} The app has not come up since the agent started. Keeprun tries again every minute."
+                ));
+            }
+            (delay, tell.then(|| rt.failure.clone()).flatten())
+        };
+        match tell {
+            Some(msg) => self.failed(m, EventKind::Failed, msg),
+            None => m.logs.push(
+                Stream::System,
+                format!("{how} Trying again in {}s.", delay.as_secs()),
+            ),
+        }
+        let why = format!("Tried again after the agent started. Last time: {how}");
+        self.start_later(m, generation, delay, why);
     }
 
     /// User stop. The app stays stopped across agent restarts.
@@ -1754,6 +2007,9 @@ impl Supervisor {
         req: RunTask,
     ) -> Result<u64, SupError> {
         self.refuse_when_closing()?;
+        if let Some(msg) = m.locked_error() {
+            return Err(SupError::Conflict(msg));
+        }
         let spec = m.spec.read().unwrap().clone();
         let restart = req.restart;
         let start = req.start;
@@ -1797,6 +2053,7 @@ impl Supervisor {
             slot.seq
         };
 
+        m.logs.new_task();
         let (env, file) = m.effective_env(&spec);
         let env_error = file.and_then(Result::err);
         // As the same account as the app: it may be able to change what the task runs, and
@@ -1992,7 +2249,11 @@ impl Supervisor {
         else {
             return self.spawn_run(m, generation, trigger);
         };
-        m.rt.lock().unwrap().prestart = true;
+        {
+            let mut rt = m.rt.lock().unwrap();
+            rt.prestart = true;
+            rt.owes_prestart = true;
+        }
         m.logs
             .push(Stream::System, format!("Running task {task} before start"));
         let req = RunTask {
@@ -2007,7 +2268,7 @@ impl Supervisor {
                 let msg = format!(
                     "Not started: task {task}, which runs before start, did not start: {e}"
                 );
-                self.prestart_failed(m, generation, &msg);
+                self.prestart_failed(m, generation, &msg, trigger == Trigger::Boot);
                 return if trigger == Trigger::User {
                     Err(SupError::Conflict(msg))
                 } else {
@@ -2026,6 +2287,7 @@ impl Supervisor {
                     return;
                 }
                 rt.prestart = false;
+                rt.owes_prestart = code != Some(0);
             }
             if code == Some(0) {
                 let _ = sup.spawn_run(&m, generation, trigger);
@@ -2035,14 +2297,26 @@ impl Supervisor {
                     |c| format!("failed with exit code {c}"),
                 );
                 let msg = format!("Not started: task {task}, which runs before start, {how}.");
-                sup.prestart_failed(&m, generation, &msg);
+                // Stopped by hand: the user does not want it to run now.
+                let again = trigger == Trigger::Boot && code.is_some();
+                sup.prestart_failed(&m, generation, &msg, again);
             }
         });
         Ok(())
     }
 
-    fn prestart_failed(&self, m: &Managed, generation: u64, msg: &str) {
-        let id = m.spec.read().unwrap().id.clone();
+    fn prestart_failed(
+        self: &Arc<Self>,
+        m: &Arc<Managed>,
+        generation: u64,
+        msg: &str,
+        again: bool,
+    ) {
+        if again && m.spec.read().unwrap().restart != RestartPolicy::Never {
+            m.rt.lock().unwrap().prestart = false;
+            self.retry_boot(m, generation, msg.to_string());
+            return;
+        }
         {
             let mut rt = m.rt.lock().unwrap();
             if rt.generation != generation {
@@ -2054,8 +2328,7 @@ impl Supervisor {
                 rt.failure = Some(msg.to_string());
             }
         }
-        m.logs.push(Stream::System, msg.to_string());
-        self.event(&id, EventKind::StartFailed, msg);
+        self.failed(m, EventKind::StartFailed, msg.to_string());
     }
 
     fn migrations_path(&self, id: &str) -> PathBuf {
@@ -2208,7 +2481,18 @@ impl Supervisor {
         let spec = m.spec.read().unwrap().clone();
         let env = m.effective_env(&spec).0;
         let own: Vec<u32> = m.outside.lock().unwrap().iter().map(|c| c.pid).collect();
-        let found = crate::preflight::check(&spec, &env, m.state().is_active(), listening, &own);
+        let mut found =
+            crate::preflight::check(&spec, &env, m.state().is_active(), listening, &own);
+        if let Some(text) = m.locked_error() {
+            found.insert(
+                0,
+                Notice {
+                    kind: NoticeKind::SecretUnreadable,
+                    text,
+                    fix: None,
+                },
+            );
+        }
         *m.notices.lock().unwrap() = found;
     }
 
@@ -2496,12 +2780,32 @@ impl Supervisor {
                 result.err().unwrap_or_default()
             );
             m.logs.push(Stream::System, msg.clone());
-            self.event(&spec.id, EventKind::Restarted, msg);
+            self.event(&spec.id, EventKind::Restarted, msg.clone());
             tracing::warn!(app = %spec.id, "health check failed, restarting");
-            if let Err(e) = self.restart(&spec.id).await {
+            if let Err(e) = self.restart_unhealthy(m, &spec.id, msg).await {
                 tracing::warn!(app = %spec.id, "restart after failed health checks: {e}");
             }
         }
+    }
+
+    /// Restart as after a crash, not as a start by hand: a failed start is tried again, and
+    /// the task before start does not run again.
+    async fn restart_unhealthy(
+        self: &Arc<Self>,
+        m: &Arc<Managed>,
+        id: &str,
+        why: String,
+    ) -> Result<(), SupError> {
+        self.stop_inner(id).await?;
+        // The user may have stopped it meanwhile.
+        if self.db.desired_running(id)? && !self.closing.load(Ordering::SeqCst) {
+            if let Some(generation) = Self::begin(m, None, false, Some(why)) {
+                let (sup, m) = (self.clone(), m.clone());
+                crate::api::off_thread(move || sup.spawn_run(&m, generation, Trigger::Restart))
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Add what a running app's own processes listen on, and run, to its fingerprint.
@@ -3253,7 +3557,7 @@ mod tests {
         )
         .unwrap();
         let m = s.get(&id).unwrap();
-        let generation = Supervisor::begin(&m, None, true).unwrap();
+        let generation = Supervisor::begin(&m, None, true, None).unwrap();
         s.spawn_run(&m, generation, Trigger::User).unwrap();
         // The stop arrives before the shell has ended.
         m.rt.lock().unwrap().state = Some(AppState::Stopping);
@@ -3285,6 +3589,159 @@ mod tests {
         assert_eq!(s.view(&id).unwrap().task.unwrap().exit_code, Some(0));
         assert!(!s.view(&id).unwrap().state.is_active());
         assert!(matches!(s.start(&id), Err(SupError::Conflict(_))));
+    }
+
+    #[tokio::test]
+    async fn every_restart_shows_the_new_run_alone_and_keeps_the_last_one() {
+        let s = sup("runs");
+        let id = app(&s, "runs", "echo boom& exit 3", RestartPolicy::OnFailure, 1);
+        s.start(&id).unwrap();
+        wait_for(&s, &id, AppState::Failed, 10).await;
+        let logs = &s.get(&id).unwrap().logs;
+        let now = s.recent_logs(&id, 100).unwrap();
+        assert!(now[0].new_run, "{now:?}");
+        assert!(
+            now[0].text.contains("exited with code 3 (attempt 1 of 1)"),
+            "{now:?}"
+        );
+        assert_eq!(
+            now.iter()
+                .filter(|l| l.text.starts_with("Started:"))
+                .count(),
+            1
+        );
+        let before = s.previous_logs(&id, 100).unwrap();
+        assert!(before.iter().any(|l| l.text == "boom"), "{before:?}");
+        assert!(before.iter().any(|l| l.text.contains("Restarting in")));
+        // Late output of the run before joins it, not the new one.
+        logs.push_line(Stream::Stderr, "late".into(), false, true);
+        assert_eq!(s.previous_logs(&id, 1).unwrap()[0].text, "late");
+        assert!(!s
+            .recent_logs(&id, 100)
+            .unwrap()
+            .iter()
+            .any(|l| l.text == "late"));
+        // After an agent restart the last run is read back from the file.
+        let again = Supervisor::load(s.settings.clone()).unwrap();
+        let read = again.previous_logs(&id, 100).unwrap();
+        assert!(read.iter().any(|l| l.text == "boom"), "{read:?}");
+        assert!(again.recent_logs(&id, 100).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_last_task_stays_in_the_feed() {
+        let s = sup("task-logs");
+        let id = app(&s, "tasks", "x", RestartPolicy::Never, 5);
+        for text in ["one", "two"] {
+            let req = RunTask {
+                command: Some(format!("echo {text}")),
+                ..Default::default()
+            };
+            s.run_task(&id, req).unwrap();
+            wait_task(&s, &id, 10).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let lines = s.recent_logs(&id, 100).unwrap();
+        assert!(lines[0].task && lines[0].new_run, "{lines:?}");
+        assert!(lines.iter().any(|l| l.text == "two"));
+        assert!(!lines.iter().any(|l| l.text == "one"), "{lines:?}");
+    }
+
+    /// The computer restarted and the database is not up yet.
+    #[tokio::test]
+    async fn an_app_that_starts_with_the_agent_is_tried_until_it_runs() {
+        let s = sup("boot");
+        let dir = std::env::temp_dir().join(format!("keeprun-boot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = app(
+            &s,
+            "boot",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::OnFailure,
+            1,
+        );
+        let up = dir.join("database-is-up");
+        s.update(
+            &id,
+            UpdateApp {
+                cwd: Some(dir.clone()),
+                tasks: Some(vec![TaskSpec {
+                    name: "migrate".into(),
+                    command: "if not exist database-is-up exit 1".into(),
+                }]),
+                before_start: Some("migrate".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.db.set_desired_running(&id, true).unwrap();
+        s.autostart().unwrap();
+        // More tries than the limit of 1, and it says so once.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while s.view(&id).unwrap().failure.is_none() {
+            assert!(Instant::now() < deadline, "never told");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(s.view(&id).unwrap().state, AppState::Restarting);
+        std::fs::write(&up, "").unwrap();
+        assert_eq!(
+            wait_for(&s, &id, AppState::Running, 15).await,
+            AppState::Running
+        );
+        let failed = s.events(Some(&id), 50).unwrap();
+        assert_eq!(
+            failed
+                .iter()
+                .filter(|e| e.kind == EventKind::Failed)
+                .count(),
+            1
+        );
+        s.stop(&id).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_secret_keeps_the_app_and_asks_for_the_value() {
+        let s = sup("locked");
+        let id = app(
+            &s,
+            "locked",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::Never,
+            5,
+        );
+        let env = |v: &str| UpdateApp {
+            env: Some([("TOKEN".to_string(), v.to_string())].into()),
+            secrets: Some(["TOKEN".to_string()].into()),
+            ..Default::default()
+        };
+        s.update(&id, env("x")).unwrap();
+        let m = s.get(&id).unwrap();
+        m.locked
+            .lock()
+            .unwrap()
+            .insert("TOKEN".into(), "dpapi:00ff".into());
+        m.spec
+            .write()
+            .unwrap()
+            .env
+            .insert("TOKEN".into(), String::new());
+        assert!(matches!(s.start(&id), Err(SupError::Conflict(_))));
+        // Another change keeps it locked, and shows why.
+        let name = UpdateApp {
+            name: Some("other".into()),
+            ..Default::default()
+        };
+        let v = s.update(&id, name).unwrap();
+        assert_eq!(v.notices[0].kind, NoticeKind::SecretUnreadable);
+        let stored = s.db.load_apps().unwrap().remove(0);
+        assert_eq!(stored.locked["TOKEN"], "dpapi:00ff");
+        // Entering it again unlocks the app.
+        assert!(s.update(&id, env("new")).unwrap().notices.is_empty());
+        s.start(&id).unwrap();
+        s.stop(&id).await.unwrap();
+        s.remove(&id).unwrap();
     }
 
     #[tokio::test]

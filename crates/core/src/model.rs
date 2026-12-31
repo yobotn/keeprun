@@ -389,7 +389,8 @@ pub struct AppView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<Notice>,
     /// Why the app is Failed when it did not crash its way there: the start itself failed, or
-    /// the task set to run before it did. None after crashes in a row.
+    /// the task set to run before it did. None after crashes in a row. Also set while the app
+    /// is Restarting and has not come up since the agent started: it is tried every minute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
     /// The folder, command or environment was changed since this run started, so the app
@@ -427,6 +428,8 @@ pub enum NoticeKind {
     PortInUse,
     /// keeprun.json says something else than the app's settings, or is not valid.
     ProjectFile,
+    /// A saved secret cannot be read, e.g. after the data folder moved to another computer.
+    SecretUnreadable,
 }
 
 /// Where a running app is: its process is up, but is it serving yet?
@@ -776,10 +779,25 @@ pub struct LogLine {
     /// client can tell it from an older agent that did not set it.
     #[serde(default)]
     pub level: Option<LogLevel>,
-    /// The first line of a run the user started. A log view drops the app output it showed
-    /// before this line. Task output stays.
+    /// The first line of a run, or of a task when `task` is set. A log view drops the output of
+    /// the run, or the task, it showed before this line.
     #[serde(default, skip_serializing_if = "is_false")]
     pub new_run: bool,
+}
+
+/// The lines of the current run: the app's, and those of tasks that ran since it began, such as
+/// the task before start. `lines` is a feed, oldest first, with the last task of any age in it.
+pub fn current_run(lines: &[LogLine]) -> Vec<&LogLine> {
+    let start = lines
+        .iter()
+        .rposition(|l| l.new_run && !l.task)
+        .unwrap_or(0);
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| !l.task || *i >= start)
+        .map(|(_, l)| l)
+        .collect()
 }
 
 fn is_false(b: &bool) -> bool {

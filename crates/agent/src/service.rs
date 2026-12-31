@@ -332,6 +332,12 @@ pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>
         eprintln!("Warning: could not set how long Windows waits at shutdown: {e}");
     }
 
+    if settings.env == Env::Prod {
+        if let Err(e) = crate::eventlog::install() {
+            eprintln!("Warning: could not register with the Windows Event Log: {e}");
+        }
+    }
+
     // Installed builds put the CLI next to the agent. Make `keeprun` work in any new terminal.
     if settings.env == Env::Prod {
         if let Some(dir) = std::env::current_exe()?
@@ -546,6 +552,7 @@ pub fn uninstall(settings: &Settings) -> Result<()> {
     }
     service.delete()?;
     if settings.env == Env::Prod {
+        crate::eventlog::uninstall();
         if let Some(dir) = std::env::current_exe()?.parent() {
             let _ = crate::syspath::remove(dir);
             let _ = std::fs::remove_file(dir.join(SHORT_NAME));

@@ -160,6 +160,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "{name} の修正プロンプトをコピー",
   "tray.copied": "プロンプトをコピーしました。コーディングエージェントに貼り付けてください。",
   "tray.quitWaits": "アプリを更新中です。更新が終わると Keeprun を終了します。",
+  "tray.notRunning": "{name} は動作していません",
+  "tray.notRunningBody": "理由は Keeprun で確認できます。",
 
   // 概要
   "overview.restarting": "コード {code} で終了しました。{seconds} 秒後に再起動します ({attempt} 回目)。",
@@ -354,6 +356,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "タスク",
   "logs.taskBadgeHint": "タスクの出力",
   "logs.latest": "最新",
+  "logs.previous": "前回の実行",
+  "logs.previousHint": "この実行の前の実行の出力を表示",
+  "logs.noPrevious": "以前の実行はありません。",
 
   // タスク
   "tasks.intro":

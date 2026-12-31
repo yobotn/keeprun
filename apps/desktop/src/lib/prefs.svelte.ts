@@ -156,6 +156,8 @@ export function syncTrayText(max: number) {
     copyPrompt: t("tray.copyPrompt", { name: "{name}" }),
     copied: t("tray.copied"),
     quitWaits: t("tray.quitWaits"),
+    notRunning: t("tray.notRunning", { name: "{name}" }),
+    notRunningBody: t("tray.notRunningBody"),
   };
   desktop.setTrayText(text).catch(() => {});
 }

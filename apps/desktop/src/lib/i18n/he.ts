@@ -170,6 +170,8 @@ const he: Catalog = {
   "tray.copyPrompt": "העתקת פרומפט תיקון עבור {name}",
   "tray.copied": "הפרומפט הועתק. הדביקו אותו בסוכן הקוד שלכם.",
   "tray.quitWaits": "אפליקציה מתעדכנת כעת. Keeprun ייסגר כשהעדכון יסתיים.",
+  "tray.notRunning": "{name} לא פועל",
+  "tray.notRunningBody": "פתחו את Keeprun כדי לראות למה.",
 
   // Overview
   "overview.restarting": "יצאה עם קוד {code}. הפעלה מחדש בעוד {seconds} שנ׳ (ניסיון {attempt}).",
@@ -364,6 +366,9 @@ const he: Catalog = {
   "logs.taskBadge": "משימה",
   "logs.taskBadgeHint": "פלט משימה",
   "logs.latest": "האחרונות",
+  "logs.previous": "הרצה קודמת",
+  "logs.previousHint": "הצגת הפלט של ההרצה שלפני זו",
+  "logs.noPrevious": "אין הרצה קודמת.",
 
   // Tasks
   "tasks.intro":

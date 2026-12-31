@@ -160,6 +160,8 @@ export const en = {
   "tray.copyPrompt": "Copy fix prompt for {name}",
   "tray.copied": "Fix prompt copied. Paste it into your coding agent.",
   "tray.quitWaits": "An app is being updated. Keeprun quits when the update ends.",
+  "tray.notRunning": "{name} is not running",
+  "tray.notRunningBody": "Open Keeprun to see why.",
 
   // Overview
   "overview.restarting": "Exited with code {code}. Restarting in {seconds}s (attempt {attempt}).",
@@ -354,6 +356,9 @@ export const en = {
   "logs.taskBadge": "task",
   "logs.taskBadgeHint": "Task output",
   "logs.latest": "Latest",
+  "logs.previous": "Previous run",
+  "logs.previousHint": "Show the output of the run before this one",
+  "logs.noPrevious": "No earlier run.",
 
   // Tasks
   "tasks.intro":

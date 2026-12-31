@@ -305,7 +305,10 @@
 </script>
 
 <div class="flex-1 overflow-auto px-6 py-5">
-  {#if app.state === "restarting" && app.next_restart_at}
+  {#if app.state === "restarting" && app.failure}
+    <!-- Not up since the agent started: the agent says why, and keeps trying. -->
+    <p class="selectable alert mb-4" role="alert" dir="ltr">{app.failure}</p>
+  {:else if app.state === "restarting" && app.next_restart_at}
     <p class="alert alert-warn mb-4" role="status">
       {t(app.max_restarts ? "overview.restartingOf" : "overview.restarting", {
         code: app.exit_code ?? t("overview.unknownCode"),

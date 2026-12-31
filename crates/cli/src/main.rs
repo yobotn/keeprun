@@ -327,6 +327,9 @@ enum Cmd {
         /// Number of recent lines to show.
         #[arg(short = 'n', long, default_value_t = 200)]
         tail: usize,
+        /// Show the run before the current one, e.g. to see why it crashed.
+        #[arg(short, long, conflicts_with = "follow")]
+        previous: bool,
     },
     /// Show errors an app printed while running, as a prompt for a coding agent.
     ///
@@ -1949,13 +1952,23 @@ async fn run() -> Result<()> {
                 std::process::exit(code);
             }
         }
-        Cmd::Logs { app, follow, tail } => {
+        Cmd::Logs {
+            app,
+            follow,
+            tail,
+            previous,
+        } => {
             let app = one(&c, &app).await?.spec.id;
             if !follow {
                 let lines: Vec<LogLine> = c
-                    .get(&format!("/apps/{app}/logs/recent?tail={tail}"))
+                    .get(&format!(
+                        "/apps/{app}/logs/recent?tail={tail}{}",
+                        if previous { "&run=previous" } else { "" }
+                    ))
                     .await?;
-                lines.iter().for_each(print_line);
+                keeprun_core::model::current_run(&lines)
+                    .into_iter()
+                    .for_each(print_line);
                 return Ok(());
             }
             let mut ws = c.logs(&app).await?;
@@ -1973,10 +1986,11 @@ async fn run() -> Result<()> {
                     _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => break,
                 }
             }
+            let history = keeprun_core::model::current_run(&history);
             history
                 .iter()
                 .skip(history.len().saturating_sub(tail))
-                .for_each(print_line);
+                .for_each(|l| print_line(l));
             loop {
                 tokio::select! {
                     msg = ws.next() => match msg {

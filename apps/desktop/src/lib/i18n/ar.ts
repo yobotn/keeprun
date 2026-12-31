@@ -182,6 +182,8 @@ const ar: Catalog = {
   "tray.copyPrompt": "نسخ موجّه الإصلاح لـ {name}",
   "tray.copied": "تم نسخ الموجّه. الصقه في وكيل البرمجة.",
   "tray.quitWaits": "يجري تحديث أحد التطبيقات. سيُغلق Keeprun عند انتهاء التحديث.",
+  "tray.notRunning": "{name} لا يعمل",
+  "tray.notRunningBody": "افتح Keeprun لمعرفة السبب.",
 
   // Overview
   "overview.restarting": "انتهى بالرمز {code}. إعادة التشغيل خلال {seconds} ث (المحاولة {attempt}).",
@@ -383,6 +385,9 @@ const ar: Catalog = {
   "logs.taskBadge": "مهمة",
   "logs.taskBadgeHint": "مخرجات المهمة",
   "logs.latest": "الأحدث",
+  "logs.previous": "التشغيل السابق",
+  "logs.previousHint": "عرض مخرجات التشغيل الذي سبق هذا",
+  "logs.noPrevious": "لا يوجد تشغيل سابق.",
 
   // Tasks
   "tasks.intro":

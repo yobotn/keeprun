@@ -6,6 +6,9 @@
 //! and waits while a coding agent is still working in the app's folder: errors from half-done
 //! edits usually go away. The details are in the app.
 //!
+//! An app that stops running for good, or does not come up after a restart of the computer,
+//! gets a Windows notification, once.
+//!
 //! Health is polled here, not in the webview: a hidden webview throttles its timers, and the
 //! icon must stay current while the window is closed. The UI only sends its translated text.
 
@@ -77,6 +80,9 @@ pub struct TrayText {
     copied: String,
     /// Notification when Quit waits for an update of an app to end.
     quit_waits: String,
+    /// Notification title when an app does not run, "{name} is not running".
+    not_running: String,
+    not_running_body: String,
 }
 
 impl Default for TrayText {
@@ -94,6 +100,8 @@ impl Default for TrayText {
             copy_prompt: "Copy fix prompt for {name}".into(),
             copied: "Fix prompt copied. Paste it into your coding agent.".into(),
             quit_waits: "An app is being updated. Keeprun quits when the update ends.".into(),
+            not_running: "{name} is not running".into(),
+            not_running_body: "Open Keeprun to see why.".into(),
         }
     }
 }
@@ -107,6 +115,8 @@ pub struct Tray {
     issue_apps: Mutex<Vec<(String, String)>>,
     /// Apps that print errors while a coding agent still works in their folder.
     waiting: Mutex<Vec<String>>,
+    /// Apps that do not run, as of the last poll. None before the first one.
+    down: Mutex<Option<HashSet<String>>>,
 }
 
 impl Default for Tray {
@@ -117,6 +127,7 @@ impl Default for Tray {
             last: Mutex::default(),
             issue_apps: Mutex::default(),
             waiting: Mutex::default(),
+            down: Mutex::default(),
         }
     }
 }
@@ -399,8 +410,48 @@ fn tray<R: Runtime>(app: &AppHandle<R>) -> Option<TrayIcon<R>> {
     app.tray_by_id(TRAY_ID)
 }
 
+/// Names of apps that went down since the last poll. What was down before Keeprun opened is
+/// not news, and an agent that does not answer says nothing about the apps.
+fn newly_down(known: &mut Option<HashSet<String>>, apps: &[AppView]) -> Vec<String> {
+    let down: Vec<&AppView> = apps
+        .iter()
+        .filter(|a| !a.spec.disabled && (a.state == AppState::Failed || a.failure.is_some()))
+        .collect();
+    let now = down.iter().map(|a| a.spec.id.clone()).collect();
+    let Some(before) = known.replace(now) else {
+        return vec![];
+    };
+    down.iter()
+        .filter(|a| !before.contains(&a.spec.id))
+        .map(|a| a.spec.name.clone())
+        .collect()
+}
+
+fn notify_down<R: Runtime>(app: &AppHandle<R>, apps: &[AppView]) {
+    let names = newly_down(&mut app.state::<Tray>().down.lock().unwrap(), apps);
+    // The user looks at Keeprun: the window shows it.
+    let looking = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_focused().unwrap_or(false));
+    if looking {
+        return;
+    }
+    let text = app.state::<Tray>().text.lock().unwrap().clone();
+    for name in names {
+        let _ = app
+            .notification()
+            .builder()
+            .title(text.not_running.replace("{name}", &name))
+            .body(&text.not_running_body)
+            .show();
+    }
+}
+
 /// Update the icon, tooltip and menu when they change.
 fn refresh<R: Runtime>(app: &AppHandle<R>, apps: Option<&[AppView]>) {
+    if let Some(apps) = apps {
+        notify_down(app, apps);
+    }
     let state = app.state::<Tray>();
     let settled = settled_issues(apps.unwrap_or_default());
     *state.waiting.lock().unwrap() = apps
@@ -505,6 +556,24 @@ mod tests {
             "next_restart_at": null, "stats": null, "disabled": disabled
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn an_app_that_goes_down_is_told_once() {
+        let ok = [view(AppState::Running, None, false)];
+        let mut bad = [view(AppState::Failed, Some(1), false)];
+        // Down before Keeprun opened.
+        let mut known = None;
+        assert!(newly_down(&mut known, &bad).is_empty());
+        assert!(newly_down(&mut known, &ok).is_empty());
+        assert_eq!(newly_down(&mut known, &bad), ["a"]);
+        assert!(newly_down(&mut known, &bad).is_empty());
+        // Not up since the agent started, and still tried.
+        assert!(newly_down(&mut known, &ok).is_empty());
+        bad[0].state = AppState::Restarting;
+        assert!(newly_down(&mut known, &bad).is_empty());
+        bad[0].failure = Some("x".into());
+        assert_eq!(newly_down(&mut known, &bad), ["a"]);
     }
 
     #[test]

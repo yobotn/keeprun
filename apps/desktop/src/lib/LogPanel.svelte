@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { ArrowDown, Copy, Eraser, Pause, Play, Search } from "@lucide/svelte";
+  import { ArrowDown, Copy, Eraser, History, Pause, Play, Search } from "@lucide/svelte";
   import { api, config, formatTime, isErrorLine, type LogLine, type LogFeed } from "./api";
   import { locale, t } from "./i18n/index.svelte";
+  import { addLines, currentRun } from "./logLines";
   import SourceText from "./SourceText.svelte";
 
   // `taskSince` shows only task output from that time on (used by the Tasks tab).
@@ -11,6 +12,8 @@
   // `seq` keys the rows, so dropping old lines does not redraw every row.
   type Row = LogLine & { seq: number };
   let lines = $state<Row[]>([]);
+  /** The run before the current one, while it is shown in place of the live output. */
+  let previous = $state<Row[] | null>(null);
   let paused = $state(false);
   let query = $state("");
   let errorsOnly = $state(false);
@@ -62,7 +65,7 @@
 
   const visible = $derived.by(() => {
     const q = query.toLowerCase();
-    return lines.filter(
+    return (previous ?? (taskSince === undefined ? currentRun(lines) : lines)).filter(
       (l) =>
         (taskSince === undefined || (l.task && l.ts >= taskSince)) &&
         (!errorsOnly || isErrorLine(l)) &&
@@ -71,14 +74,13 @@
   });
 
   function flush() {
-    if (holding || pending.length === 0) return;
-    if (replay) return;
-    // A run started by hand shows alone: the app output before its first line goes. Task
-    // output stays, and the log file keeps every run.
-    let start = pending.length - 1;
-    while (start >= 0 && !pending[start].new_run) start--;
-    const next =
-      start < 0 ? lines.concat(pending) : [...lines.filter((l) => l.task), ...pending.filter((l, i) => l.task || i >= start)];
+    if (pending.length === 0 || replay) return;
+    // Scrolled up in the output of a run that is over: the new run shows, or the page would
+    // go on showing the old one. Paused, it stays until the user resumes.
+    const begins = pending.some((l) => l.new_run && !!l.task === (taskSince !== undefined));
+    if (paused || (!atBottom && !begins)) return;
+    if (begins) atBottom = true;
+    const next = addLines(lines, pending);
     pending = [];
     held = 0;
     lines = next.length > config.logMaxLines ? next.slice(next.length - config.logMaxLines) : next;
@@ -91,6 +93,7 @@
   $effect(() => {
     const id = currentId;
     lines = [];
+    previous = null;
     pending = [];
     let ws: LogFeed | null = null;
     let closed = false;
@@ -186,6 +189,23 @@
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
+  async function togglePrevious() {
+    if (previous) {
+      previous = null;
+      atBottom = true;
+      return;
+    }
+    const id = appId;
+    try {
+      const rows = (await api.previousLogs(id)).map((l) => ({ ...l, seq: seq++ }));
+      if (id !== appId) return;
+      previous = rows;
+      atBottom = true;
+    } catch (e) {
+      showFileError(String(e));
+    }
+  }
+
   function copy() {
     navigator.clipboard.writeText(visible.map((l) => l.text).join("\n"));
     copied = true;
@@ -231,12 +251,21 @@
       onclick={() => (errorsOnly = !errorsOnly)}
       title={t("logs.errorsHint")}>{t("logs.errors")}</button
     >
-    <button class="btn-icon" onclick={() => (paused = !paused)} title={t(paused ? "logs.resume" : "logs.pause")}>
+    {#if taskSince === undefined}
+      <button
+        class="btn !h-8 {previous ? '!border-accent !text-accent' : ''}"
+        aria-pressed={!!previous}
+        onclick={togglePrevious}
+        title={t("logs.previousHint")}><History size={14} aria-hidden="true" /> {t("logs.previous")}</button
+      >
+    {/if}
+    <button class="btn-icon" disabled={!!previous} onclick={() => (paused = !paused)} title={t(paused ? "logs.resume" : "logs.pause")}>
       {#if paused}<Play size={15} class="flip-rtl" />{:else}<Pause size={15} />{/if}
     </button>
     <button class="btn-icon" onclick={copy} title={t("logs.copy")}><Copy size={15} /></button>
     <button
       class="btn-icon"
+      disabled={!!previous}
       onclick={() => {
         clearedAt = Math.max(clearedAt, ...lines.map((l) => l.ts), ...pending.map((l) => l.ts));
         lines = [];
@@ -245,7 +274,7 @@
       }}
       title={t("logs.clear")}><Eraser size={15} /></button>
     <span class="min-w-20 text-end text-xs {offline ? 'text-warn' : 'text-fg-muted'}" role="status">
-      {#if copied}{t("common.copied")}{:else if offline}{t(lost ? "logs.disconnected" : "logs.connecting")}{:else if paused}{t("logs.paused")}{#if held}<span class="tabular-nums" dir="ltr"> +{held}</span>{/if}{:else if connected}{t("logs.live")}{/if}
+      {#if copied}{t("common.copied")}{:else if offline}{t(lost ? "logs.disconnected" : "logs.connecting")}{:else if previous}{t("logs.previous")}{:else if paused}{t("logs.paused")}{#if held}<span class="tabular-nums" dir="ltr"> +{held}</span>{/if}{:else if connected}{t("logs.live")}{/if}
     </span>
   </div>
   {#if fileError}
@@ -260,7 +289,9 @@
       dir="ltr"
       aria-live="off"
     >
-      {#if offline && visible.length === 0}
+      {#if previous && previous.length === 0}
+        <p class="text-fg-muted" dir={locale.lang.rtl ? "rtl" : "ltr"}>{t("logs.noPrevious")}</p>
+      {:else if offline && visible.length === 0}
         <!-- Not "no output": nothing can arrive while the agent does not answer. -->
         <p class="text-warn" dir={locale.lang.rtl ? "rtl" : "ltr"}>{t(lost ? "logs.disconnected" : "logs.connecting")}</p>
       {:else if ready && visible.length === 0}

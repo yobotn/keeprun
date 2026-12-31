@@ -173,6 +173,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "Скопировать промпт для исправления: {name}",
   "tray.copied": "Промпт скопирован. Вставьте его в своего агента для кода.",
   "tray.quitWaits": "Приложение обновляется. Keeprun закроется, когда обновление завершится.",
+  "tray.notRunning": "{name} не работает",
+  "tray.notRunningBody": "Откройте Keeprun, чтобы узнать причину.",
 
   // Обзор
   "overview.restarting": "Завершено с кодом {code}. Перезапуск через {seconds} с (попытка {attempt}).",
@@ -372,6 +374,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "задача",
   "logs.taskBadgeHint": "Вывод задачи",
   "logs.latest": "К последним",
+  "logs.previous": "Предыдущий запуск",
+  "logs.previousHint": "Показать вывод запуска перед этим",
+  "logs.noPrevious": "Предыдущих запусков нет.",
 
   // Задачи
   "tasks.intro":

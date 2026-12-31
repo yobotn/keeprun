@@ -160,6 +160,8 @@ const tr: Catalog = {
   "tray.copyPrompt": "{name} için düzeltme istemini kopyala",
   "tray.copied": "İstem kopyalandı. Kodlama ajanınıza yapıştırın.",
   "tray.quitWaits": "Bir uygulama güncelleniyor. Güncelleme bitince Keeprun kapanacak.",
+  "tray.notRunning": "{name} çalışmıyor",
+  "tray.notRunningBody": "Nedenini görmek için Keeprun'ı açın.",
 
   // Overview
   "overview.restarting": "{code} koduyla sonlandı. {seconds} sn içinde yeniden başlatılıyor (deneme {attempt}).",
@@ -355,6 +357,9 @@ const tr: Catalog = {
   "logs.taskBadge": "görev",
   "logs.taskBadgeHint": "Görev çıktısı",
   "logs.latest": "En son",
+  "logs.previous": "Önceki çalışma",
+  "logs.previousHint": "Bundan önceki çalışmanın çıktısını göster",
+  "logs.noPrevious": "Önceki çalışma yok.",
 
   // Tasks
   "tasks.intro":

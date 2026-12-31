@@ -287,6 +287,8 @@ async fn clear_issue(State(st): State<AppState>, Path(id): Path<String>) -> ApiR
 #[derive(Deserialize)]
 struct TailQuery {
     tail: Option<usize>,
+    /// "previous" for the app output of the run before the current one.
+    run: Option<String>,
 }
 
 async fn recent_logs(
@@ -294,7 +296,14 @@ async fn recent_logs(
     Path(id): Path<String>,
     Query(q): Query<TailQuery>,
 ) -> ApiResult<Vec<keeprun_core::model::LogLine>> {
-    st.sup.recent_logs(&id, q.tail.unwrap_or(200)).map(Json)
+    let tail = q.tail.unwrap_or(200);
+    match q.run.as_deref() {
+        None | Some("current") => st.sup.recent_logs(&id, tail).map(Json),
+        Some("previous") => st.sup.previous_logs(&id, tail).map(Json),
+        Some(o) => Err(SupError::BadRequest(format!(
+            "Run \"{o}\" is not valid. Use current or previous."
+        ))),
+    }
 }
 
 async fn logs_ws(

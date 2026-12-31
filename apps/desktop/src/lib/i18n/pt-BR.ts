@@ -169,6 +169,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "Copiar prompt de correção para {name}",
   "tray.copied": "Prompt copiado. Cole no seu agente de código.",
   "tray.quitWaits": "Um app está sendo atualizado. O Keeprun será encerrado quando a atualização terminar.",
+  "tray.notRunning": "{name} não está em execução",
+  "tray.notRunningBody": "Abra o Keeprun para ver o motivo.",
 
   // Visão geral
   "overview.restarting": "Encerrado com o código {code}. Reiniciando em {seconds}s (tentativa {attempt}).",
@@ -367,6 +369,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "tarefa",
   "logs.taskBadgeHint": "Saída da tarefa",
   "logs.latest": "Mais recentes",
+  "logs.previous": "Execução anterior",
+  "logs.previousHint": "Mostrar a saída da execução anterior a esta",
+  "logs.noPrevious": "Nenhuma execução anterior.",
 
   // Tarefas
   "tasks.intro":

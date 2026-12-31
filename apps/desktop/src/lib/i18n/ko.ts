@@ -159,6 +159,8 @@ const catalog: Catalog = {
   "tray.copyPrompt": "{name} 수정 프롬프트 복사",
   "tray.copied": "프롬프트를 복사했습니다. 코딩 에이전트에 붙여 넣으세요.",
   "tray.quitWaits": "앱을 업데이트하는 중입니다. 업데이트가 끝나면 Keeprun이 종료됩니다.",
+  "tray.notRunning": "{name}이(가) 실행되고 있지 않습니다",
+  "tray.notRunningBody": "Keeprun을 열어 이유를 확인하세요.",
 
   // 개요
   "overview.restarting": "코드 {code}(으)로 종료되었습니다. {seconds}초 후 다시 시작합니다({attempt}번째 시도).",
@@ -353,6 +355,9 @@ const catalog: Catalog = {
   "logs.taskBadge": "작업",
   "logs.taskBadgeHint": "작업 출력",
   "logs.latest": "최신",
+  "logs.previous": "이전 실행",
+  "logs.previousHint": "이번 실행 바로 전 실행의 출력 보기",
+  "logs.noPrevious": "이전 실행이 없습니다.",
 
   // 작업
   "tasks.intro":

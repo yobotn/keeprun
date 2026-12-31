@@ -137,14 +137,15 @@ impl Server {
             json!({
                 "name": "read_logs",
                 "title": "Read logs",
-                "description": "Recent output of an app, oldest first. Errors and the stack traces under them are marked ERR, warnings WRN, Keeprun's own lines SYS.",
+                "description": "Output of the current run of an app, oldest first. After a crash or a restart, run \"previous\" gives the output of the run before it. Errors and the stack traces under them are marked ERR, warnings WRN, Keeprun's own lines SYS.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "app": app,
                         "tail": { "type": "integer", "minimum": 1, "maximum": MAX_LOG_LINES, "default": 200, "description": "Number of recent lines." },
                         "errors_only": { "type": "boolean", "default": false, "description": "Only error lines, with the stack traces and code frames under them. Notices and warnings that tools print to stderr are left out." },
-                        "search": { "type": "string", "description": "Only lines that contain this text, ignoring case." }
+                        "search": { "type": "string", "description": "Only lines that contain this text, ignoring case." },
+                        "run": { "type": "string", "enum": ["current", "previous"], "default": "current", "description": "Which run to read." }
                     }
                 },
                 "annotations": read_only,
@@ -369,15 +370,17 @@ impl Server {
                 } else {
                     tail
                 };
+                let run = args.get("run").and_then(Value::as_str).unwrap_or("current");
                 let lines: Vec<LogLine> = self
                     .client
                     .get(&format!(
-                        "/apps/{}/logs/recent?tail={fetch}",
-                        enc(&a.spec.id)
+                        "/apps/{}/logs/recent?tail={fetch}&run={}",
+                        enc(&a.spec.id),
+                        enc(run)
                     ))
                     .await?;
-                let picked: Vec<&LogLine> = lines
-                    .iter()
+                let picked: Vec<&LogLine> = keeprun_core::model::current_run(&lines)
+                    .into_iter()
                     .filter(|l| !errors_only || l.level == Some(LogLevel::Error))
                     .filter(|l| {
                         search
