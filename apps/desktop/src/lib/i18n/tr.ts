@@ -173,6 +173,7 @@ const tr: Catalog = {
   "overview.memory": "Bellek",
   "overview.uptime": "Çalışma süresi",
   "overview.processes": "İşlemler",
+  "overview.processesHint": "Uygulamanın işlemlerini en büyükten başlayarak göster",
   "overview.cannotOpen": "{what} açılamıyor: {error}",
   "overview.theFolder": "Klasör",
   "overview.url": "URL",
@@ -411,6 +412,7 @@ const tr: Catalog = {
 
   // Settings
   "settings.name": "Ad",
+  "settings.advanced": "Gelişmiş",
   "settings.idHint": "Betiklerin çalışmaya devam etmesi için uygulama kimliği {id} olarak kalır.",
   "settings.folder": "Klasör",
   "settings.command": "Komut",

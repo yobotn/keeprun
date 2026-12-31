@@ -172,6 +172,7 @@ const catalog: Catalog = {
   "overview.memory": "内存",
   "overview.uptime": "运行时间",
   "overview.processes": "进程",
+  "overview.processesHint": "显示应用的进程，占用最大的在前",
   "overview.cannotOpen": "无法打开{what}: {error}",
   "overview.theFolder": "文件夹",
   "overview.url": "URL",
@@ -410,6 +411,7 @@ const catalog: Catalog = {
 
   // 设置
   "settings.name": "名称",
+  "settings.advanced": "高级",
   "settings.idHint": "应用 ID 保持为 {id}，以便脚本继续正常工作。",
   "settings.folder": "文件夹",
   "settings.command": "命令",

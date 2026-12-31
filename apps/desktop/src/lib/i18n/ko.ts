@@ -171,6 +171,7 @@ const catalog: Catalog = {
   "overview.memory": "메모리",
   "overview.uptime": "작동 시간",
   "overview.processes": "프로세스",
+  "overview.processesHint": "앱의 프로세스를 사용량이 큰 순서로 보기",
   "overview.cannotOpen": "{what} 열기 실패: {error}",
   "overview.theFolder": "폴더",
   "overview.url": "URL",
@@ -409,6 +410,7 @@ const catalog: Catalog = {
 
   // 설정
   "settings.name": "이름",
+  "settings.advanced": "고급",
   "settings.idHint": "스크립트가 계속 작동하도록 앱 ID는 {id}(으)로 유지됩니다.",
   "settings.folder": "폴더",
   "settings.command": "명령",

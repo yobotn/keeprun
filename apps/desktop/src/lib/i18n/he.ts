@@ -182,6 +182,7 @@ const he: Catalog = {
   "overview.memory": "זיכרון",
   "overview.uptime": "זמן פעולה",
   "overview.processes": "תהליכים",
+  "overview.processesHint": "הצגת התהליכים של היישום, הגדולים קודם",
   "overview.cannotOpen": "לא ניתן לפתוח את {what}: {error}",
   "overview.theFolder": "התיקייה",
   "overview.url": "כתובת URL",
@@ -420,6 +421,7 @@ const he: Catalog = {
 
   // Settings
   "settings.name": "שם",
+  "settings.advanced": "מתקדם",
   "settings.idHint": "מזהה האפליקציה נשאר {id} כדי שסקריפטים ימשיכו לעבוד.",
   "settings.folder": "תיקייה",
   "settings.command": "פקודה",

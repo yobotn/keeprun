@@ -172,6 +172,7 @@ export const en = {
   "overview.memory": "Memory",
   "overview.uptime": "Uptime",
   "overview.processes": "Processes",
+  "overview.processesHint": "Show the processes of the app, the largest first",
   "overview.cannotOpen": "Cannot open {what}: {error}",
   "overview.theFolder": "the folder",
   "overview.url": "URL",
@@ -410,6 +411,7 @@ export const en = {
 
   // Settings
   "settings.name": "Name",
+  "settings.advanced": "Advanced",
   "settings.idHint": "The app id stays {id} so scripts keep working.",
   "settings.folder": "Folder",
   "settings.command": "Command",

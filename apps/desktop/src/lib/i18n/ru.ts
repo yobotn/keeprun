@@ -185,6 +185,7 @@ const catalog: Catalog = {
   "overview.memory": "Память",
   "overview.uptime": "Время работы",
   "overview.processes": "Процессы",
+  "overview.processesHint": "Показать процессы приложения, начиная с самых крупных",
   "overview.cannotOpen": "Не удалось открыть {what}: {error}",
   "overview.theFolder": "папку",
   "overview.url": "URL-адрес",
@@ -428,6 +429,7 @@ const catalog: Catalog = {
 
   // Параметры
   "settings.name": "Имя",
+  "settings.advanced": "Дополнительно",
   "settings.idHint": "Идентификатор приложения остается {id}, чтобы скрипты продолжали работать.",
   "settings.folder": "Папка",
   "settings.command": "Команда",

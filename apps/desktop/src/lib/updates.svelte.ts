@@ -37,7 +37,8 @@ const SIX_HOURS = 6 * 60 * 60 * 1000;
 export async function checkForUpdates(manual = false) {
   if (updates.checking) return;
   updates.checking = true;
-  updates.error = "";
+  // A check nobody asked for keeps the reason an install failed on screen.
+  if (manual) updates.error = "";
   updates.upToDate = false;
   try {
     updates.policy ??= await invoke<UpdatePolicy>("update_policy");
@@ -79,8 +80,7 @@ export async function installUpdate() {
   } catch (e) {
     updates.error = String(e);
     updates.phase = "";
-    // The pending update was consumed. Look it up again so the user can retry.
-    updates.available = null;
+    // The pending update may be used up. Look it up again so the user can retry.
     checkForUpdates();
   } finally {
     updates.installing = false;

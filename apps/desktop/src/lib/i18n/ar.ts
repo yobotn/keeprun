@@ -194,6 +194,7 @@ const ar: Catalog = {
   "overview.memory": "الذاكرة",
   "overview.uptime": "مدة التشغيل",
   "overview.processes": "العمليات",
+  "overview.processesHint": "عرض عمليات التطبيق، الأكبر أولاً",
   "overview.cannotOpen": "تعذّر فتح {what}: {error}",
   "overview.theFolder": "المجلد",
   "overview.url": "الرابط",
@@ -439,6 +440,7 @@ const ar: Catalog = {
 
   // Settings
   "settings.name": "الاسم",
+  "settings.advanced": "إعدادات متقدمة",
   "settings.idHint": "يبقى معرّف التطبيق {id} لكي تستمر البرامج النصية في العمل.",
   "settings.folder": "المجلد",
   "settings.command": "الأمر",

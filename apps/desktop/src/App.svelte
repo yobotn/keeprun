@@ -32,13 +32,14 @@
   import LogPanel from "./lib/LogPanel.svelte";
   import EnvEditor from "./lib/EnvEditor.svelte";
   import SettingsTab from "./lib/SettingsTab.svelte";
-  import EventsList from "./lib/EventsList.svelte";
   import AddAppDialog from "./lib/AddAppDialog.svelte";
   import AgentDialog from "./lib/AgentDialog.svelte";
   import PreferencesDialog from "./lib/PreferencesDialog.svelte";
   import TasksTab from "./lib/TasksTab.svelte";
   import UpdateDialog from "./lib/UpdateDialog.svelte";
   import { checkForUpdates, scheduleUpdateChecks, updates } from "./lib/updates.svelte";
+  import { keyOf } from "./lib/keys";
+  import EventsTab from "./lib/EventsTab.svelte";
   import CommandPalette, { type Command } from "./lib/CommandPalette.svelte";
 
   type Tab = "overview" | "logs" | "tasks" | "environment" | "settings" | "events";
@@ -97,12 +98,12 @@
   const busy = $derived(!!selected && !!acting[selected.id]);
   const selectedWork = $derived(selected && workOf(selected));
 
-  // The Environment and Settings tabs hold edits until saved. Leaving them with edits asks first.
+  // The Environment, Settings and Tasks tabs hold edits until saved. Leaving them with edits asks first.
   let dirty = $state(false);
   /** A move away from unsaved edits, held until the user decides. */
   let leaving = $state<(() => void) | null>(null);
   function leave(go: () => void) {
-    if (dirty && (tab === "environment" || tab === "settings")) leaving = go;
+    if (dirty) leaving = go;
     else go();
   }
   function discardAndLeave() {
@@ -321,8 +322,10 @@
   const openTab = (to: Tab) => to !== tab && leave(() => (tab = to));
 
   function onKey(e: KeyboardEvent) {
+    const k = keyOf(e);
+    // The window is a web page: a reload would drop unsaved edits and start the view over.
+    if (k === "f5" || (e.ctrlKey && k === "r")) e.preventDefault();
     if (adding || palette || agentOpen || updateOpen || prefsOpen) return;
-    const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "k") {
       e.preventDefault();
       palette = true;
@@ -333,9 +336,9 @@
       adding = true;
       return;
     }
-    if (e.ctrlKey && e.key >= "1" && e.key <= String(tabs.length)) {
+    if (e.ctrlKey && k >= "1" && k <= String(tabs.length)) {
       e.preventDefault();
-      openTab(tabs[Number(e.key) - 1]);
+      openTab(tabs[Number(k) - 1]);
       return;
     }
     if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -587,7 +590,9 @@
               {:else}
                 <StatusDot state={selected.state} issue={showsIssue(selected)} />
                 {stateText(selected.state)}
-                {#if selected.state === "running" && selected.phase}
+                <!-- One word about what it does now: work on it says more than "ready", and an app that
+                     does not answer is not ready. -->
+                {#if selected.state === "running" && selected.phase && !selectedWork && !(selected.health && !selected.health.ok)}
                   <span
                     class="inline-flex items-center gap-1 {selected.phase === 'ready' ? 'text-accent' : ''}"
                     title={t(`phase.${selected.phase}Hint`)}
@@ -694,13 +699,13 @@
           {:else if tab === "logs"}
             <LogPanel appId={selected.id} cwd={selected.cwd} />
           {:else if tab === "tasks"}
-            <TasksTab app={selected} {now} onchanged={refresh} />
+            <TasksTab app={selected} {now} onchanged={refresh} ondirty={(d) => (dirty = d)} />
           {:else if tab === "environment"}
             <EnvEditor app={selected} onsaved={refresh} ondirty={(d) => (dirty = d)} />
           {:else if tab === "settings"}
             <SettingsTab app={selected} onsaved={refresh} ondirty={(d) => (dirty = d)} onremoved={() => ((selectedId = null), (tab = "overview"), refresh())} />
           {:else}
-            <div class="flex-1 overflow-auto px-6 py-4"><EventsList appId={selected.id} limit={300} /></div>
+            <EventsTab app={selected} />
           {/if}
         {/key}
       {:else if loaded && !agentError}

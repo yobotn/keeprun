@@ -186,6 +186,7 @@ const catalog: Catalog = {
   "overview.memory": "Memoria",
   "overview.uptime": "Tempo di attività",
   "overview.processes": "Processi",
+  "overview.processesHint": "Mostra i processi dell'app, dai più pesanti",
   "overview.cannotOpen": "Impossibile aprire {what}: {error}",
   "overview.theFolder": "la cartella",
   "overview.url": "URL",
@@ -425,6 +426,7 @@ const catalog: Catalog = {
 
   // Settings
   "settings.name": "Nome",
+  "settings.advanced": "Avanzate",
   "settings.idHint": "L'ID dell'app resta {id}, così gli script continuano a funzionare.",
   "settings.folder": "Cartella",
   "settings.command": "Comando",

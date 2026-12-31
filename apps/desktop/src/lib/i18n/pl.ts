@@ -187,6 +187,7 @@ const catalog: Catalog = {
   "overview.memory": "Pamięć",
   "overview.uptime": "Czas działania",
   "overview.processes": "Procesy",
+  "overview.processesHint": "Pokaż procesy aplikacji, od największych",
   "overview.cannotOpen": "Nie można otworzyć {what}: {error}",
   "overview.theFolder": "folderu",
   "overview.url": "Adres URL",
@@ -430,6 +431,7 @@ const catalog: Catalog = {
 
   // Settings
   "settings.name": "Nazwa",
+  "settings.advanced": "Zaawansowane",
   "settings.idHint": "Identyfikator aplikacji pozostaje {id}, aby skrypty nadal działały.",
   "settings.folder": "Folder",
   "settings.command": "Polecenie",

@@ -4,7 +4,12 @@
   import { t } from "./i18n/index.svelte";
   import LogPanel from "./LogPanel.svelte";
 
-  let { app, now, onchanged }: { app: AppView; now: number; onchanged: () => void } = $props();
+  let {
+    app,
+    now,
+    onchanged,
+    ondirty,
+  }: { app: AppView; now: number; onchanged: () => void; /** Edits not saved yet: leaving the tab asks first. */ ondirty?: (dirty: boolean) => void } = $props();
 
   let error = $state("");
   let busy = $state(false);
@@ -12,6 +17,14 @@
   // Row being edited: index into app.tasks, or -1 for a new task.
   let editing = $state<number | null>(null);
   let draft = $state<TaskSpec>({ name: "", command: "" });
+
+  /** The task as it was when its editor opened. */
+  let before = $state<TaskSpec>({ name: "", command: "" });
+  const dirty = $derived(editing !== null && (draft.name !== before.name || draft.command !== before.command));
+  $effect(() => {
+    ondirty?.(dirty);
+    return () => ondirty?.(false);
+  });
 
   // Job scripts found in the app folder (build, test, migrate, install), so nobody has to guess.
   // With a keeprun.json, its tasks come first and the scripts it replaced (package.json) follow.
@@ -78,6 +91,7 @@
   function edit(i: number) {
     editing = i;
     draft = i >= 0 ? { ...app.tasks[i] } : { name: "", command: oneOff.trim() };
+    before = { ...draft };
     error = "";
   }
 
@@ -206,9 +220,10 @@
       <span
         class="inline-flex shrink-0 items-center gap-1.5 {running ? 'text-accent' : run.exit_code === 0 ? 'text-fg-muted' : 'text-danger'}"
         title={t("tasks.started", { time: formatTime(run.started_at, true) })}
-        role="status"
+        role={running ? undefined : "status"}
       >
-        <!-- A build can print nothing for minutes: the spinner says it is alive. -->
+        <!-- Its time ticks every second, which a screen reader would read out each time: only
+             the end is announced. A build can print nothing for minutes: the spinner says it is alive. -->
         {#if running}<LoaderCircle size={13} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
         {status}
       </span>

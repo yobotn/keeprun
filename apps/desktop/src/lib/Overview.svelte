@@ -19,7 +19,7 @@
     type AppView,
     type GitStatus,
   } from "./api";
-  import { codeState, stepKeys } from "./codeState";
+  import { codeState } from "./codeState";
   import { shownUpdate } from "./updateState";
   import { t } from "./i18n/index.svelte";
   import type { Key } from "./i18n/en";
@@ -292,7 +292,6 @@
   const update = $derived(shownUpdate(app, progress, git?.sync === "in_sync"));
   const code = $derived(codeState({ app, git, progress: update, pending, now }));
   const notices = $derived((app.notices ?? []).filter((n) => !isDismissed(app.id, n)));
-  const dismissedNotices = $derived((app.notices ?? []).filter((n) => isDismissed(app.id, n)));
 
   // Starting, and the task set to run before start is still running.
   const prestart = $derived(
@@ -304,6 +303,13 @@
     "on-failure": t("overview.policyOnFailure"),
     always: t("overview.policyAlways"),
   });
+  /** The process list, opened from a usage card, by what it is sorted. */
+  let processes = $state<"cpu" | "memory" | null>(null);
+  const tree = $derived(
+    [...((running && app.stats?.tree) || [])].sort((a, b) =>
+      processes === "memory" ? b.memory_bytes - a.memory_bytes : b.cpu_percent - a.cpu_percent || b.memory_bytes - a.memory_bytes,
+    ),
+  );
   const seconds = $derived(app.next_restart_at ? Math.max(0, Math.ceil((app.next_restart_at - now) / 1000)) : 0);
 </script>
 
@@ -312,7 +318,8 @@
     <!-- Not up since the agent started: the agent says why, and keeps trying. -->
     <p class="selectable alert mb-4" role="alert" dir="ltr">{app.failure}</p>
   {:else if app.state === "restarting" && app.next_restart_at}
-    <p class="alert alert-warn mb-4" role="status">
+    <!-- Counts down every second: not a live region, which would read each one out. -->
+    <p class="alert alert-warn mb-4">
       {t(app.max_restarts ? "overview.restartingOf" : "overview.restarting", {
         code: app.exit_code ?? t("overview.unknownCode"),
         seconds,
@@ -332,18 +339,7 @@
     </p>
   {/if}
 
-  <!-- Apart from the alerts above: a failed or crashed app is often the one being rebuilt. -->
-  {#if code.kind === "busy" && !prestart}
-    <p class="mb-4 flex items-center gap-2 text-xs text-fg-muted" role="status">
-      <LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-      <span class="font-medium text-fg">
-        {stepKeys[code.step] ? t(stepKeys[code.step]) : t("overview.runningTask", { task: code.task ?? "" })}
-      </span>
-      <span class="tabular-nums">{formatDuration(now - code.since)}</span>
-    </p>
-  {/if}
-
-  <!-- While work runs, the busy line above is the only label. The notices come back when it ends. -->
+  <!-- While work runs, the header says so and nothing else does. The notices come back when it ends. -->
   {#if app.migration && code.kind !== "busy"}
     {@const m = app.migration}
     <div class="alert alert-warn mb-4 flex items-start gap-3" role="status">
@@ -421,18 +417,6 @@
       {/if}
     </div>
   {/each}
-
-  {#if dismissedNotices.length}
-    <details class="mb-4 text-xs text-fg-muted">
-      <summary class="cursor-pointer hover:text-fg">{t("overview.dismissed", { count: dismissedNotices.length })}</summary>
-      {#each dismissedNotices as n (n.kind + n.text)}
-        <div class="mt-2 flex items-start gap-3 rounded-md border border-border px-3 py-2">
-          <p class="selectable min-w-0 flex-1" dir="ltr">{n.text}</p>
-          <button class="shrink-0 hover:underline" onclick={() => setDismissed(app.id, n, false)}>{t("overview.showAgain")}</button>
-        </div>
-      {/each}
-    </details>
-  {/if}
 
   {#if app.restart_needed}
     <div class="alert alert-warn mb-4 flex items-center gap-3" role="status">
@@ -560,33 +544,28 @@
   {/if}
 
   <div class="grid grid-cols-4 gap-3">
-    {#each [
-      [t("overview.cpu"), running && app.stats ? `${app.stats.cpu_percent.toFixed(0)}%` : "-"],
-      [t("overview.memory"), running && app.stats ? formatBytes(app.stats.memory_bytes) : "-"],
-      [t("overview.uptime"), isActive(app.state) && app.started_at ? formatDuration(now - app.started_at) : "-"],
-      [t("overview.processes"), running && app.stats ? String(app.stats.processes) : "-"],
-    ] as [label, value]}
-      <div class="rounded-lg border border-border px-4 py-3">
-        <div class="text-xs text-fg-muted">{label}</div>
-        <div class="mt-1 text-lg font-semibold tabular-nums">{value}</div>
-      </div>
-    {/each}
+    {@render usage("cpu", t("overview.cpu"), running && app.stats ? `${app.stats.cpu_percent.toFixed(0)}%` : "-")}
+    {@render usage("memory", t("overview.memory"), running && app.stats ? formatBytes(app.stats.memory_bytes) : "-")}
+    <div class="rounded-lg border border-border px-4 py-3">
+      <div class="text-xs text-fg-muted">{t("overview.uptime")}</div>
+      <div class="mt-1 text-lg font-semibold tabular-nums">{isActive(app.state) && app.started_at ? formatDuration(now - app.started_at) : "-"}</div>
+    </div>
+    {@render usage("cpu", t("overview.processes"), running && app.stats ? String(app.stats.processes) : "-")}
   </div>
 
-  {#if running && app.stats?.tree && app.stats.tree.length > 1}
-    <details class="mt-3 rounded-lg border border-border px-4 py-2 text-[13px]">
-      <summary class="cursor-pointer text-xs text-fg-muted">{t("overview.processes")} ({app.stats.tree.length})</summary>
-      <table class="mt-2 w-full tabular-nums">
+  {#if processes && tree.length}
+    <div id="processes" class="mt-3 rounded-lg border border-border px-4 py-2 text-[13px]">
+      <table class="w-full tabular-nums">
         <thead>
           <tr class="text-xs text-fg-muted">
             <th class="pb-1 text-start font-normal">PID</th>
             <th class="pb-1 text-start font-normal"></th>
-            <th class="pb-1 text-end font-normal">{t("overview.cpu")}</th>
-            <th class="pb-1 text-end font-normal">{t("overview.memory")}</th>
+            {@render sortable("cpu", t("overview.cpu"))}
+            {@render sortable("memory", t("overview.memory"))}
           </tr>
         </thead>
         <tbody>
-          {#each app.stats.tree as p (p.pid)}
+          {#each tree as p (p.pid)}
             <tr>
               <td class="selectable py-0.5 pe-4 text-fg-muted">{p.pid}</td>
               <td class="selectable w-full py-0.5 font-mono text-[12px]" dir="ltr">{p.name || "-"}</td>
@@ -596,7 +575,7 @@
           {/each}
         </tbody>
       </table>
-    </details>
+    </div>
   {/if}
 
   {#if openError}<p class="selectable alert mt-4" role="alert">{openError}</p>{/if}
@@ -707,3 +686,23 @@
     <EventsList appId={app.id} limit={6} compact />
   </div>
 </div>
+
+{#snippet usage(sort: "cpu" | "memory", label: string, value: string)}
+  <button
+    class="rounded-lg border border-border px-4 py-3 text-start enabled:hover:bg-bg-hover"
+    disabled={!tree.length}
+    aria-expanded={!!processes && tree.length > 0}
+    aria-controls="processes"
+    title={tree.length ? t("overview.processesHint") : undefined}
+    onclick={() => (processes = processes === sort ? null : sort)}
+  >
+    <span class="block text-xs text-fg-muted">{label}</span>
+    <span class="mt-1 block text-lg font-semibold tabular-nums">{value}</span>
+  </button>
+{/snippet}
+
+{#snippet sortable(by: "cpu" | "memory", label: string)}
+  <th class="whitespace-nowrap pb-1 ps-4 text-end font-normal" aria-sort={processes === by ? "descending" : undefined}>
+    <button class="hover:text-fg {processes === by ? 'font-medium text-fg' : ''}" onclick={() => (processes = by)}>{label}</button>
+  </th>
+{/snippet}

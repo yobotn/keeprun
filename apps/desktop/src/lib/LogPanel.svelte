@@ -2,6 +2,7 @@
   import { ArrowDown, Copy, Eraser, History, Pause, Play, Search } from "@lucide/svelte";
   import { api, config, formatTime, isErrorLine, type LogLine, type LogFeed } from "./api";
   import { locale, t } from "./i18n/index.svelte";
+  import { keyOf } from "./keys";
   import { addLines, currentRun } from "./logLines";
   import SourceText from "./SourceText.svelte";
 
@@ -220,14 +221,14 @@
     } else if (e.key === "Escape" && e.target === searchInput) {
       query = "";
       searchInput?.blur();
-    } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
+    } else if (e.ctrlKey && keyOf(e) === "f") {
       e.preventDefault();
       searchInput?.focus();
       searchInput?.select();
     } else if (!typing && !e.ctrlKey && !e.altKey) {
-      if (e.key === "p") paused = !paused;
-      else if (e.key === "e") errorsOnly = !errorsOnly;
-      else if (e.key === "G") toBottom();
+      if (keyOf(e) === "p") paused = !paused;
+      else if (keyOf(e) === "e") errorsOnly = !errorsOnly;
+      else if (e.shiftKey && keyOf(e) === "g") toBottom();
     }
   }
 </script>

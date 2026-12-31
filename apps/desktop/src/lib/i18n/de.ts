@@ -173,6 +173,7 @@ const catalog: Catalog = {
   "overview.memory": "Arbeitsspeicher",
   "overview.uptime": "Betriebszeit",
   "overview.processes": "Prozesse",
+  "overview.processesHint": "Prozesse der App anzeigen, die größten zuerst",
   "overview.cannotOpen": "{what} kann nicht geöffnet werden: {error}",
   "overview.theFolder": "Der Ordner",
   "overview.url": "URL",
@@ -411,6 +412,7 @@ const catalog: Catalog = {
 
   // Settings
   "settings.name": "Name",
+  "settings.advanced": "Erweitert",
   "settings.idHint": "Die App-ID bleibt {id}, damit Skripts weiterhin funktionieren.",
   "settings.folder": "Ordner",
   "settings.command": "Befehl",

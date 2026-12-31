@@ -173,6 +173,7 @@ const catalog: Catalog = {
   "overview.memory": "Geheugen",
   "overview.uptime": "Actieve tijd",
   "overview.processes": "Processen",
+  "overview.processesHint": "Processen van de app tonen, de grootste eerst",
   "overview.cannotOpen": "Kan {what} niet openen: {error}",
   "overview.theFolder": "de map",
   "overview.url": "URL",
@@ -411,6 +412,7 @@ const catalog: Catalog = {
 
   // Settings
   "settings.name": "Naam",
+  "settings.advanced": "Geavanceerd",
   "settings.idHint": "De app-id blijft {id}, zodat scripts blijven werken.",
   "settings.folder": "Map",
   "settings.command": "Opdracht",

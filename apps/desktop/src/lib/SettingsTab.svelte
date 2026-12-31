@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { FolderOpen } from "@lucide/svelte";
-  import { api, desktop, isActive, isAutoPort, splitTags, type AppView, type RestartPolicy, type Suggestion } from "./api";
+  import { api, desktop, isActive, isAutoPort, splitTags, type AppView, type RestartPolicy, type Suggestion, type UpdateApp } from "./api";
   import { t } from "./i18n/index.svelte";
 
   let {
@@ -14,14 +14,20 @@
 
   let form = $state(fresh(untrack(() => app)));
   let loadedFor = "";
-  let baseline = "";
+  let baseline = $state("");
+  // Follows the app until something is edited: the command line, a keeprun.json or another
+  // window may change it too.
   $effect(() => {
-    if (app.id !== loadedFor) {
+    const next = fresh(app);
+    const text = JSON.stringify(next);
+    const other = app.id !== loadedFor;
+    untrack(() => {
+      if (!other && (dirty || saving || text === baseline)) return;
       loadedFor = app.id;
-      form = fresh(app);
-      baseline = JSON.stringify(form);
-      suggestions = [];
-    }
+      form = next;
+      baseline = text;
+      if (other) suggestions = [];
+    });
   });
 
   const BUILT_IN = ["NT AUTHORITY\\NetworkService", "NT AUTHORITY\\LocalService"];
@@ -61,6 +67,22 @@
     ondirty?.(dirty);
     return () => ondirty?.(false);
   });
+  let advanced = $state(false);
+  /** The advanced settings that are not at their default, as label and value. */
+  const unusual = $derived.by(() => {
+    const out: string[] = [];
+    const add = (on: boolean, label: string, value = "") => on && out.push(value ? `${label}: ${value}` : label);
+    add(form.restart !== "on-failure", t("settings.restart"), t(form.restart === "never" ? "settings.restartNever" : "settings.restartAlways"));
+    add(form.restart !== "never" && Number(form.max_restarts) !== 5, t("settings.maxRestarts"), String(form.max_restarts));
+    add(!form.watch_errors, t("settings.watchErrors"), t("common.no"));
+    add(!!form.health_check, t("settings.health"), form.health_check);
+    add(!!form.before_start, t("settings.beforeStart"), form.before_start);
+    add(!!form.update_task, t("settings.updateHow"), form.update_task);
+    add(form.stop_to_build, t("settings.stopToBuild"));
+    add(!!form.run_as, t("settings.runAs"), form.run_as === "managed" ? form.managed_account : form.run_as.split("\\").pop());
+    add(!!form.tags.trim(), t("settings.tags"), form.tags);
+    return out;
+  });
   let error = $state("");
   let removingApp = $state(false);
   let saved = $state(false);
@@ -91,36 +113,37 @@
       return;
     }
     saving = true;
-    // Only send env when the port changed, so this form never overwrites Environment edits.
+    // Only what was edited here: the rest may have changed elsewhere since the form loaded.
+    const was = JSON.parse(baseline) as typeof form;
+    const changed = (...keys: (keyof typeof form)[]) => keys.some((k) => form[k] !== was[k]);
+    const patch: UpdateApp = {};
     const port = form.port.trim();
-    let env: Record<string, string> | undefined;
-    if (port !== (app.env.PORT ?? "")) {
-      env = { ...app.env };
+    if (port !== was.port) {
+      const env = { ...app.env };
       if (port) env.PORT = port;
       else delete env.PORT;
+      patch.env = env;
     }
-    // Sent only when changed: an older agent does not know it.
-    const run_as = form.run_as === "managed" ? form.managed_account.trim() : form.run_as;
+    if (changed("run_as", "managed_account")) patch.run_as = form.run_as === "managed" ? form.managed_account.trim() : form.run_as;
+    if (changed("name")) patch.name = form.name;
+    if (changed("cwd")) patch.cwd = form.cwd;
+    if (changed("command")) patch.command = form.command;
+    if (changed("restart")) patch.restart = form.restart;
+    if (changed("max_restarts")) patch.max_restarts = Number(form.max_restarts) || 0;
+    if (changed("autostart")) patch.autostart = form.autostart;
+    if (changed("watch_errors")) patch.watch_errors = form.watch_errors;
+    if (changed("health_check")) patch.health_check = form.health_check.trim();
+    if (changed("health_restart")) patch.health_restart = form.health_restart;
+    if (changed("before_start")) patch.before_start = form.before_start;
+    if (changed("auto_mode", "auto_time")) patch.auto_update = form.auto_mode === "off" ? "" : form.auto_mode === "now" ? "now" : form.auto_time;
+    if (changed("stop_to_build")) patch.stop_to_build = form.stop_to_build;
+    if (changed("update_task", "update_self_restart")) {
+      patch.update_task = form.update_task;
+      patch.update_self_restart = form.update_task !== "" && form.update_self_restart;
+    }
+    if (changed("tags")) patch.tags = splitTags(form.tags);
     try {
-      const v = await api.update(app.id, {
-        ...(env ? { env } : {}),
-        ...(run_as !== (app.run_as ?? "") ? { run_as } : {}),
-        name: form.name,
-        cwd: form.cwd,
-        command: form.command,
-        restart: form.restart,
-        max_restarts: Number(form.max_restarts) || 0,
-        autostart: form.autostart,
-        watch_errors: form.watch_errors,
-        health_check: form.health_check.trim(),
-        health_restart: form.health_restart,
-        before_start: form.before_start,
-        auto_update: form.auto_mode === "off" ? "" : form.auto_mode === "now" ? "now" : form.auto_time,
-        stop_to_build: form.stop_to_build,
-        update_task: form.update_task,
-        update_self_restart: form.update_task !== "" && form.update_self_restart,
-        tags: splitTags(form.tags),
-      });
+      const v = await api.update(app.id, patch);
       form = fresh(v);
       baseline = JSON.stringify(form);
       saved = true;
@@ -216,22 +239,6 @@
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="label" for="s-restart">{t("settings.restart")}</label>
-          <select id="s-restart" class="input" bind:value={form.restart}>
-            <option value="on-failure">{t("settings.restartOnFailure")}</option>
-            <option value="always">{t("settings.restartAlways")}</option>
-            <option value="never">{t("settings.restartNever")}</option>
-          </select>
-        </div>
-        <div>
-          <label class="label" for="s-max">{t("settings.maxRestarts")}</label>
-          <input id="s-max" class="input" type="number" min="0" bind:value={form.max_restarts} disabled={form.restart === "never"} />
-          <p class="hint">{t("settings.maxRestartsHint")}</p>
-        </div>
-      </div>
-
       <label class="flex items-start gap-3">
         <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.autostart} />
         <span>
@@ -239,45 +246,6 @@
           <span class="hint block">{t("settings.autostartHint")}</span>
         </span>
       </label>
-
-      <label class="flex items-start gap-3">
-        <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.watch_errors} />
-        <span>
-          <span class="text-[13px] font-medium">{t("settings.watchErrors")}</span>
-          <span class="hint block">{t("settings.watchErrorsHint")}</span>
-        </span>
-      </label>
-
-      <div>
-        <label class="label" for="s-health">{t("settings.health")}</label>
-        <input id="s-health" class="input font-mono" bind:value={form.health_check} placeholder="/health" dir="ltr" spellcheck="false" />
-        <p class="hint">{t("settings.healthHint")}</p>
-        <label class="mt-2 flex items-start gap-3">
-          <input
-            type="checkbox"
-            class="mt-0.5 size-4 accent-[var(--accent)]"
-            bind:checked={form.health_restart}
-            disabled={!form.health_check.trim()}
-          />
-          <span>
-            <span class="text-[13px] font-medium">{t("settings.healthRestart")}</span>
-            <span class="hint block">{t("settings.healthRestartHint")}</span>
-          </span>
-        </label>
-      </div>
-
-      {#if app.tasks.length}
-        <div>
-          <label class="label" for="s-before">{t("settings.beforeStart")}</label>
-          <select id="s-before" class="input w-64" bind:value={form.before_start}>
-            <option value="">{t("common.none")}</option>
-            {#each app.tasks as task (task.name)}
-              <option value={task.name}>{task.name}</option>
-            {/each}
-          </select>
-          <p class="hint">{t("settings.beforeStartHint")}</p>
-        </div>
-      {/if}
 
       <div>
         <label class="label" for="s-auto">{t("settings.autoUpdate")}</label>
@@ -292,65 +260,133 @@
           {/if}
         </div>
         <p class="hint">{t("settings.autoUpdateHint")}</p>
-        {#if app.tasks.length}
-          <div class="mt-3">
-            <label class="label" for="s-update">{t("settings.updateHow")}</label>
-            <select id="s-update" class="input w-72" bind:value={form.update_task}>
-              <option value="">{t("settings.updateHowSteps")}</option>
-              {#each app.tasks as task (task.name)}
-                <option value={task.name}>{t("settings.updateHowTask", { task: task.name })}</option>
-              {/each}
+      </div>
+
+      <!-- Closed, it still says what differs from the usual, so nothing is set out of sight. -->
+      <details class="rounded-lg border border-border" bind:open={advanced}>
+        <summary class="cursor-pointer px-4 py-3 text-[13px] font-medium">
+          {t("settings.advanced")}
+          {#if !advanced && unusual.length}<span class="ms-2 text-xs font-normal text-fg-muted">{unusual.join(" · ")}</span>{/if}
+        </summary>
+        <!-- A field the browser refuses must be visible, or Save does nothing and says nothing. -->
+        <div class="flex flex-col gap-5 px-4 pt-2 pb-4" oninvalidcapture={() => (advanced = true)}>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="label" for="s-restart">{t("settings.restart")}</label>
+            <select id="s-restart" class="input" bind:value={form.restart}>
+              <option value="on-failure">{t("settings.restartOnFailure")}</option>
+              <option value="always">{t("settings.restartAlways")}</option>
+              <option value="never">{t("settings.restartNever")}</option>
             </select>
-            <p class="hint">{t("settings.updateHowHint")}</p>
           </div>
-          {#if form.update_task}
-            <label class="mt-2 flex items-start gap-3">
-              <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.update_self_restart} />
-              <span>
-                <span class="text-[13px] font-medium">{t("settings.updateSelf")}</span>
-                <span class="hint block">{t("settings.updateSelfHint")}</span>
-              </span>
-            </label>
-          {/if}
-        {/if}
-        <label class="mt-2 flex items-start gap-3">
-          <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.stop_to_build} />
+          <div>
+            <label class="label" for="s-max">{t("settings.maxRestarts")}</label>
+            <input id="s-max" class="input" type="number" min="0" bind:value={form.max_restarts} disabled={form.restart === "never"} />
+            <p class="hint">{t("settings.maxRestartsHint")}</p>
+          </div>
+        </div>
+
+        <label class="flex items-start gap-3">
+          <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.watch_errors} />
           <span>
-            <span class="text-[13px] font-medium">{t("settings.stopToBuild")}</span>
-            <span class="hint block">{t("settings.stopToBuildHint")}</span>
+            <span class="text-[13px] font-medium">{t("settings.watchErrors")}</span>
+            <span class="hint block">{t("settings.watchErrorsHint")}</span>
           </span>
         </label>
-      </div>
 
-      <div>
-        <label class="label" for="s-run-as">{t("settings.runAs")}</label>
-        <div class="flex gap-2">
-          <select id="s-run-as" class="input w-72" bind:value={form.run_as}>
-            <option value="">LocalSystem</option>
-            <option value={BUILT_IN[0]}>NetworkService</option>
-            <option value={BUILT_IN[1]}>LocalService</option>
-            <option value="managed">{t("settings.runAsManaged")}</option>
-          </select>
-          {#if form.run_as === "managed"}
+        <div>
+          <label class="label" for="s-health">{t("settings.health")}</label>
+          <input id="s-health" class="input font-mono" bind:value={form.health_check} placeholder="/health" dir="ltr" spellcheck="false" />
+          <p class="hint">{t("settings.healthHint")}</p>
+          <label class="mt-2 flex items-start gap-3">
             <input
-              class="input flex-1 font-mono"
-              bind:value={form.managed_account}
-              placeholder="CONTOSO\web-app$"
-              dir="ltr"
-              spellcheck="false"
-              required
-              aria-label={t("settings.runAsManaged")}
+              type="checkbox"
+              class="mt-0.5 size-4 accent-[var(--accent)]"
+              bind:checked={form.health_restart}
+              disabled={!form.health_check.trim()}
             />
-          {/if}
+            <span>
+              <span class="text-[13px] font-medium">{t("settings.healthRestart")}</span>
+              <span class="hint block">{t("settings.healthRestartHint")}</span>
+            </span>
+          </label>
         </div>
-        <p class="hint">{t("settings.runAsHint")}</p>
-      </div>
 
-      <div>
-        <label class="label" for="s-tags">{t("settings.tags")}</label>
-        <input id="s-tags" class="input" bind:value={form.tags} placeholder={t("settings.tagsPlaceholder")} />
-        <p class="hint">{t("settings.tagsHint")}</p>
-      </div>
+        {#if app.tasks.length}
+          <div>
+            <label class="label" for="s-before">{t("settings.beforeStart")}</label>
+            <select id="s-before" class="input w-64" bind:value={form.before_start}>
+              <option value="">{t("common.none")}</option>
+              {#each app.tasks as task (task.name)}
+                <option value={task.name}>{task.name}</option>
+              {/each}
+            </select>
+            <p class="hint">{t("settings.beforeStartHint")}</p>
+          </div>
+        {/if}
+
+        <div>
+          {#if app.tasks.length}
+            <div>
+              <label class="label" for="s-update">{t("settings.updateHow")}</label>
+              <select id="s-update" class="input w-72" bind:value={form.update_task}>
+                <option value="">{t("settings.updateHowSteps")}</option>
+                {#each app.tasks as task (task.name)}
+                  <option value={task.name}>{t("settings.updateHowTask", { task: task.name })}</option>
+                {/each}
+              </select>
+              <p class="hint">{t("settings.updateHowHint")}</p>
+            </div>
+            {#if form.update_task}
+              <label class="mt-2 flex items-start gap-3">
+                <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.update_self_restart} />
+                <span>
+                  <span class="text-[13px] font-medium">{t("settings.updateSelf")}</span>
+                  <span class="hint block">{t("settings.updateSelfHint")}</span>
+                </span>
+              </label>
+            {/if}
+          {/if}
+          <label class="mt-2 flex items-start gap-3">
+            <input type="checkbox" class="mt-0.5 size-4 accent-[var(--accent)]" bind:checked={form.stop_to_build} />
+            <span>
+              <span class="text-[13px] font-medium">{t("settings.stopToBuild")}</span>
+              <span class="hint block">{t("settings.stopToBuildHint")}</span>
+            </span>
+          </label>
+        </div>
+
+        <div>
+          <label class="label" for="s-run-as">{t("settings.runAs")}</label>
+          <div class="flex gap-2">
+            <select id="s-run-as" class="input w-72" bind:value={form.run_as}>
+              <option value="">LocalSystem</option>
+              <option value={BUILT_IN[0]}>NetworkService</option>
+              <option value={BUILT_IN[1]}>LocalService</option>
+              <option value="managed">{t("settings.runAsManaged")}</option>
+            </select>
+            {#if form.run_as === "managed"}
+              <input
+                class="input flex-1 font-mono"
+                bind:value={form.managed_account}
+                placeholder="CONTOSO\web-app$"
+                dir="ltr"
+                spellcheck="false"
+                required
+                aria-label={t("settings.runAsManaged")}
+              />
+            {/if}
+          </div>
+          <p class="hint">{t("settings.runAsHint")}</p>
+        </div>
+
+        <div>
+          <label class="label" for="s-tags">{t("settings.tags")}</label>
+          <input id="s-tags" class="input" bind:value={form.tags} placeholder={t("settings.tagsPlaceholder")} />
+          <p class="hint">{t("settings.tagsHint")}</p>
+        </div>
+        </div>
+      </details>
 
       <div class="mt-4 rounded-lg border border-border p-4">
         <h3 class="text-[13px] font-semibold">{t("settings.removeTitle")}</h3>

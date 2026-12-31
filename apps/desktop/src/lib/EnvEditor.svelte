@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { Eye, EyeOff, FileInput, Lock, LockOpen, Plus, Trash2 } from "@lucide/svelte";
   import { api, desktop, isActive, type AppView } from "./api";
@@ -17,17 +18,22 @@
     return Object.entries(a.env).map(([key, value]) => ({ key, value, secret: a.secrets.includes(key), reveal: false }));
   }
 
-  // Reset only when switching apps, so polling does not overwrite edits in progress.
+  // Follows the app until something is edited: the command line or another window may change it
+  // too, and a save must not bring an old value back.
   let rows = $state<Row[]>([]);
   let loadedFor = "";
-  let baseline = "";
+  let baseline = $state("");
   $effect(() => {
-    if (app.id !== loadedFor) {
+    const next = fromApp(app);
+    const text = snapshot(next);
+    const other = app.id !== loadedFor;
+    untrack(() => {
+      if (!other && (dirty || saving || text === baseline)) return;
       loadedFor = app.id;
-      rows = fromApp(app);
-      baseline = snapshot(rows);
-      fileSaved = false;
-    }
+      rows = next;
+      baseline = text;
+      if (other) fileSaved = false;
+    });
   });
 
   function snapshot(r: Row[]) {
@@ -114,8 +120,22 @@
       return;
     }
     const clean = rows.filter((r) => r.key.trim());
-    const env = Object.fromEntries(clean.map((r) => [r.key.trim(), r.value]));
-    const secrets = clean.filter((r) => r.secret).map((r) => r.key.trim());
+    // Only what was edited here, over what the app has now: the rest may have changed since.
+    const before = new Map((JSON.parse(baseline) as [string, string, boolean][]).map(([k, v, s]) => [k, { v, s }]));
+    const env = { ...app.env };
+    const secret = new Set(app.secrets);
+    for (const r of clean) {
+      const k = r.key.trim();
+      const b = before.get(k);
+      if (!b || b.v !== r.value) env[k] = r.value;
+      if (!b || b.s !== r.secret) r.secret ? secret.add(k) : secret.delete(k);
+      before.delete(k);
+    }
+    for (const k of before.keys()) {
+      delete env[k];
+      secret.delete(k);
+    }
+    const secrets = [...secret].filter((k) => k in env);
     saving = true;
     try {
       const v = await api.update(app.id, { env, secrets });

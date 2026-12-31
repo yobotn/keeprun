@@ -172,6 +172,7 @@ const catalog: Catalog = {
   "overview.memory": "メモリ",
   "overview.uptime": "稼働時間",
   "overview.processes": "プロセス",
+  "overview.processesHint": "アプリのプロセスを使用量の多い順に表示",
   "overview.cannotOpen": "{what} を開けません: {error}",
   "overview.theFolder": "フォルダー",
   "overview.url": "URL",
@@ -410,6 +411,7 @@ const catalog: Catalog = {
 
   // 設定
   "settings.name": "名前",
+  "settings.advanced": "詳細設定",
   "settings.idHint": "スクリプトが引き続き動作するように、アプリ ID は {id} のままです。",
   "settings.folder": "フォルダー",
   "settings.command": "コマンド",
