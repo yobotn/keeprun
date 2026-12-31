@@ -76,8 +76,8 @@ h1, h2, h3 { line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; mar
 p { text-wrap: pretty; }
 img { max-width: 100%; height: auto; display: block; }
 .muted { color: var(--fg-muted); }
-.skip { position: absolute; left: -999px; top: 8px; background: var(--bg); padding: 8px 12px; z-index: 10; }
-.skip:focus { left: 8px; }
+.skip { position: absolute; inset-inline-start: 8px; top: -999px; background: var(--bg); padding: 8px 12px; z-index: 10; }
+.skip:focus { top: 8px; }
 
 /* Icons */
 .i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
