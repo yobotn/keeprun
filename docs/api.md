@@ -10,7 +10,8 @@ is needed. Scripts use `127.0.0.1:7171` (prod) or `:7181` (dev), where every rou
 
 Errors return `{"error": "..."}` with 400, 401, 404, 409 or 500.
 
-The full API is described in the [OpenAPI 3.1 specification](https://keeprun.app/openapi.json).
+The main calls are also described in the [OpenAPI 3.1 specification](https://keeprun.app/openapi.json).
+The table below is the complete list.
 
 | Method | Path | Body or query | Returns |
 |---|---|---|---|

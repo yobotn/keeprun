@@ -60,8 +60,9 @@ downloads every package. Keeprun gives npm more retries with longer waits
 them. On a slow or flaky connection, run the install once as a task before starting the app.
 
 **A secret shows an error after moving the database.**
-DPAPI secrets can only be decrypted by the account (and machine) that encrypted them. Enter
-the value again in the Environment tab.
+DPAPI secrets can only be decrypted by the account (and machine) that encrypted them. The agent
+leaves such an app out of the list, and `agent.log` names it. Move the database back to the
+computer it came from, or remove the app there and add it again here.
 
 **Run the agent in a terminal to debug.**
 ```powershell

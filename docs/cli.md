@@ -296,7 +296,7 @@ reported, not touched.
   Keeprun runs that in place of install, build and migrate. See
   [Your own update command](#your-own-update-command).
 - **The build task** is the saved task named `build`, or else the first one whose name or
-  command builds: `npm run build`, `tsc`, `dotnet build`, `vite build` and similar. Watchers,
+  command says it builds: `npm run build`, `dotnet build`, `vite build` and similar. Watchers,
   dev servers and checks (`build:watch`, `build:dev`, `lint`) are never picked. The Add app
   dialog saves an app's `build` script as a task. A development server (`npm run dev`,
   `next dev`, a watcher, or an npm script that runs one) builds as it runs: an update never

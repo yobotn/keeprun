@@ -352,7 +352,7 @@ const summaries = {
     "Keeprun security model: local-only API, token access, DPAPI-encrypted secrets, Job Object isolation and signed updates.",
   troubleshooting: "Fixes for common Keeprun problems: the service does not start, ports in use, apps that crash or do not stop.",
   roadmap:
-    "Planned Keeprun features, such as per-app accounts, a reverse proxy and deploy from Git. Vote on GitHub.",
+    "Planned Keeprun features, such as a reverse proxy with HTTPS, rollback and several servers in one app. Vote on GitHub.",
   releasing: "How Keeprun versions are built, signed and published, and how the website and update manifest are deployed.",
 };
 const files = readdirSync(join(root, "docs"))

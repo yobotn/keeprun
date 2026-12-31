@@ -62,9 +62,11 @@ $env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\keeprun-updater.key"
 npm run build
 ```
 
-### Code signing (optional, recommended)
+### Code signing (recommended)
 
-Unsigned installers trigger SmartScreen warnings. Set `KEEPRUN_SIGN_COMMAND` (and the Azure
+Releases are not signed with a Windows (Authenticode) certificate yet. The updater checks its own
+signature, but Windows shows SmartScreen warnings for the installers, and antivirus programs trust
+them less. Set `KEEPRUN_SIGN_COMMAND` (and the Azure
 secrets for Trusted Signing) as described in [deployment.md](deployment.md#code-signing).
 
 ### Website and domain
@@ -85,10 +87,12 @@ node scripts/build-site.mjs   # output in _site/
 
 ### Using another domain
 
-The domain appears in three places. Change all of them:
+The domain appears in these places. Change all of them:
 
 - `apps/desktop/src-tauri/tauri.conf.json`: `plugins.updater.endpoints`
-- `docs/deployment.md` and this file
+- `site/install.ps1`, `scripts/build-site.mjs`, `server/site-server.mjs` and `site/pages/`
+- `crates/core/src/agent_rules.rs`, which names the site to coding agents
+- `docs/` and `README.md`
 - The tunnel routes in Cloudflare (Networking, Tunnels, yobotn, Routes)
 
 Installed copies keep checking the old URL until they update, so keep the old domain serving

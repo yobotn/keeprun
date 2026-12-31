@@ -69,6 +69,9 @@ Windows lets these accounts open it:
 They are the accounts that can read the token in `C:\ProgramData\Keeprun\agent.token`, which
 scripts need to call the API on port 7171. The agent reads that list when it starts.
 
+**Everyone on the list has the rights of an administrator of this computer.** They choose what
+Keeprun runs, and it runs apps as LocalSystem. Add only people who may administer the server.
+
 Give someone access:
 
 ```powershell
@@ -88,6 +91,9 @@ net localgroup "Keeprun Users" CONTOSO\jdoe /delete
 
 `rotate-token` restarts the agent. The desktop app and CLI reconnect on their own. Scripts that use
 the port read the new token.
+
+The user who ran the installer has access on their own, without the group. Leaving the group does
+not take it away. Install with an administrator's account that keeps the server.
 
 ## The data folder
 

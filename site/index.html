@@ -167,12 +167,12 @@
           </li>
         </ol>
 
-        <div class="arch" role="img" aria-label="Architecture: the desktop app and the CLI talk to the Keeprun agent over a local API with a token. The agent is a Windows service that runs each app in a Job Object." data-ta="aria-label:arch.label">
+        <div class="arch" role="img" aria-label="Architecture: the desktop app and the CLI talk to the Keeprun agent over a named pipe on the same computer, which Windows guards. The agent is a Windows service that runs each app in a Job Object." data-ta="aria-label:arch.label">
           <div class="arch-col">
             <div class="box">{{icon:monitor}}<b data-t="arch.app">Desktop app</b><small data-t="arch.app.sub">Runs as the user</small></div>
             <div class="box">{{icon:square-terminal}}<b>CLI</b><small>keeprun</small></div>
           </div>
-          <div class="arch-link"><span data-t="arch.link1">HTTP and WebSocket<br>127.0.0.1, token</span></div>
+          <div class="arch-link"><span data-t="arch.link1">Named pipe<br>on this computer only</span></div>
           <div class="box main">{{icon:server-cog}}<b data-t="arch.agent">Keeprun agent</b><small data-t="arch.agent.sub">Windows service, starts with the server</small></div>
           <div class="arch-link"><span data-t="arch.link2">One Job Object<br>per app</span></div>
           <div class="arch-col">
@@ -189,7 +189,7 @@
         <div>
           <p class="kicker" data-t="sec.kicker">Security</p>
           <h2 id="sec-h" data-t="sec.title">Built to pass a security review</h2>
-          <p class="muted" data-t="sec.lead">Keeprun runs on your servers and talks to nothing outside them unless you allow update checks. Every choice below is documented in the <a href="/docs/security.html">security model</a>.</p>
+          <p class="muted" data-t="sec.lead">Keeprun runs on your servers and sends no data about them or your apps. It goes out for two things: to look for its own updates, which you can turn off, and to your own Git remotes. Every choice below is documented in the <a href="/docs/security.html">security model</a>.</p>
         </div>
         <ul class="checks">
           <li>{{icon:network}}<div><b data-t="sec.1.h">Local only</b><span data-t="sec.1.p">The API listens on 127.0.0.1. Nothing is exposed to the network.</span></div></li>
@@ -234,7 +234,7 @@ net localgroup "Keeprun Users" CONTOSO\jdoe /add</code></pre>
       <div class="split">
         <div>
           <p class="kicker">CLI</p>
-          <h2 id="cli-h" data-t="cli.title">Everything in the UI works from a terminal</h2>
+          <h2 id="cli-h" data-t="cli.title">It all works from a terminal too</h2>
           <p class="muted" data-t="cli.lead">Script it, run it over remote PowerShell, or pipe <code>--json</code> into your monitoring. Exit codes are reliable, so it fits in deployment pipelines.</p>
           <a class="button" href="/docs/cli.html"><span data-t="cli.button">CLI reference</span> {{icon:arrow-right}}</a>
         </div>
@@ -282,7 +282,7 @@ Applied 2 migrations
       <div class="faq-list">
         <details>
           <summary><span data-t="faq.q1">Which account do apps run as?</span></summary>
-          <p data-t="faq.a1">The agent runs as LocalSystem and apps run under it, like other Windows services. Running each app as its own account is on the <a href="/docs/roadmap.html">roadmap</a>.</p>
+          <p data-t="faq.a1">LocalSystem, like the agent, unless you choose another account for an app: NetworkService, LocalService or a managed service account (gMSA). Keeprun stores no passwords. See <a href="/docs/cli.html#run-as-another-account">Run as another account</a>.</p>
         </details>
         <details>
           <summary><span data-t="faq.q2">How is it different from NSSM or WinSW?</span></summary>
@@ -306,7 +306,7 @@ Applied 2 migrations
         </details>
         <details>
           <summary><span data-t="faq.q7">Does it need internet access?</span></summary>
-          <p data-t="faq.a7">No. The only outbound request is the optional update check to keeprun.app, which you can turn off or point at an internal mirror.</p>
+          <p data-t="faq.a7">No. Keeprun looks for its own updates at keeprun.app, which you can turn off or point at an internal mirror. For apps you keep in Git, it also calls their remote. Without internet access, everything else works the same.</p>
         </details>
         <details>
           <summary><span data-t="faq.q8">Which Windows versions are supported?</span></summary>

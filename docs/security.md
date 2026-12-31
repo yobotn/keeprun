@@ -7,6 +7,7 @@
 | Impostor agents | The agent creates the first pipe instance, so it never shares the name. Clients check that the pipe is owned by SYSTEM or Administrators before sending anything, so a program a user starts while the service is stopped cannot pose as the agent. A program holding the name does not stop the agent: apps keep running and the agent takes the pipe once it is free. A `Global\` mutex, which standard users cannot create, keeps a second agent from starting. |
 | Authentication on the port | 256-bit random token in `agent.token`, for scripts. Compared in constant time. |
 | Token access | File ACL: SYSTEM, Administrators, the **Keeprun Users** group and the installing user. Inheritance is removed. `keeprun-agent rotate-token` replaces it. |
+| Who gets access | Whoever may use the agent can make it run any program as LocalSystem, so members of **Keeprun Users** and the installing user are as powerful as administrators. The group saves an elevation prompt. It is not a lower level of rights. |
 | Data folder | `C:\ProgramData\Keeprun` is owned by Administrators, with no access inherited from ProgramData. At every start, the agent removes links and anything another user owns. |
 | Browser access | CORS allows only the Tauri app origins (plus the Vite dev server in dev). A web page cannot call the API, and it cannot read the token anyway. |
 | Secrets | Env values marked secret are encrypted with Windows DPAPI under the agent account before they reach the database. The API returns them to authenticated clients so they can be edited. |
