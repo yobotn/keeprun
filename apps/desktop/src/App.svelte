@@ -26,6 +26,7 @@
   import { languages, locale, setLocale, t, type Key } from "./lib/i18n/index.svelte";
   import { prefs, rememberSelection, setTray, syncGitWatch, syncTrayText, toggleSection } from "./lib/prefs.svelte";
   import { codeState, stepKeys } from "./lib/codeState";
+  import { shownUpdate } from "./lib/updateState";
   import StatusDot from "./lib/StatusDot.svelte";
   import Overview from "./lib/Overview.svelte";
   import LogPanel from "./lib/LogPanel.svelte";
@@ -57,7 +58,7 @@
   let updating = $state<Record<string, AppUpdate>>({});
   /** Work beside the app: a task, or an update. Shown next to its state, so a running app that is being built says both. */
   function workOf(a: AppView): { text: string; since: number } | null {
-    const c = codeState({ app: a, git: null, progress: updating[a.id] ?? null, now });
+    const c = codeState({ app: a, git: null, progress: shownUpdate(a, updating[a.id] ?? null, true), now });
     // Starting, stopping and restarting are the app's state already.
     if (a.disabled || c.kind !== "busy" || ["stop", "start", "restart"].includes(c.step)) return null;
     return { text: stepKeys[c.step] ? t(stepKeys[c.step]) : t("overview.runningTask", { task: c.task ?? "" }), since: c.since };

@@ -20,6 +20,7 @@
     type GitStatus,
   } from "./api";
   import { codeState, stepKeys } from "./codeState";
+  import { shownUpdate } from "./updateState";
   import { t } from "./i18n/index.svelte";
   import type { Key } from "./i18n/en";
   import { canDismiss, isDismissed, setDismissed } from "./prefs.svelte";
@@ -287,7 +288,9 @@
     return null;
   });
   /** The one state every build and update label reads: busy, behind, build behind, or up to date. */
-  const code = $derived(codeState({ app, git, progress, pending, now }));
+  /** The update to show: this window's, or one the agent runs for the command line. */
+  const update = $derived(shownUpdate(app, progress, git?.sync === "in_sync"));
+  const code = $derived(codeState({ app, git, progress: update, pending, now }));
   const notices = $derived((app.notices ?? []).filter((n) => !isDismissed(app.id, n)));
   const dismissedNotices = $derived((app.notices ?? []).filter((n) => isDismissed(app.id, n)));
 
@@ -661,7 +664,7 @@
         <SquareTerminal size={13} aria-hidden="true" />
       </button>
     </dd>
-    <GitInfo {app} {code} bind:git bind:progress />
+    <GitInfo {app} {code} {update} bind:git bind:progress />
     {#if app.health_check}
       <dt class="text-fg-muted">{t("overview.health")}</dt>
       <dd class="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px]">

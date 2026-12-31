@@ -29,6 +29,9 @@ const TICK: Duration = Duration::from_secs(30);
 const AUTO_CHECK: Duration = Duration::from_secs(15 * 60);
 /// A timed update runs within this many minutes after its time, once a day.
 const UPDATE_WINDOW_MINUTES: u32 = 60;
+/// Failed updates to one commit before the schedule waits for a newer one: each try may stop
+/// the app for its build.
+const MAX_TRIES: u32 = 3;
 
 /// Notification text from the UI, in its language.
 #[derive(Deserialize, Clone)]
@@ -328,18 +331,23 @@ async fn check_all<R: Runtime>(
         let Some(checked) = state.checked(&cwd) else {
             continue;
         };
-        // Not a Git repository, or no Git: nothing to say, now or later.
-        if result.as_ref().is_err_and(|e| e == "no-git") || checked.status.is_none() {
+        let auto = quiet.contains(&cwd.to_lowercase());
+        // Not a Git repository, or no Git: nothing to say, now or later. An app that should
+        // update on its own and never could is told below.
+        if !auto && (result.as_ref().is_err_and(|e| e == "no-git") || checked.status.is_none()) {
             continue;
         }
         let _ = app.emit("git-checked", &checked);
-        let auto = quiet.contains(&cwd.to_lowercase());
         let status = match result {
             Ok(s) => s,
             Err(e) => {
                 // An app that updates on its own stops doing so while its remote cannot be
                 // read: nobody clicks, so nobody would see why.
                 if auto {
+                    let e = match e.as_str() {
+                        "no-git" => "Git is not installed or not on PATH.".to_string(),
+                        _ => e,
+                    };
                     state.stuck(app, &cwd, &name, Some(e));
                 }
                 continue;
@@ -416,14 +424,20 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
             .as_ref()
             .and_then(|c| c.status.as_ref())
             .is_some_and(|s| s.sync == Sync::Behind && s.behind > 0);
-        let at = checked.and_then(|c| c.at).unwrap_or(0);
-        let stale = a.build.as_ref().is_some_and(|b| b.stale);
+        let at = checked.as_ref().and_then(|c| c.at).unwrap_or(0);
+        // Pulled already, and the steps after it are left: an update that failed, or another
+        // app in the same repository pulled. Commits of this computer's own do not count.
+        let owed = a.update_owed
+            && a.update
+                .as_ref()
+                .is_none_or(|u| u.error.is_none() || u.tries < MAX_TRIES)
+            && checked
+                .as_ref()
+                .and_then(|c| c.status.as_ref())
+                .is_some_and(|s| s.sync == Sync::InSync);
         let mut timed = None;
         let go = if when == "now" {
-            behind && sched.tried.get(id) != Some(&at) && {
-                sched.tried.insert(id.clone(), at);
-                true
-            }
+            (behind || owed) && sched.tried.get(id) != Some(&at)
         } else {
             let (Some((h, m)), Some(now)) = (time_of_day(when), now) else {
                 continue;
@@ -434,18 +448,22 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
             // One try per check, so a failure is tried again after the next check within the
             // hour, and not every half minute.
             timed = Some(day);
-            (behind || stale)
+            (behind || owed)
                 && sched.ran_on.get(id) != Some(&day)
                 && sched.tried.get(id) != Some(&at)
-                && {
-                    sched.tried.insert(id.clone(), at);
-                    true
-                }
         };
         if !go {
             continue;
         }
-        let Ok(p) = app_update::run(app, id, false, true).await else {
+        let result = app_update::run(app, id, false, true).await;
+        // The pull fetched too, which counts as a check: the next try waits for one after it.
+        let at = app
+            .state::<Remotes>()
+            .checked(&cwd)
+            .and_then(|c| c.at)
+            .unwrap_or(0);
+        sched.tried.insert(id.clone(), at);
+        let Ok(p) = result else {
             continue;
         };
         // Done for the day only when it worked.

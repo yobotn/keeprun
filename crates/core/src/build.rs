@@ -135,10 +135,40 @@ const NODE_OUTPUT: &[&str] = &[
     ".vercel/output",
 ];
 
-/// Whether the app in `cwd` was never built here: a Node project with none of the folders the
-/// usual tools build into, such as a fresh clone. Other projects are not judged.
+/// Whether the app in `cwd` was never built here, such as in a fresh clone: a Node, .NET or
+/// Rust project with none of the folders the usual tools build into. Others are not judged.
 pub fn never_built(cwd: &Path) -> bool {
-    cwd.join("package.json").is_file() && !NODE_OUTPUT.iter().any(|d| cwd.join(d).is_dir())
+    let none = |dirs: &[&str]| !dirs.iter().any(|d| cwd.join(d).is_dir());
+    if cwd.join("package.json").is_file() {
+        return none(NODE_OUTPUT);
+    }
+    if cwd.join("Cargo.toml").is_file() {
+        // A member of a workspace builds into the folder of the workspace.
+        return !cwd.ancestors().any(|d| d.join("target").is_dir());
+    }
+    let project = std::fs::read_dir(cwd).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            matches!(
+                e.path().extension().and_then(|x| x.to_str()),
+                Some("csproj" | "fsproj" | "vbproj")
+            )
+        })
+    });
+    project && none(&["bin", "obj", "publish", "out"])
+}
+
+/// Whether an install command fills a Python virtual environment that is not there yet.
+pub fn venv_missing(cwd: &Path, command: &str) -> bool {
+    // As a folder with the environment's programs in it: `-m venv` names a module.
+    let parts: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, '\\' | '/' | '"' | '(' | ')'))
+        .collect();
+    [".venv", "venv"].iter().any(|v| {
+        parts
+            .windows(2)
+            .any(|w| w[0] == *v && w[1].eq_ignore_ascii_case("scripts"))
+            && !cwd.join(v).is_dir()
+    })
 }
 
 /// Whether the packages of a Node project were never installed: no node_modules in `cwd`, or

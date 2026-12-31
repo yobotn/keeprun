@@ -36,6 +36,7 @@
     failed: "text-danger",
     "start-failed": "text-danger",
     "task-failed": "text-danger",
+    "update-failed": "text-danger",
     restarted: "text-warn",
     started: "text-accent",
   };

@@ -32,6 +32,7 @@
     app,
     code,
     git = $bindable(null),
+    update: shown = null,
     progress = $bindable(null),
   }: {
     app: AppView;
@@ -40,6 +41,9 @@
     /** Read here, shared with the Overview. */
     git?: GitStatus | null;
     /** The shell's last update of this app, running or ended. Followed by the Overview. */
+    /** The update to show, running or how it ended. */
+    update?: AppUpdate | null;
+    /** The last one this window ran. */
     progress?: AppUpdate | null;
   } = $props();
 
@@ -242,8 +246,8 @@
   }
 
   /** The pull worked and a later step failed. The branch is in sync now, so the Update button is
-   *  gone, and the steps that did not run are still owed: the shell remembers them for a retry. */
-  const canRetry = $derived(!!progress && !progress.running && !!progress.error && !!progress.failed && progress.failed !== "pull" && !busy);
+   *  gone, and the steps that did not run are still owed: the agent knows which. */
+  const canRetry = $derived(!!shown && !shown.running && !!shown.error && !!app.update_owed && shown.failed !== "pull" && !busy);
 
   /** A click waits for the shell. Until its first step arrives, a second click must do nothing. */
   let starting = $state(false);
@@ -360,15 +364,15 @@
         · {formatTime(git.commit.time, true)}
       </p>
     {/if}
-    {#if progress && !progress.running}
-      {@const text = describe(progress)}
-      {#if progress.error && text}
+    {#if shown && !shown.running}
+      {@const text = describe(shown)}
+      {#if shown.error && text}
         <p class="selectable mt-1 text-xs text-danger" role="alert">{text}</p>
       {:else if text}
         <p class="mt-1 text-xs text-fg-muted" role="status">{text}</p>
       {/if}
-      {#if progress.blocked}
-        {@const b = progress.blocked}
+      {#if shown.blocked}
+        {@const b = shown.blocked}
         <div class="alert alert-warn mt-2 flex items-start gap-3" role="alert">
           <CircleAlert size={15} class="mt-0.5 shrink-0" aria-hidden="true" />
           <div class="min-w-0 flex-1 text-xs">

@@ -1828,8 +1828,11 @@ async fn run() -> Result<()> {
                     bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
                 }
             }
-            // Before the pull, not after it: the first task step would be refused, with the
-            // new commits already checked out.
+            // Before the pull, not after it: the agent would refuse, with the new commits
+            // already checked out.
+            if v.update.as_ref().is_some_and(|u| u.running) {
+                bail!("{id} is being updated already.");
+            }
             if let Some(t) = v.task.as_ref().filter(|t| t.running) {
                 bail!(
                     "A task is running for {id}: {}. Wait for it to end, then update.",
@@ -1837,7 +1840,7 @@ async fn run() -> Result<()> {
                 );
             }
             println!("Pulling in {} ...", v.spec.cwd.display());
-            let r = keeprun_core::git::pull(&v.spec.cwd, true).map_err(|e| match e.as_str() {
+            let r = keeprun_core::git::pull_since(&v.spec.cwd, v.deployed.as_deref(), true).map_err(|e| match e.as_str() {
                 "no-git" => anyhow::anyhow!("Git is not installed or not on PATH."),
                 _ => match keeprun_core::git::blocked_pull(&v.spec.cwd, &e) {
                     Some(b) => anyhow::anyhow!(
@@ -1857,65 +1860,39 @@ async fn run() -> Result<()> {
                 },
             })?;
             let branch = r.status.branch.as_deref().unwrap_or("HEAD");
-            let plan = update::plan(
-                &v,
-                Some(&r),
-                update::Options {
-                    restart: !no_restart,
-                    migrate: !no_migrate,
-                    retry: false,
-                },
-            );
-            if r.commits == 0 && plan.is_empty() {
-                println!("{id} is up to date ({branch}).");
-                return Ok(());
-            }
-            if r.commits == 0 {
-                println!("No new commits on {branch}, but the code changed since the last build.");
-            } else {
+            if r.commits > 0 {
                 println!("Pulled {branch}. New commits: {}.", r.commits);
             }
-            for note in &plan.notes {
+            let body = update::Request {
+                commits: r.commits,
+                dependencies: r.dependencies,
+                migrations: r.migrations,
+                restart: !no_restart,
+                migrate: !no_migrate,
+            };
+            let Some(run) = follow_update(&c, &id, &body).await? else {
+                println!("{id} is up to date ({branch}).");
+                return Ok(());
+            };
+            for note in &run.notes {
                 println!("{}", note.text(&id));
             }
-            let mut done = vec![];
-            for step in &plan.steps {
-                if let Err(e) = update_step(&c, &id, step).await {
-                    // The pull is done, so the next update finds nothing new and would not
-                    // run these again: say which tasks are still owed.
-                    let owed: Vec<String> = plan
-                        .steps
-                        .iter()
-                        .skip(done.len())
-                        .filter_map(|s| s.task())
-                        .map(|t| format!("kr run {id} {t}"))
-                        .collect();
-                    if !owed.is_empty() {
-                        println!(
-                            "The new commits are checked out, and these tasks did not finish. Run them once the cause is fixed: {}",
-                            owed.join(", then ")
-                        );
-                    }
-                    // Stopped for the build: start it again on what it has.
-                    if let Some(recover) = update::recovery(&done) {
-                        println!("Starting {id} again.");
-                        if let Err(e2) = update_step(&c, &id, &recover).await {
-                            println!("It did not start: {e2:#}");
-                        }
-                        return Err(e);
-                    }
-                    let restart = plan.steps.contains(&update::Step::Restart);
-                    return Err(if restart {
-                        e.context("The app was not restarted")
-                    } else {
-                        e
-                    });
-                }
-                done.push(step.clone());
+            if let Some(e) = &run.error {
+                let a: AppView = c.get(&format!("/apps/{}", enc(&id))).await?;
+                let next = if a.update_owed {
+                    format!(" Fix the cause, then run kr update {id} again: it runs the steps that are left. {id} is {}.", a.state.to_string().to_lowercase())
+                } else {
+                    format!(" See kr logs {id}, or with --previous once it has restarted.")
+                };
+                bail!("{e}{next}");
             }
-            println!("{}", update::summary(r.commits, &done));
-            if v.spec.update_self_restart && done.iter().any(|s| s.kind() == "update") {
+            println!("{}", update::summary(r.commits, &run.done));
+            if v.spec.update_self_restart && run.done.iter().any(|s| s.kind() == "update") {
                 println!("The update command puts the new code live itself: Keeprun did not restart {id}.");
+            }
+            let a: AppView = c.get(&format!("/apps/{}", enc(&id))).await?;
+            if a.state == AppState::Running {
+                report(&c, &a, None).await?;
             }
         }
         Cmd::Run {
@@ -2524,30 +2501,64 @@ fn update_line(task: &str, self_restart: bool) -> String {
     )
 }
 
-/// Run one step of an update. A task step fails on a non-zero exit code.
-async fn update_step(c: &Client, id: &str, step: &update::Step) -> Result<()> {
-    use update::Step;
-    match step {
-        Step::Stop => {
-            println!("Stopping {id} for the build.");
-            action(c, id, "stop").await
+/// Start the update in the agent and print its steps and their output until it ends. None
+/// when the app is up to date. Ctrl+C ends the running step; the update then stops there.
+async fn follow_update(
+    c: &Client,
+    id: &str,
+    body: &update::Request,
+) -> Result<Option<update::Run>> {
+    // Connect first so no output is missed, then skip the history the agent sends.
+    let mut ws = c.logs(id).await?;
+    loop {
+        tokio::select! {
+            msg = ws.next() => if msg.is_none() { return Err(c.unreachable()) },
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => break,
         }
-        Step::Start => start(c, id, "start", false).await,
-        Step::Restart => start(c, id, "restart", false).await,
-        _ => {
-            let task = step.task().unwrap_or_default();
-            println!("Running the {task} task.");
-            let body = RunTask {
-                name: Some(task.to_string()),
-                command: None,
-                restart: false,
-                start: false,
-            };
-            let code = run_task(c, id, &body, false).await?;
-            if code != 0 {
-                bail!("The {task} task failed with exit code {code}.");
+    }
+    let begun: update::Started = c
+        .send(Method::POST, &format!("/apps/{}/update", enc(id)), body)
+        .await?;
+    if !begun.started {
+        return Ok(None);
+    }
+    let since = begun.app.update.map_or(0, |u| u.started_at);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(300));
+    let mut told = String::new();
+    loop {
+        tokio::select! {
+            msg = ws.next() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    if let Ok(l) = serde_json::from_str::<LogLine>(&t) {
+                        if l.task && l.ts >= since {
+                            print_line(&l);
+                        }
+                    }
+                }
+                Some(Ok(_)) => {}
+                _ => bail!("Connection to the agent closed. The update goes on in the agent: kr status {id}"),
+            },
+            _ = tick.tick() => {
+                let a: AppView = c.get(&format!("/apps/{}", enc(id))).await?;
+                let Some(run) = a.update else { return Ok(None) };
+                if !run.running {
+                    return Ok(Some(run));
+                }
+                let step = run.step.unwrap_or_default();
+                if step != told {
+                    match step.as_str() {
+                        "stop" => println!("Stopping {id} for the build."),
+                        "start" | "restart" => println!("Starting {id} on the new code."),
+                        _ => {}
+                    }
+                    told = step;
+                }
             }
-            Ok(())
+            _ = tokio::signal::ctrl_c() => {
+                let _ = c
+                    .call::<AppView>(Method::POST, &format!("/apps/{}/tasks/stop", enc(id)), None::<&()>)
+                    .await;
+            }
         }
     }
 }

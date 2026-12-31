@@ -982,8 +982,18 @@ fn detect_python(dir: &Path) -> Detection {
         .iter()
         .map(|v| dir.join(v).join("Scripts").join("python.exe"))
         .find(|p| p.is_file());
+    // Without a virtual environment, the install task makes one: packages installed into the
+    // system Python land in the profile of whoever runs the install, where the service
+    // cannot find them.
+    let requirements = dir.join("requirements.txt").is_file();
     let python = match &venv_python {
         Some(p) => quote(p),
+        None if requirements => {
+            warnings.push(
+                "No virtual environment yet (.venv). The install task creates it: run it before the first start.".into(),
+            );
+            quote(&dir.join(r".venv\Scripts\python.exe"))
+        }
         None => {
             warnings.push(
                 "No virtual environment found (.venv, venv). Using the system Python.".into(),
@@ -1039,10 +1049,18 @@ fn detect_python(dir: &Path) -> Detection {
         });
     }
     let mut tasks = vec![];
-    if dir.join("requirements.txt").is_file() {
+    if requirements {
+        // The folder of the environment: also when it is there, for the next fresh clone.
+        let venv = venv_python
+            .as_ref()
+            .and_then(|p| p.parent()?.parent()?.file_name())
+            .map_or(".venv".into(), |n| n.to_string_lossy().to_string());
+        let system = tool("python", &mut warnings);
         tasks.push(Suggestion {
             label: "pip install -r requirements.txt".into(),
-            command: format!("{python} -m pip install -r requirements.txt"),
+            command: format!(
+                r"(if not exist {venv}\Scripts\python.exe {system} -m venv {venv}) && {python} -m pip install -r requirements.txt"
+            ),
             detail: None,
             name: "install".into(),
         });

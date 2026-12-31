@@ -1,11 +1,10 @@
 //! Bringing an app to the newest code from the desktop: the Update button, and the schedule
-//! an app opts into. The pull runs here, as the signed-in user with their Git credentials;
-//! the install, build and migrate tasks (or the project's own update command) and the restart run in the agent, so they show in the
-//! app's task log. The chain stops at the first step that fails, and the app keeps running on
-//! what it has. Progress goes to the UI as `app-update` events.
+//! an app opts into. The pull runs here, as the signed-in user with their Git credentials.
+//! The steps after it run in the agent, which finishes them also when this app quits. Progress
+//! goes to the UI as `app-update` events.
 
 use crate::agent::Agent;
-use keeprun_core::update::{self, Note, Options, Step};
+use keeprun_core::update::{self, Note, Request, Run, Step};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -44,11 +43,7 @@ pub struct Progress {
 #[derive(Default)]
 pub struct Updates {
     state: Mutex<HashMap<String, Progress>>,
-    /// Apps whose last update pulled and then stopped at a step: whether that pull changed
-    /// dependencies and migrations. The next update runs the steps the failed one owed,
-    /// although its own pull brings nothing new.
-    owed: Mutex<HashMap<String, (bool, bool)>>,
-    /// The user chose Quit while an update ran: quit when the last one ends.
+    /// The user chose Quit during a pull: quit once the agent has the update.
     quit: std::sync::atomic::AtomicBool,
 }
 
@@ -57,8 +52,13 @@ impl Updates {
         self.state.lock().unwrap().get(id).cloned()
     }
 
-    pub fn any_running(&self) -> bool {
-        self.state.lock().unwrap().values().any(|p| p.running)
+    /// Whether an update is at its pull, the one part that runs here.
+    pub fn any_pulling(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .values()
+            .any(|p| p.running && p.step.as_deref() == Some("pull"))
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -117,37 +117,36 @@ pub async fn run<R: Runtime>(
     p.running = false;
     p.step = None;
     p.finished_at = Some(now_ms());
-    let updates = app.state::<Updates>();
-    match result {
-        Ok(()) => {
-            updates.owed.lock().unwrap().remove(id);
-        }
-        Err((step, e)) => {
-            p.failed = step;
-            p.error = Some(e);
-        }
+    if let Err((step, e)) = result {
+        p.failed = step;
+        p.error = Some(e);
     }
     publish(app, &p);
-    if updates.quit.load(std::sync::atomic::Ordering::Relaxed) && !updates.any_running() {
-        app.exit(0);
-    }
+    quit_if_asked(app);
     Ok(p)
 }
 
-/// Quit the desktop app, once no update runs: its steps run from here, and quitting between
-/// two of them would leave an app stopped for its build, or built and not restarted. A second
-/// Quit while waiting quits at once.
+fn quit_if_asked<R: Runtime>(app: &AppHandle<R>) {
+    let updates = app.state::<Updates>();
+    if updates.quit.load(std::sync::atomic::Ordering::Relaxed) && !updates.any_pulling() {
+        app.exit(0);
+    }
+}
+
+/// Quit the desktop app, once no update is at its pull: quitting then would leave the new code
+/// checked out and nobody to tell the agent. A second Quit while waiting quits at once.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     use std::sync::atomic::Ordering;
     let updates = app.state::<Updates>();
-    if !updates.any_running() || updates.quit.swap(true, Ordering::Relaxed) {
+    if !updates.any_pulling() || updates.quit.swap(true, Ordering::Relaxed) {
         app.exit(0);
         return;
     }
     crate::tray::notify_quit_waits(app);
 }
 
-/// The steps, in order. An error names the step it happened in, when a step had begun.
+/// The pull here, then the steps in the agent. An error names the step it happened in, when a
+/// step had begun.
 async fn chain<R: Runtime>(
     app: &AppHandle<R>,
     p: &mut Progress,
@@ -155,6 +154,9 @@ async fn chain<R: Runtime>(
 ) -> Result<(), (Option<String>, String)> {
     let agent = Agent::new();
     let view = agent.app(&p.id).await.map_err(|e| (None, e))?;
+    if view.update.as_ref().is_some_and(|u| u.running) {
+        return Err((None, "This app is being updated already.".into()));
+    }
     if view.task.as_ref().is_some_and(|t| t.running) {
         return Err((
             None,
@@ -163,9 +165,10 @@ async fn chain<R: Runtime>(
     }
     let cwd = view.spec.cwd.to_string_lossy().to_string();
     let dir = cwd.clone();
+    let since = view.deployed.clone();
     let pulled = tauri::async_runtime::spawn_blocking(move || {
         let path = Path::new(&dir);
-        keeprun_core::git::pull(path, interactive).map_err(|e| {
+        keeprun_core::git::pull_since(path, since.as_deref(), interactive).map_err(|e| {
             let blocked = keeprun_core::git::blocked_pull(path, &e);
             (e, blocked)
         })
@@ -180,22 +183,6 @@ async fn chain<R: Runtime>(
         };
         (Some("pull".into()), e)
     })?;
-    // What an update that stopped at a step still owes: its pull is done, so this one brought
-    // nothing, and the install or migration it called for has not run.
-    let mut pulled = pulled;
-    let owed = {
-        let updates = app.state::<Updates>();
-        let mut owed = updates.owed.lock().unwrap();
-        let before = owed.get(&p.id).copied();
-        if let Some((dependencies, migrations)) = before {
-            pulled.dependencies |= dependencies;
-            pulled.migrations |= migrations;
-        }
-        if pulled.commits > 0 || before.is_some() {
-            owed.insert(p.id.clone(), (pulled.dependencies, pulled.migrations));
-        }
-        before.is_some()
-    };
     // The pull fetched too: the Git panel and the sidebar see the new state.
     let remotes = app.state::<crate::remotes::Remotes>();
     remotes.pulled(&cwd, &pulled.status);
@@ -203,59 +190,55 @@ async fn chain<R: Runtime>(
         let _ = app.emit("git-checked", &c);
     }
     p.commits = pulled.commits;
-    let plan = update::plan(
-        &view,
-        Some(&pulled),
-        Options {
-            retry: owed,
-            ..Options::default()
-        },
-    );
-    p.notes = plan.notes.clone();
-    let mut done: Vec<Step> = vec![];
-    for step in &plan.steps {
-        p.step = Some(step.kind().into());
-        publish(app, p);
-        if let Err(e) = run_step(&agent, &p.id, step).await {
-            // Stopped for the build: start it again on what it has.
-            if let Some(recover) = update::recovery(&done) {
-                p.step = Some(recover.kind().into());
-                publish(app, p);
-                match run_step(&agent, &p.id, &recover).await {
-                    Ok(()) => p.done.push(recover.kind().into()),
-                    Err(e2) => {
-                        return Err((
-                            Some(step.kind().into()),
-                            format!("{e} Starting the app again failed too: {e2}"),
-                        ))
-                    }
+    let body = Request {
+        commits: pulled.commits,
+        dependencies: pulled.dependencies,
+        migrations: pulled.migrations,
+        ..Default::default()
+    };
+    let begun = agent.update(&p.id, &body).await.map_err(|e| (None, e))?;
+    let Some(mut run) = begun.app.update.filter(|_| begun.started) else {
+        return Ok(());
+    };
+    let started_at = run.started_at;
+    // The agent answers no calls while it restarts: only give up when it stays away.
+    let mut misses = 0;
+    while run.running {
+        let before = (p.step.clone(), p.done.len());
+        follow(p, &run);
+        if (p.step.clone(), p.done.len()) != before {
+            publish(app, p);
+            quit_if_asked(app);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        match agent.app(&p.id).await {
+            Ok(v) => {
+                misses = 0;
+                match v.update.filter(|u| u.started_at == started_at) {
+                    Some(u) => run = u,
+                    None => return Ok(()),
                 }
             }
-            return Err((Some(step.kind().into()), e));
-        }
-        done.push(step.clone());
-        p.done.push(step.kind().into());
-    }
-    Ok(())
-}
-
-/// Run one step in the agent. A task step fails on a non-zero exit code.
-async fn run_step(agent: &Agent, id: &str, step: &Step) -> Result<(), String> {
-    match step {
-        Step::Stop => agent.action(id, "stop").await.map(|_| ()),
-        Step::Start => agent.action(id, "start").await.map(|_| ()),
-        Step::Restart => agent.action(id, "restart").await.map(|_| ()),
-        _ => {
-            let task = step.task().unwrap_or_default();
-            let since = now_ms().saturating_sub(1000);
-            agent.run_task(id, task).await?;
-            match agent.task_end(id, since).await? {
-                Some(0) => Ok(()),
-                Some(code) => Err(format!("The {task} task failed with exit code {code}.")),
-                None => Err(format!("The {task} task was stopped.")),
+            Err(e) => {
+                misses += 1;
+                if misses > 20 {
+                    return Err((None, e));
+                }
             }
         }
     }
+    follow(p, &run);
+    match run.error {
+        Some(e) => Err((run.failed, e)),
+        None => Ok(()),
+    }
+}
+
+/// Where the update in the agent is.
+fn follow(p: &mut Progress, run: &Run) {
+    p.step = run.step.clone().or(p.step.take());
+    p.done = run.done.iter().map(|s| s.kind().to_string()).collect();
+    p.notes.clone_from(&run.notes);
 }
 
 /// Update an app now, for a click: Git may ask for credentials.

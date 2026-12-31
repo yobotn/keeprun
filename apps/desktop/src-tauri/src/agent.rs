@@ -3,7 +3,8 @@
 //! the notification area, background Git checks and automatic updates.
 
 use keeprun_core::client::Method;
-use keeprun_core::model::{AppView, RunTask};
+use keeprun_core::model::AppView;
+use keeprun_core::update;
 use keeprun_core::Settings;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -19,7 +20,7 @@ impl Agent {
         &self,
         method: Method,
         path: &str,
-        body: Option<&RunTask>,
+        body: Option<&update::Request>,
     ) -> Result<T, String> {
         let s = Settings::load().map_err(|e| e.to_string())?;
         let body = body
@@ -42,39 +43,18 @@ impl Agent {
             .await
     }
 
-    pub async fn run_task(&self, id: &str, name: &str) -> Result<AppView, String> {
-        let body = RunTask {
-            name: Some(name.to_string()),
-            command: None,
-            restart: false,
-            start: false,
-        };
+    /// Run the steps an update needs after the pull. Answers once they began.
+    pub async fn update(
+        &self,
+        id: &str,
+        body: &update::Request,
+    ) -> Result<update::Started, String> {
         self.call(
             Method::POST,
-            &format!("/apps/{}/tasks/run", enc(id)),
-            Some(&body),
+            &format!("/apps/{}/update", enc(id)),
+            Some(body),
         )
         .await
-    }
-
-    /// "start", "stop" or "restart".
-    pub async fn action(&self, id: &str, verb: &str) -> Result<AppView, String> {
-        self.call(Method::POST, &format!("/apps/{}/{verb}", enc(id)), None)
-            .await
-    }
-
-    /// Wait for the task started at or after `since` to end. Its exit code, or None when it
-    /// was stopped or reported none.
-    pub async fn task_end(&self, id: &str, since: u64) -> Result<Option<i32>, String> {
-        // Builds can take a while: give up after an hour.
-        for _ in 0..7200 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let v = self.app(id).await?;
-            if let Some(r) = v.task.filter(|r| r.started_at >= since && !r.running) {
-                return Ok(r.exit_code);
-            }
-        }
-        Err("The task did not end within an hour.".into())
     }
 }
 

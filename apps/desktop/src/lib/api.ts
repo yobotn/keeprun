@@ -19,7 +19,9 @@ export type EventKind =
   | "failed"
   | "task-started"
   | "task-finished"
-  | "task-failed";
+  | "task-failed"
+  | "updated"
+  | "update-failed";
 
 export interface Stats {
   cpu_percent: number;
@@ -150,6 +152,21 @@ export interface AppUpdate {
   blocked?: PullBlocked | null;
 }
 
+/** The running or last update of an app, as the agent keeps it: every step after the pull. */
+export interface UpdateRun {
+  running: boolean;
+  step?: string | null;
+  started_at: number;
+  finished_at?: number | null;
+  commit: string;
+  commits: number;
+  /** "restart", or with the task it ran: { build: "build" }. */
+  done: (string | Record<string, string>)[];
+  notes: UpdateNote[];
+  error?: string | null;
+  failed?: string | null;
+}
+
 /** Local changes that stopped a pull. */
 export interface PullBlocked {
   /** Tracked files with local changes, relative to the repository root. */
@@ -243,6 +260,10 @@ export interface AppView extends AppSpec {
   migration: MigrationStatus | null;
   /** Null without a build task or a Git repository. Absent from older agents. */
   build?: BuildStatus | null;
+  /** The running or last update. */
+  update?: UpdateRun | null;
+  /** The checked-out commit is not the one the app was last updated to. */
+  update_owed?: boolean;
   port_mismatch?: PortMismatch | null;
   /** Where a running app is in starting up. Missing when it does not run, or nothing tells. */
   phase?: RunPhase | null;

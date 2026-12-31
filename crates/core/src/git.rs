@@ -334,6 +334,12 @@ pub fn fetch(cwd: &Path) -> Result<GitStatus, String> {
 /// local changes in the way are reported, and nothing changes. `interactive` lets Git ask for
 /// credentials.
 pub fn pull(cwd: &Path, interactive: bool) -> Result<Pulled, String> {
+    pull_since(cwd, None, interactive)
+}
+
+/// `pull`, with `dependencies` and `migrations` told from what changed since the commit
+/// `since`, the last one the app was updated to, and not only by this pull.
+pub fn pull_since(cwd: &Path, since: Option<&str>, interactive: bool) -> Result<Pulled, String> {
     let before = git(cwd, &["rev-parse", "HEAD"], false, QUICK)?;
     git(
         cwd,
@@ -354,21 +360,29 @@ pub fn pull(cwd: &Path, interactive: bool) -> Result<Pulled, String> {
     })?;
     let after = git(cwd, &["rev-parse", "HEAD"], false, QUICK)?;
     let (before, after) = (before.trim(), after.trim());
-    let (commits, dependencies, migrations) = if before == after {
-        (0, false, false)
+    let commits = if before == after {
+        0
     } else {
         let range = format!("{before}..{after}");
-        let commits = git(cwd, &["rev-list", "--count", &range], false, QUICK)?
+        git(cwd, &["rev-list", "--count", &range], false, QUICK)?
             .trim()
             .parse()
-            .unwrap_or(0);
+            .unwrap_or(0)
+    };
+    let base = since.unwrap_or(before);
+    let (dependencies, migrations) = if base == after {
+        (false, false)
+    } else {
         // Paths relative to the app folder's repository root.
-        let files = git(cwd, &["diff", "--name-only", before, after], false, QUICK)?;
-        (
-            commits,
-            files.lines().any(lists_dependencies),
-            files.lines().any(crate::migrate::is_migration_path),
-        )
+        match git(cwd, &["diff", "--name-only", base, after], false, QUICK) {
+            Ok(files) => (
+                files.lines().any(lists_dependencies),
+                files.lines().any(crate::migrate::is_migration_path),
+            ),
+            // The commit is gone, e.g. after a rebase and a cleanup: assume the most.
+            Err(_) if since.is_some() => (true, true),
+            Err(e) => return Err(e),
+        }
     };
     Ok(Pulled {
         commits,

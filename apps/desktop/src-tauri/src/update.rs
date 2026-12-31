@@ -122,6 +122,23 @@ pub async fn install_update(
     pending: State<'_, Pending>,
     on_progress: Channel<Progress>,
 ) -> Result<(), String> {
+    // The installer stops the agent, and an app stopped for its build would stay down.
+    let busy: Vec<String> = crate::tray::list_apps()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| {
+            a.update.as_ref().is_some_and(|u| u.running)
+                || a.task.as_ref().is_some_and(|t| t.running)
+        })
+        .map(|a| a.spec.name)
+        .collect();
+    if !busy.is_empty() {
+        return Err(format!(
+            "An update or a task is running for {}. Install once it has ended.",
+            busy.join(", ")
+        ));
+    }
     let update = pending
         .0
         .lock()

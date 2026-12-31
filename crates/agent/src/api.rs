@@ -14,7 +14,7 @@ use keeprun_core::model::{
     ApiError, AppView, Event, FreePort, FreePortRequest, Health, IssueReport, NewApp, PortsReport,
     RunTask, UpdateApp,
 };
-use keeprun_core::{Env, Settings};
+use keeprun_core::{update, Env, Settings};
 use serde::Deserialize;
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
@@ -42,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .route("/apps/{id}/outside/end", post(end_outside))
         .route("/apps/{id}/tasks/run", post(run_task))
         .route("/apps/{id}/tasks/stop", post(stop_task))
+        .route("/apps/{id}/update", post(start_update))
         .route("/apps/{id}/logs", get(logs_ws))
         .route("/apps/{id}/logs/recent", get(recent_logs))
         .route("/apps/{id}/issue", get(app_issue).delete(clear_issue))
@@ -258,6 +259,16 @@ async fn run_task(
     Json(body): Json<RunTask>,
 ) -> ApiResult<AppView> {
     blocking(&st, move |s| s.run_task(&id, body)).await
+}
+
+/// The code was pulled: run what the app needs for it, then restart. Answers at once; the
+/// app's `update` says how it goes.
+async fn start_update(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<update::Request>,
+) -> ApiResult<update::Started> {
+    blocking(&st, move |s| s.start_update(&id, body)).await
 }
 
 /// The database is up to date: forget the migration files and errors seen so far.

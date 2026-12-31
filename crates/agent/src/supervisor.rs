@@ -4,6 +4,8 @@
 //! again when the agent starts (boot, crash, upgrade) if `autostart` is on. An app the user
 //! stopped stays stopped. Agent shutdown does not change desired state.
 
+mod deploy;
+
 use crate::copies;
 use crate::db::{Db, Locked};
 use crate::health;
@@ -130,6 +132,7 @@ struct Managed {
     /// The build against the checked-out commit, from the last check. None without a build
     /// task or a Git repository.
     build: Mutex<Option<BuildStatus>>,
+    deploy: Mutex<deploy::Deploy>,
     /// What will make a start or a task fail, from the last check.
     notices: Mutex<Vec<Notice>>,
 }
@@ -643,7 +646,11 @@ impl Managed {
             new_files,
             task,
         });
+        let deploy = self.deploy.lock().unwrap();
         AppView {
+            update: deploy.last.clone(),
+            deployed: deploy.deployed.clone(),
+            update_owed: deploy.owed(),
             migration,
             build: self.build.lock().unwrap().clone(),
             spec,
@@ -752,6 +759,7 @@ impl Supervisor {
         let auto_port = std::fs::read_to_string(self.auto_port_path(&spec.id))
             .ok()
             .and_then(|t| t.trim().parse().ok());
+        let deploy = Mutex::new(deploy::Deploy::load(&self.deploy_path(&spec.id)));
         Arc::new(Managed {
             spec: RwLock::new(spec),
             locked: Mutex::new(locked),
@@ -768,6 +776,7 @@ impl Supervisor {
             health_restarted: Mutex::default(),
             migration_files: Mutex::default(),
             build: Mutex::default(),
+            deploy,
             notices: Mutex::default(),
         })
     }
@@ -1208,6 +1217,8 @@ impl Supervisor {
             m.migration_files.lock().unwrap().clear();
             m.logs.clear_migration();
             let _ = std::fs::remove_file(self.built_path(id));
+            let _ = std::fs::remove_file(self.deploy_path(id));
+            *m.deploy.lock().unwrap() = deploy::Deploy::default();
         }
         let changed = describe_changes(&before, &spec);
         let tasks_changed =
@@ -1237,6 +1248,7 @@ impl Supervisor {
         for p in [
             self.migrations_path(id),
             self.built_path(id),
+            self.deploy_path(id),
             self.fingerprint_path(id),
             self.auto_port_path(id),
         ] {
@@ -1256,6 +1268,11 @@ impl Supervisor {
             }
             Err(e) => return Err(e),
         };
+        if m.deploy.lock().unwrap().running() {
+            return Err(SupError::Conflict(format!(
+                "\"{id}\" is being updated. Wait for the update to end before removing the app."
+            )));
+        }
         if m.state().is_active() {
             return Err(SupError::Conflict(format!(
                 "App \"{id}\" is running. Stop it before removing it."
@@ -1330,6 +1347,11 @@ impl Supervisor {
         }
         if let Some(msg) = m.locked_error() {
             return Err(SupError::Conflict(msg));
+        }
+        if m.deploy.lock().unwrap().holds {
+            return Err(SupError::Conflict(format!(
+                "\"{id}\" is stopped while it builds. It starts again when its update ends."
+            )));
         }
         let Some(generation) = Self::begin(&m, None, true, None) else {
             let s = m.state().to_string().to_lowercase();
@@ -1995,6 +2017,11 @@ impl Supervisor {
     /// With `restart`, the app restarts once the task succeeds, or starts if it ended or failed.
     pub fn run_task(self: &Arc<Self>, id: &str, req: RunTask) -> Result<AppView, SupError> {
         let m = self.get(id)?;
+        if m.deploy.lock().unwrap().running() {
+            return Err(SupError::Conflict(format!(
+                "\"{id}\" is being updated. Wait for the update to end, then run the task."
+            )));
+        }
         self.start_task(&m, id, req)?;
         self.view(id)
     }
@@ -2431,6 +2458,7 @@ impl Supervisor {
     /// only records the commit: Keeprun cannot know what was built before it. Nothing is
     /// known without a build task or update command, outside a Git repository, or for a development server.
     fn check_build(&self, m: &Managed) {
+        self.check_deployed(m);
         let (id, cwd, task, own) = {
             let spec = m.spec.read().unwrap();
             let task = update::code_task(&spec).map(|t| t.name.clone());
@@ -2528,6 +2556,7 @@ impl Supervisor {
     pub fn dismiss_build(&self, id: &str) -> Result<AppView, SupError> {
         let m = self.get(id)?;
         self.accept_build(&m);
+        self.accept_deployed(&m);
         self.view(id)
     }
 
@@ -3138,7 +3167,7 @@ mod tests {
     use keeprun_core::Env;
 
     /// Supervisor on a fresh temp data folder.
-    fn sup(name: &str) -> Arc<Supervisor> {
+    pub(super) fn sup(name: &str) -> Arc<Supervisor> {
         let dir = std::env::temp_dir().join(format!("keeprun-sup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = Settings::defaults(Env::Dev);
@@ -3147,7 +3176,13 @@ mod tests {
         Supervisor::load(Arc::new(s)).unwrap()
     }
 
-    fn app(s: &Supervisor, name: &str, command: &str, restart: RestartPolicy, max: u32) -> String {
+    pub(super) fn app(
+        s: &Supervisor,
+        name: &str,
+        command: &str,
+        restart: RestartPolicy,
+        max: u32,
+    ) -> String {
         s.add(NewApp {
             name: name.into(),
             cwd: std::env::temp_dir(),
@@ -3172,7 +3207,7 @@ mod tests {
         .id
     }
 
-    async fn wait_for(s: &Supervisor, id: &str, want: AppState, secs: u64) -> AppState {
+    pub(super) async fn wait_for(s: &Supervisor, id: &str, want: AppState, secs: u64) -> AppState {
         let deadline = Instant::now() + Duration::from_secs(secs);
         loop {
             let st = s.view(id).unwrap().state;

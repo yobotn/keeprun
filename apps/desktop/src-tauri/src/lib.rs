@@ -366,9 +366,9 @@ pub fn run() {
                 if window.state::<tray::Tray>().enabled() {
                     api.prevent_close();
                     let _ = window.hide();
-                } else if window.state::<app_update::Updates>().any_running() {
-                    // Closing quits, and an update runs its steps from here: quit when it
-                    // ends. A second Quit, from the notification area menu, does not wait.
+                } else if window.state::<app_update::Updates>().any_pulling() {
+                    // Closing quits, and a pull runs here: quit once the agent has the update,
+                    // or at a second Quit, from the notification area menu.
                     api.prevent_close();
                     let _ = window.hide();
                     app_update::quit(window.app_handle());

@@ -377,6 +377,16 @@ pub struct AppView {
     /// folder is not in a Git repository.
     #[serde(default)]
     pub build: Option<BuildStatus>,
+    /// The running or last update. None before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<crate::update::Run>,
+    /// The commit of the last update that finished, or the one seen first. None in a fresh
+    /// clone, and outside a Git repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployed: Option<String>,
+    /// The checked-out commit is not the deployed one: an update has steps to run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_owed: bool,
     /// The app runs, but not on the port it is set to: its command or code sets its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_mismatch: Option<PortMismatch>,
@@ -632,6 +642,8 @@ pub enum EventKind {
     TaskStarted,
     TaskFinished,
     TaskFailed,
+    Updated,
+    UpdateFailed,
 }
 
 impl EventKind {
@@ -649,6 +661,8 @@ impl EventKind {
             EventKind::TaskStarted => "task-started",
             EventKind::TaskFinished => "task-finished",
             EventKind::TaskFailed => "task-failed",
+            EventKind::Updated => "updated",
+            EventKind::UpdateFailed => "update-failed",
         }
     }
 

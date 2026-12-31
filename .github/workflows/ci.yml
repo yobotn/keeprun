@@ -55,7 +55,7 @@ jobs:
         run: node scripts/i18n-check.mjs
 
       - name: UI state tests
-        run: node --test scripts/code-state.test.mjs scripts/log-lines.test.mjs
+        run: node --test scripts/code-state.test.mjs scripts/log-lines.test.mjs scripts/update-state.test.mjs
 
       - name: Rust format
         run: cargo fmt --all --check
