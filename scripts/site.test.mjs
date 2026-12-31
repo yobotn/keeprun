@@ -3,7 +3,7 @@
 //   node scripts/build-site.mjs && node --test scripts/site.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -219,4 +219,22 @@ test("Arabic page isolates Latin runs in <bdi>, and leaves code, language links 
   assert.doesNotMatch(ar, /lang="(?!ar)[^"]*"><bdi>/);
   assert.doesNotMatch(ar, /&\w*<bdi>|<bdi>\w+;/, "entities must not be split");
   assert.doesNotMatch(read("index.html"), /<bdi>/, "left-to-right pages are unchanged");
+});
+
+test("every link to a section of a page on the site finds that section", () => {
+  const files = readdirSync(out, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => f.endsWith(".html"));
+  const missing = [];
+  let checked = 0;
+  for (const file of files) {
+    for (const [, href] of read(file).matchAll(/href="([^"]*#[^"]+)"/g)) {
+      const url = new URL(href, `${site}/${file}`);
+      if (url.origin !== site) continue;
+      const target = fileFor(url.origin + url.pathname);
+      checked++;
+      const id = decodeURIComponent(url.hash.slice(1));
+      if (!existsSync(join(out, target)) || !read(target).includes(`id="${id}"`)) missing.push(`${file}: ${href}`);
+    }
+  }
+  assert.deepEqual([...new Set(missing)], []);
+  assert.ok(checked > 20, `only ${checked} links checked`);
 });

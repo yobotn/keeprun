@@ -367,6 +367,19 @@ const pages = files.map((name) => {
   return { name, title, md, summary };
 });
 const template = readFileSync(join(root, "site", "docs.html"), "utf8");
+// Give every heading the id GitHub gives it, so `page.md#section` links work on the site too.
+const withAnchors = (html) => {
+  const seen = new Map();
+  return html.replace(/<h([1-6])>(.*?)<\/h\1>/gs, (_, level, inner) => {
+    const text = inner
+      .replace(/<[^>]+>/g, "")
+      .replace(/&(amp|lt|gt|quot|#39);/g, "");
+    const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+    const n = seen.get(slug) ?? 0;
+    seen.set(slug, n + 1);
+    return `<h${level} id="${n ? `${slug}-${n}` : slug}">${inner}</h${level}>`;
+  });
+};
 for (const p of pages) {
   const url = `${site}/docs/${p.name}.html`;
   const mdUrl = `${site}/docs/${p.name}.md`;
@@ -374,8 +387,7 @@ for (const p of pages) {
     .map((q) => `<a href="${q.name}.html"${q.name === p.name ? ' aria-current="page"' : ""}>${q.title}</a>`)
     .join("\n        ");
   // Links between docs point at .md files in the repo. On the site they are .html pages.
-  const body = marked
-    .parse(p.md)
+  const body = withAnchors(marked.parse(p.md))
     .replace(/href="(?!https?:)([\w-]+)\.md(#[\w-]*)?"/g, 'href="$1.html$2"')
     .replace(/href="(?!https?:|#)([^"]+\.md)"/g, `href="https://github.com/${repo}/blob/main/$1"`);
   const ld = jsonld([
@@ -482,7 +494,7 @@ for (const p of standalone) {
       .replaceAll("%URL%", p.url)
       .replaceAll("%MD_URL%", `${site}/${p.path}.md`)
       .replace("%JSONLD%", () => ld)
-      .replace("%BODY%", () => marked.parse(p.md)),
+      .replace("%BODY%", () => withAnchors(marked.parse(p.md))),
   );
   writeFileSync(join(out, `${p.path}.md`), p.md.replace(/\]\(\//g, `](${site}/`));
 }
