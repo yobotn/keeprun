@@ -29,6 +29,7 @@ winreg = "0.56"
 version = "0.62"
 features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_NetManagement",
   "Win32_Networking_WinSock",

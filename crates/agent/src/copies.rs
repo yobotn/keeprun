@@ -11,7 +11,9 @@
 //!
 //! Dev tools run from the folder too, such as Prisma Studio or Storybook. So Keeprun learns a
 //! [`Fingerprint`] of its own copy while it runs: the command lines and ports of its processes
-//! that listen. Once it knows one, only matching copies count. Until then, every match does.
+//! that listen. Once it knows one, only matching copies count. Until then, a match shows on the
+//! app when a runtime listens in it, and only one that holds the app's own port is ended by a
+//! start: a database running from the folder also matches, and is not the app.
 
 pub use crate::job::ProcInfo;
 use serde::{Deserialize, Serialize};
@@ -95,6 +97,61 @@ pub struct Copy {
     pub pids: Vec<u32>,
 }
 
+/// What a process running from an app's folder is to the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    /// The app itself: a start ends it.
+    App,
+    /// It may be the app, which Keeprun has not seen running yet: shown, and ended only when
+    /// the user asks for it.
+    Maybe,
+    /// Something else, such as a dev tool.
+    No,
+}
+
+impl Copy {
+    /// Judge the copy, which listens on `ports`. `own_port` is the port the app is set to.
+    pub fn known(
+        &self,
+        fp: &Fingerprint,
+        ports: &[u16],
+        own_port: Option<u16>,
+        runtime_listens: bool,
+        probe: Probe,
+    ) -> Known {
+        if own_port.is_some_and(|p| ports.contains(&p)) || fp.matches(self, ports, probe) {
+            Known::App
+        } else if fp.is_empty() && runtime_listens {
+            Known::Maybe
+        } else {
+            Known::No
+        }
+    }
+}
+
+/// Is `name` a program that runs an app's code, such as node.exe?
+pub fn is_runtime(name: &str) -> bool {
+    RUNTIMES.iter().any(|r| r.eq_ignore_ascii_case(name))
+}
+
+/// Whether a folder is no place for an app: a drive root, or Windows' own folder. Programs
+/// that have nothing to do with the app run from there, Windows services among them.
+pub fn not_an_app_folder(folder: &Path) -> bool {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    // The real folder too: `C:\app\..` and a link to `C:\` name the root as well.
+    let real = std::fs::canonicalize(folder).ok();
+    [Some(folder.to_path_buf()), real]
+        .into_iter()
+        .flatten()
+        .any(|f| {
+            let key = folder_key(&f);
+            let windows = folder_key(Path::new(&windows));
+            let own_temp = format!("{windows}temp\\");
+            (key.len() == 3 && key.ends_with(":\\"))
+                || (key.starts_with(&windows) && !(key.starts_with(&own_temp) && key != own_temp))
+        })
+}
+
 /// Lowercase, forward slashes as backslashes, repeated backslashes collapsed.
 fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -146,7 +203,7 @@ fn runs_from(name: &str, info: &ProcInfo, folder: &str, others: &[String]) -> bo
         return false;
     }
     names_folder(&info.cmd, folder, others)
-        || (RUNTIMES.iter().any(|r| r.eq_ignore_ascii_case(name))
+        || (is_runtime(name)
             && info
                 .cwd
                 .as_deref()
@@ -252,6 +309,56 @@ fn tree(procs: &[Proc], root: u32, outside: &dyn Fn(u32) -> bool, probe: Probe) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drive_roots_and_the_windows_folder_are_not_app_folders() {
+        for f in [
+            r"C:\",
+            r"C:\Windows",
+            r"c:/windows/System32",
+            r"C:\Windows\Temp",
+        ] {
+            assert!(not_an_app_folder(Path::new(f)), "{f}");
+        }
+        for f in [
+            r"C:\app",
+            r"C:\WindowsApps2\x",
+            r"C:\Windows\Temp\x",
+            r"\\srv\share\app",
+        ] {
+            assert!(!not_an_app_folder(Path::new(f)), "{f}");
+        }
+    }
+
+    #[test]
+    fn a_start_ends_only_what_is_surely_the_app() {
+        let copy = Copy {
+            root: 5,
+            name: "postgres.exe".into(),
+            pids: vec![5],
+        };
+        let probe = |_: u32| -> Option<ProcInfo> {
+            Some(ProcInfo {
+                cmd: r"postgres.exe -D C:\app\data".into(),
+                started: 1,
+                cwd: None,
+            })
+        };
+        let none = Fingerprint::default();
+        // Never seen running: a database in the folder is neither ended nor shown.
+        assert_eq!(copy.known(&none, &[5432], None, false, &probe), Known::No);
+        assert_eq!(copy.known(&none, &[3000], None, true, &probe), Known::Maybe);
+        assert_eq!(
+            copy.known(&none, &[3000], Some(3000), true, &probe),
+            Known::App
+        );
+        let seen = Fingerprint {
+            ports: [3000].into(),
+            ..Default::default()
+        };
+        assert_eq!(copy.known(&seen, &[3000], None, true, &probe), Known::App);
+        assert_eq!(copy.known(&seen, &[5555], None, true, &probe), Known::No);
+    }
 
     const SHOP: &str = r"C:\Users\me\Desktop\shop";
 

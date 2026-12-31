@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use keeprun_core::{Env, Settings};
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use windows_service::service::{
@@ -11,7 +12,9 @@ use windows_service::service::{
     ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
     ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
 };
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+use windows_service::service_control_handler::{
+    self, ServiceControlHandlerResult, ServiceStatusHandle,
+};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
@@ -39,8 +42,16 @@ fn run_service(settings: Settings) -> Result<()> {
     let name = settings.service_name();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let tx = std::sync::Mutex::new(Some(tx));
+    // The handler reports with the handle its own registration returns.
+    let reporter: Arc<OnceLock<ServiceStatusHandle>> = Arc::default();
+    let reports = reporter.clone();
     let handle = service_control_handler::register(name, move |control| match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
+        ServiceControl::Stop | ServiceControl::Preshutdown => {
+            // Say so before returning: `net stop`, which the installers wait on, gives up on a
+            // service that still shows as running.
+            if let Some(h) = reports.get() {
+                stop_pending(h);
+            }
             if let Some(tx) = tx.lock().unwrap().take() {
                 let _ = tx.send(());
             }
@@ -49,6 +60,7 @@ fn run_service(settings: Settings) -> Result<()> {
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
+    let _ = reporter.set(handle);
 
     let status = |state: ServiceState, accept: ServiceControlAccept, code: u32, wait: Duration| {
         ServiceStatus {
@@ -113,13 +125,30 @@ fn run_service(settings: Settings) -> Result<()> {
         .and_then(|rt| {
             handle.set_service_status(status(
                 ServiceState::Running,
-                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+                // Preshutdown, not shutdown: Windows gives the latter about 5 seconds, less
+                // than an app may take to stop.
+                ServiceControlAccept::STOP | ServiceControlAccept::PRESHUTDOWN,
                 0,
                 Duration::default(),
             ))?;
-            rt.block_on(crate::serve(Arc::new(settings), async move {
-                let _ = rx.await;
-            }))
+            rt.block_on(async {
+                let serve = crate::serve(Arc::new(settings), async move {
+                    let _ = rx.await;
+                });
+                // Every report raises the checkpoint, so whoever waits sees progress.
+                let progress = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        if CHECKPOINT.load(Ordering::SeqCst) > 0 {
+                            stop_pending(&handle);
+                        }
+                    }
+                };
+                tokio::select! {
+                    r = serve => r,
+                    _ = progress => unreachable!("reports until the agent has stopped"),
+                }
+            })
         });
 
     // ERROR_SERVICE_SPECIFIC_ERROR style exit: 1 means the agent failed. Details are in agent.log.
@@ -131,6 +160,41 @@ fn run_service(settings: Settings) -> Result<()> {
         Duration::default(),
     ))?;
     result
+}
+
+/// How often the agent has reported that it is stopping. 0 while it runs.
+static CHECKPOINT: AtomicU32 = AtomicU32::new(0);
+
+/// How long Windows waits for the agent when the computer shuts down: the stop timeout of the
+/// apps, and twice that for a running task.
+const PRESHUTDOWN: Duration = Duration::from_secs(60);
+
+fn stop_pending(handle: &ServiceStatusHandle) {
+    let _ = handle.set_service_status(ServiceStatus {
+        service_type: ServiceType::OWN_PROCESS,
+        current_state: ServiceState::StopPending,
+        controls_accepted: ServiceControlAccept::empty(),
+        exit_code: ServiceExitCode::Win32(0),
+        checkpoint: CHECKPOINT.fetch_add(1, Ordering::SeqCst) + 1,
+        wait_hint: Duration::from_secs(10),
+        process_id: None,
+    });
+}
+
+/// Wait until a service that was asked to stop has stopped. Starting it before that fails, and
+/// the agent would then stay stopped.
+fn wait_stopped(service: &windows_service::service::Service) -> Result<()> {
+    let deadline = std::time::Instant::now() + PRESHUTDOWN + Duration::from_secs(30);
+    while service.query_status()?.current_state != ServiceState::Stopped {
+        if std::time::Instant::now() > deadline {
+            anyhow::bail!(
+                "The agent service did not stop in time. See agent.log in the data folder, then \
+                 start the service again: net start KeeprunAgent"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
 }
 
 /// Who `install` gives access to the agent.
@@ -156,7 +220,7 @@ pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>
     // reinstall and can be managed with `net localgroup`).
     let user = match grant {
         Grant::CurrentUser => current_user(),
-        Grant::User(u) => Some(u),
+        Grant::User(u) => named_user(u),
         Grant::Nobody => None,
     }
     .filter(|u| !is_machine_account(u));
@@ -173,7 +237,7 @@ pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>
         Settings::load()?
     };
     if settings.env == Env::Prod {
-        let cfg = settings.data_dir.join("config.toml");
+        let cfg = settings.writable_config_path();
         if !cfg.exists() {
             std::fs::write(&cfg, include_str!("../../../config/prod.toml"))?;
             println!("Wrote default config to {}", cfg.display());
@@ -264,6 +328,9 @@ pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>
         eprintln!("Warning: could not set service recovery actions: {e}");
     }
     let _ = service.set_failure_actions_on_non_crash_failures(true);
+    if let Err(e) = service.set_preshutdown_timeout(PRESHUTDOWN) {
+        eprintln!("Warning: could not set how long Windows waits at shutdown: {e}");
+    }
 
     // Installed builds put the CLI next to the agent. Make `keeprun` work in any new terminal.
     if settings.env == Env::Prod {
@@ -283,6 +350,10 @@ pub fn install(settings: &Settings, start: bool, grant: Grant, port: Option<u16>
         }
     }
 
+    // An upgrade asks the old agent to stop first, and its apps can take a while.
+    if start && service.query_status()?.current_state == ServiceState::StopPending {
+        wait_stopped(&service)?;
+    }
     if start && service.query_status()?.current_state == ServiceState::Stopped {
         service
             .start::<&str>(&[])
@@ -311,12 +382,7 @@ pub fn restart_if_running(settings: &Settings) -> Result<bool> {
     service.stop().context(
         "Cannot stop the agent service. Run this command from an Administrator terminal.",
     )?;
-    for _ in 0..60 {
-        std::thread::sleep(Duration::from_millis(500));
-        if service.query_status()?.current_state == ServiceState::Stopped {
-            break;
-        }
-    }
+    wait_stopped(&service)?;
     service
         .start::<&str>(&[])
         .context("The agent service did not start. Check agent.log in the data folder.")?;
@@ -362,6 +428,24 @@ fn current_user() -> Option<String> {
         Ok(d) => format!(r"{d}\{u}"),
         Err(_) => u,
     })
+}
+
+/// The account to grant, as `DOMAIN\name`. The MSI passes the SID of the user who installs: the
+/// name alone could be another account's, a local one with the same name as a domain one. A SID
+/// Windows cannot name is skipped, so it does not fail the install.
+fn named_user(u: String) -> Option<String> {
+    if !u.starts_with("S-1-") {
+        return Some(u);
+    }
+    // LocalSystem, as under Intune or SCCM, whatever Windows calls it in its language.
+    if u == "S-1-5-18" {
+        return None;
+    }
+    let name = crate::pipe::account_name(&u);
+    if name.is_none() {
+        eprintln!("Warning: Windows cannot name the account {u}, so it was given no access. Add the user to {USERS_GROUP}.");
+    }
+    name
 }
 
 /// SYSTEM and computer accounts (`NAME$`) appear when an MSI runs the install as LocalSystem.
@@ -415,7 +499,15 @@ fn add_short_name(dir: &std::path::Path) {
         );
         return;
     }
-    if let Err(e) = std::fs::copy(dir.join("keeprun.exe"), dir.join(SHORT_NAME)) {
+    // A running program can be renamed but not written over: a coding agent may have
+    // `kr mcp` open. The installer removes the old file next time.
+    let short = dir.join(SHORT_NAME);
+    let copy = || std::fs::copy(dir.join("keeprun.exe"), &short);
+    let copied = copy().or_else(|_| {
+        let aside = dir.join(format!("kr-{}.tmp.old", std::process::id()));
+        std::fs::rename(&short, aside).and_then(|_| copy())
+    });
+    if let Err(e) = copied {
         eprintln!("Warning: could not add kr.exe, the short name of keeprun.exe: {e}");
     }
 }
@@ -447,13 +539,10 @@ pub fn uninstall(settings: &Settings) -> Result<()> {
     };
 
     if service.query_status()?.current_state != ServiceState::Stopped {
-        service.stop()?;
-        for _ in 0..60 {
-            std::thread::sleep(Duration::from_millis(500));
-            if service.query_status()?.current_state == ServiceState::Stopped {
-                break;
-            }
+        if service.query_status()?.current_state != ServiceState::StopPending {
+            service.stop()?;
         }
+        wait_stopped(&service)?;
     }
     service.delete()?;
     if settings.env == Env::Prod {
@@ -548,4 +637,19 @@ pub fn secure_token_file(path: &Path, extra_user: Option<&str>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sid_is_granted_by_its_full_name() {
+        let me = crate::pipe::own_sid().unwrap();
+        let name = named_user(me).unwrap();
+        assert!(name.contains('\\'), "{name}");
+        assert_eq!(named_user("S-1-5-18".into()), None);
+        assert_eq!(named_user("S-1-5-21-1-2-3-4".into()), None);
+        assert_eq!(named_user(r"CORP\ann".into()).unwrap(), r"CORP\ann");
+    }
 }

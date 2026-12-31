@@ -151,7 +151,7 @@ impl Settings {
                     let dir = repo_root().join("config");
                     vec![dir.join("dev.toml"), dir.join("dev.local.toml")]
                 }
-                Env::Prod => vec![s.data_dir.join("config.toml")],
+                Env::Prod => vec![Self::prod_home().join("config.toml")],
             },
         };
         for f in files {
@@ -242,13 +242,14 @@ impl Settings {
 
 impl Settings {
     /// The config file a settings change is written to: `KEEPRUN_CONFIG` when set, otherwise
-    /// `config.toml` in the prod data folder, or `config/dev.local.toml` in dev.
+    /// `config.toml` in [`Settings::prod_home`], where it is read from also when it moves
+    /// `data_dir`, or `config/dev.local.toml` in dev.
     pub fn writable_config_path(&self) -> PathBuf {
         if let Some(p) = var("KEEPRUN_CONFIG") {
             return PathBuf::from(p);
         }
         match self.env {
-            Env::Prod => self.data_dir.join("config.toml"),
+            Env::Prod => Self::prod_home().join("config.toml"),
             Env::Dev => repo_root().join("config").join("dev.local.toml"),
         }
     }
@@ -302,6 +303,18 @@ mod tests {
         assert_eq!("dev".parse::<Env>().unwrap(), Env::Dev);
         assert_eq!("Production".parse::<Env>().unwrap(), Env::Prod);
         assert!("staging".parse::<Env>().is_err());
+    }
+
+    #[test]
+    fn a_moved_data_folder_does_not_move_the_config_file() {
+        let mut s = Settings::defaults(Env::Prod);
+        s.data_dir = PathBuf::from(r"D:\kr");
+        if var("KEEPRUN_CONFIG").is_none() {
+            assert_eq!(
+                s.writable_config_path(),
+                Settings::prod_home().join("config.toml")
+            );
+        }
     }
 
     #[test]

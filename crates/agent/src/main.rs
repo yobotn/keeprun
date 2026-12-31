@@ -160,10 +160,12 @@ pub fn init_tracing(settings: &Settings, to_file: bool) -> Result<()> {
         .with_context(|| format!("Invalid log_level \"{}\"", settings.log_level))?;
     if to_file {
         std::fs::create_dir_all(&settings.data_dir)?;
+        let path = settings.data_dir.join("agent.log");
+        rotate(&path);
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(settings.data_dir.join("agent.log"))?;
+            .open(path)?;
         tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
@@ -175,6 +177,34 @@ pub fn init_tracing(settings: &Settings, to_file: bool) -> Result<()> {
     Ok(())
 }
 
+/// How large agent.log may be when the agent starts before a new one begins.
+const AGENT_LOG_MAX: u64 = 10 * 1024 * 1024;
+
+/// Keep one older log beside a new one, so the agent's own log does not grow forever.
+fn rotate(path: &std::path::Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > AGENT_LOG_MAX) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+}
+
+/// How long open requests may take to finish once the agent is asked to stop. A connection
+/// that is only held open must not keep the agent, and every app, from stopping.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Wait for the servers, but not longer than `DRAIN` once `stopped` is set.
+async fn drain<T>(
+    servers: impl std::future::Future<Output = T>,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+) -> Option<T> {
+    tokio::select! {
+        r = servers => Some(r),
+        _ = async {
+            let _ = stopped.wait_for(|s| *s).await;
+            tokio::time::sleep(DRAIN).await;
+        } => None,
+    }
+}
+
 /// Start the API (on the pipe and the port) and the supervisor, run until `shutdown`
 /// resolves, then stop every app.
 pub async fn serve(
@@ -184,8 +214,7 @@ pub async fn serve(
     std::fs::create_dir_all(&settings.data_dir)
         .with_context(|| format!("Cannot create data folder {}", settings.data_dir.display()))?;
     let token_path = settings.token_path();
-    let new_token = !token_path.is_file();
-    let token = keeprun_core::token::load_or_create(&token_path)?;
+    let (token, new_token) = keeprun_core::token::load_or_create(&token_path)?;
     if new_token && settings.env == Env::Prod {
         if let Err(e) = service::secure_token_file(&token_path, None) {
             let _ = std::fs::remove_file(&token_path);
@@ -298,10 +327,61 @@ pub async fn serve(
             }
         }
     };
-    let (a, b) = tokio::join!(on_pipe, on_tcp);
-    a?;
-    b?;
+    let ended = drain(async { tokio::join!(on_pipe, on_tcp) }, stopped.clone()).await;
     tracing::info!("shutting down, stopping apps");
     sup.stop_all().await;
+    if let Some((a, b)) = ended {
+        a?;
+        b?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
+
+    /// Anyone on the computer can open the port and hold it. That must not hold the stop.
+    #[tokio::test]
+    async fn a_held_connection_does_not_block_the_stop() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let mut rx = stopped.clone();
+        let server = async move {
+            axum::serve(listener, axum::Router::new())
+                .with_graceful_shutdown(async move {
+                    let _ = rx.wait_for(|s| *s).await;
+                })
+                .await
+        };
+        let ended = tokio::spawn(drain(server, stopped));
+        let mut held = tokio::net::TcpStream::connect(addr).await.unwrap();
+        held.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let asked = Instant::now();
+        stop.send(true).unwrap();
+        let r = tokio::time::timeout(DRAIN + Duration::from_secs(3), ended).await;
+        assert!(r.expect("the stop hangs").unwrap().is_none());
+        assert!(asked.elapsed() >= DRAIN);
+        drop(held);
+    }
+
+    #[test]
+    fn a_large_agent_log_starts_over_once() {
+        let path = std::env::temp_dir().join(format!("keeprun-agent-{}.log", std::process::id()));
+        let old = path.with_extension("log.1");
+        std::fs::write(&path, "short").unwrap();
+        rotate(&path);
+        assert!(path.exists() && !old.exists());
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(AGENT_LOG_MAX + 1)
+            .unwrap();
+        rotate(&path);
+        assert!(!path.exists() && old.exists());
+        let _ = std::fs::remove_file(old);
+    }
 }

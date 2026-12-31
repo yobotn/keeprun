@@ -731,6 +731,31 @@ pub fn runs_as_local_system() -> bool {
     })
 }
 
+/// A line a program printed. Most print UTF-8. What is not, such as the messages of cmd.exe on
+/// a Windows in another language, is in the code page of the console.
+pub fn output_text(bytes: &[u8]) -> String {
+    use windows::Win32::Globalization::{
+        MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+    };
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    let mut wide = vec![0u16; bytes.len()];
+    // SAFETY: the buffers are valid for their lengths; one byte never gives more than one unit.
+    let n = unsafe {
+        MultiByteToWideChar(
+            CP_OEMCP,
+            MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+            bytes,
+            Some(&mut wide),
+        )
+    };
+    if n <= 0 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    String::from_utf16_lossy(&wide[..n as usize])
+}
+
 /// Ask the process group to stop, like pressing Ctrl+Break in its console.
 pub fn send_ctrl_break(pid: u32) -> bool {
     unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid).is_ok() }
@@ -739,9 +764,15 @@ pub fn send_ctrl_break(pid: u32) -> bool {
 /// Services have no console, so Ctrl+Break cannot be delivered. Give the agent a hidden one
 /// that child processes share.
 pub fn ensure_hidden_console() {
-    use windows::Win32::System::Console::{AllocConsole, GetConsoleWindow};
+    use windows::Win32::System::Console::{AllocConsole, GetConsoleWindow, SetConsoleCtrlHandler};
     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    // Every app on this console can send it a Ctrl+C or Ctrl+Break that reaches the agent too,
+    // as `uvicorn --reload` does on each code change. Without a handler it would end the agent.
+    unsafe extern "system" fn ignore(_: u32) -> windows::core::BOOL {
+        true.into()
+    }
     unsafe {
+        let _ = SetConsoleCtrlHandler(Some(ignore), true);
         if AllocConsole().is_ok() {
             let w = GetConsoleWindow();
             if !w.is_invalid() {
@@ -764,6 +795,14 @@ mod tests {
             vec![(1026, 1125), (5357, 5357), (49152, 49251)]
         );
         assert!(parse_excluded_ranges("").is_empty());
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_has_no_replacement_characters() {
+        assert_eq!(output_text("שלום é".as_bytes()), "שלום é");
+        let s = output_text(b"caf\x82 ok");
+        assert!(s.starts_with("caf") && s.ends_with(" ok"), "{s}");
+        assert!(!s.contains('\u{fffd}'), "{s}");
     }
 
     #[test]

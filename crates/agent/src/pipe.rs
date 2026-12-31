@@ -269,7 +269,7 @@ fn with_process_sid<T>(
 }
 
 /// `DOMAIN\\name` for a SID string.
-fn account_name(sid: &str) -> Option<String> {
+pub fn account_name(sid: &str) -> Option<String> {
     use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
     use windows::Win32::Security::PSID;
     let text = HSTRING::from(sid);

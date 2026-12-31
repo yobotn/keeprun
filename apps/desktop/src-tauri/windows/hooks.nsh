@@ -12,10 +12,23 @@
   WriteRegStr HKLM "Software\Classes\${KEY}\command" "" '"$INSTDIR\keeprun-desktop.exe" "%V"'
 !macroend
 
+; A coding agent may have `keeprun mcp` open. Windows does not let a running program be written
+; over, but it can be renamed. The renamed file goes with the next install or the uninstall.
+!macro KEEPRUN_ASIDE NAME
+  ${If} ${FileExists} "$INSTDIR\${NAME}"
+    GetTempFileName $1 "$INSTDIR"
+    Delete "$1"
+    Rename "$INSTDIR\${NAME}" "$1.tmp.old"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ; Stop a running agent so its files can be replaced on upgrade. Apps restart with it.
   nsExec::ExecToLog '"$SYSDIR\net.exe" stop KeeprunAgent'
   Pop $0
+  Delete "$INSTDIR\*.tmp.old"
+  !insertmacro KEEPRUN_ASIDE "keeprun.exe"
+  !insertmacro KEEPRUN_ASIDE "kr.exe"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -49,6 +62,7 @@
   ; Stops and removes the service and the PATH entry. Data in C:\ProgramData\Keeprun is kept.
   nsExec::ExecToLog '"$INSTDIR\keeprun-agent.exe" uninstall --env prod'
   Pop $0
+  Delete "$INSTDIR\*.tmp.old"
   SetRegView 64
   DeleteRegKey HKLM "Software\Classes\Directory\shell\Keeprun"
   DeleteRegKey HKLM "Software\Classes\Directory\Background\shell\Keeprun"

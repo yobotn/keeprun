@@ -159,6 +159,29 @@ impl IntoResponse for SupError {
 
 type ApiResult<T> = Result<Json<T>, SupError>;
 
+/// Run a call that reads files or waits on processes away from the threads that serve
+/// requests: an app folder on a network share that is offline can hold it for a long time.
+async fn blocking<T: Send + 'static>(
+    st: &AppState,
+    f: impl FnOnce(&Arc<Supervisor>) -> Result<T, SupError> + Send + 'static,
+) -> ApiResult<T> {
+    let sup = st.sup.clone();
+    off_thread(move || f(&sup)).await.map(Json)
+}
+
+/// Run `f` on a thread that may wait, still as the caller whose request is being handled.
+pub async fn off_thread<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, SupError> + Send + 'static,
+) -> Result<T, SupError> {
+    let user = caller();
+    tokio::task::spawn_blocking(move || match user {
+        Some(u) => CALLER.sync_scope(u, f),
+        None => f(),
+    })
+    .await
+    .map_err(|e| SupError::Internal(e.into()))?
+}
+
 async fn health(State(st): State<AppState>) -> Json<Health> {
     Json(Health {
         ok: true,
@@ -173,30 +196,30 @@ async fn unreadable(State(st): State<AppState>) -> Json<Vec<String>> {
     Json(st.sup.unreadable())
 }
 
-async fn list_apps(State(st): State<AppState>) -> Json<Vec<keeprun_core::model::AppView>> {
-    Json(st.sup.list())
+async fn list_apps(State(st): State<AppState>) -> ApiResult<Vec<keeprun_core::model::AppView>> {
+    blocking(&st, |s| Ok(s.list())).await
 }
 
 async fn add_app(
     State(st): State<AppState>,
     Json(body): Json<NewApp>,
 ) -> Result<Response, SupError> {
-    let v = st.sup.add(body)?;
-    Ok((StatusCode::CREATED, Json(v)).into_response())
+    let v = blocking(&st, |s| s.add(body)).await?;
+    Ok((StatusCode::CREATED, v).into_response())
 }
 
 async fn get_app(
     State(st): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<keeprun_core::model::AppView> {
-    st.sup.view(&id).map(Json)
+    blocking(&st, move |s| s.view(&id)).await
 }
 
 async fn remove_app(
     State(st): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, SupError> {
-    st.sup.remove(&id)?;
+    let _ = blocking(&st, move |s| s.remove(&id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -204,7 +227,7 @@ async fn start_app(
     State(st): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<keeprun_core::model::AppView> {
-    st.sup.start(&id).map(Json)
+    blocking(&st, move |s| s.start(&id)).await
 }
 
 async fn stop_app(
@@ -234,7 +257,7 @@ async fn run_task(
     Path(id): Path<String>,
     Json(body): Json<RunTask>,
 ) -> ApiResult<AppView> {
-    st.sup.run_task(&id, body).map(Json)
+    blocking(&st, move |s| s.run_task(&id, body)).await
 }
 
 /// The database is up to date: forget the migration files and errors seen so far.
@@ -242,15 +265,15 @@ async fn dismiss_migration(
     State(st): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<AppView> {
-    st.sup.dismiss_migration(&id).map(Json)
+    blocking(&st, move |s| s.dismiss_migration(&id)).await
 }
 
 async fn dismiss_build(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<AppView> {
-    st.sup.dismiss_build(&id).map(Json)
+    blocking(&st, move |s| s.dismiss_build(&id)).await
 }
 
 async fn stop_task(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<AppView> {
-    st.sup.stop_task(&id).map(Json)
+    blocking(&st, move |s| s.stop_task(&id)).await
 }
 
 async fn app_issue(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<IssueReport> {
@@ -258,7 +281,7 @@ async fn app_issue(State(st): State<AppState>, Path(id): Path<String>) -> ApiRes
 }
 
 async fn clear_issue(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<AppView> {
-    st.sup.clear_issue(&id).map(Json)
+    blocking(&st, move |s| s.clear_issue(&id)).await
 }
 
 #[derive(Deserialize)]
@@ -331,7 +354,7 @@ async fn update_app(
     Path(id): Path<String>,
     Json(body): Json<UpdateApp>,
 ) -> ApiResult<keeprun_core::model::AppView> {
-    st.sup.update(&id, body).map(Json)
+    blocking(&st, move |s| s.update(&id, body)).await
 }
 
 #[derive(Deserialize)]

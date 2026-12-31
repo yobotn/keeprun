@@ -11,7 +11,9 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <Property Id="KEEPRUN_USER" Secure="yes" />
-    <SetProperty Id="KEEPRUN_USER" Value="[LogonUser]" Before="CostInitialize" Sequence="execute">NOT KEEPRUN_USER AND NOT Installed</SetProperty>
+    <!-- The SID, not [LogonUser]: that is a name without its domain, which can be another
+         account's. The agent looks the name up. -->
+    <SetProperty Id="KEEPRUN_USER" Value="[UserSID]" Before="CostInitialize" Sequence="execute">NOT KEEPRUN_USER AND NOT Installed</SetProperty>
     <Property Id="KEEPRUN_PORT" Secure="yes" />
     <!-- Read the current policy values first, so an upgrade that does not pass the properties
          keeps them instead of removing them. A DWORD reads back as "#1". -->

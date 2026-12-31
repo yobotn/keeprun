@@ -232,14 +232,16 @@ fn grant_read(dir: &Path, who: &str) -> Result<()> {
 /// What the agent itself creates at the top of its data folder. It acts on these only:
 /// anything else is left alone, so a data folder moved by `data_dir` cannot cost an
 /// administrator files that are not Keeprun's.
-const OWN_FILES: [&str; 7] = [
+const OWN_FILES: [&str; 9] = [
     "agent.token",
+    "agent.token.new",
     "config.toml",
     "keeprun.db",
     "keeprun.db-wal",
     "keeprun.db-shm",
     "keeprun.db-journal",
     "agent.log",
+    "agent.log.1",
 ];
 const LOGS: &str = "logs";
 

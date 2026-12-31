@@ -99,6 +99,8 @@ pub struct Supervisor {
     ncpu: f32,
     /// Ports handed out to coding agents and still held.
     holds: crate::free_ports::Holds,
+    /// The agent is stopping: nothing new starts.
+    closing: AtomicBool,
 }
 
 struct Managed {
@@ -593,6 +595,7 @@ impl Supervisor {
             apps: RwLock::new(BTreeMap::new()),
             ncpu,
             holds: Default::default(),
+            closing: AtomicBool::new(false),
         });
         {
             let mut apps = sup.apps.write().unwrap();
@@ -819,6 +822,12 @@ impl Supervisor {
             return Err(SupError::BadRequest(
                 "Command is empty. Enter the command that starts the app.".into(),
             ));
+        }
+        if copies::not_an_app_folder(cwd) {
+            return Err(SupError::BadRequest(format!(
+                "{} cannot be an app folder: Windows and other programs run from it. Give the app a folder of its own.",
+                cwd.display()
+            )));
         }
         if !cwd.is_dir() {
             return Err(SupError::BadRequest(format!(
@@ -1140,6 +1149,7 @@ impl Supervisor {
     /// User start. Clears a Failed state and the restart counter.
     pub fn start(self: &Arc<Self>, id: &str) -> Result<AppView, SupError> {
         let m = self.get(id)?;
+        self.refuse_when_closing()?;
         if m.spec.read().unwrap().disabled {
             return Err(SupError::Conflict(format!(
                 "App \"{id}\" is disabled. Enable it before starting it."
@@ -1155,6 +1165,13 @@ impl Supervisor {
             self.db.set_desired_running(id, true)?;
         }
         self.view(id)
+    }
+
+    fn refuse_when_closing(&self) -> Result<(), SupError> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(SupError::Conflict("The Keeprun agent is stopping.".into()));
+        }
+        Ok(())
     }
 
     /// Two apps set to the same port would fight over it. Refuse when saving, not at 3 AM.
@@ -1331,6 +1348,13 @@ impl Supervisor {
     ) -> Result<(), SupError> {
         let spec = m.spec.read().unwrap().clone();
         let id = spec.id.clone();
+        if self.closing.load(Ordering::SeqCst) {
+            let mut rt = m.rt.lock().unwrap();
+            if rt.generation == generation {
+                rt.state = Some(AppState::Stopped);
+            }
+            return Ok(());
+        }
         // A new run is judged on its own ports and output, not on the last run's.
         m.rt.lock().unwrap().mismatch_since = None;
         m.logs.phase.lock().unwrap().clear();
@@ -1355,7 +1379,7 @@ impl Supervisor {
             }
         }
         // A copy started outside Keeprun would hold the port and print errors nobody sees here.
-        self.end_copies(std::slice::from_ref(m));
+        self.end_copies(std::slice::from_ref(m), false);
         // PORT=auto: a free port, the same as last time when it is still free.
         let mut refused = None;
         if keeprun_core::model::wants_auto_port(&env) {
@@ -1489,6 +1513,22 @@ impl Supervisor {
         tokio::spawn(async move {
             let status = child.wait().await;
             let code = status.as_ref().ok().and_then(|s| s.code());
+            // Under `npm start` the shell ends at once on Ctrl+Break while the server behind it
+            // still closes its connections. The stop waits for the whole tree, within its limit:
+            // `stop_inner` ends what is left after that.
+            loop {
+                let job = {
+                    let rt = m2.rt.lock().unwrap();
+                    if rt.generation != generation || rt.state != Some(AppState::Stopping) {
+                        break;
+                    }
+                    rt.job.clone()
+                };
+                if job.is_none_or(|j| j.process_ids().is_empty()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
             let ran = m2
                 .rt
                 .lock()
@@ -1713,6 +1753,7 @@ impl Supervisor {
         id: &str,
         req: RunTask,
     ) -> Result<u64, SupError> {
+        self.refuse_when_closing()?;
         let spec = m.spec.read().unwrap().clone();
         let restart = req.restart;
         let start = req.start;
@@ -2225,7 +2266,8 @@ impl Supervisor {
 
     pub async fn restart(self: &Arc<Self>, id: &str) -> Result<AppView, SupError> {
         self.stop_inner(id).await?;
-        self.start(id)
+        let (sup, id) = (self.clone(), id.to_string());
+        crate::api::off_thread(move || sup.start(&id)).await
     }
 
     /// Every 10 seconds, look for copies of the apps running outside Keeprun, e.g. started by
@@ -2268,7 +2310,7 @@ impl Supervisor {
         for (m, found) in self.find_copies(targets) {
             *m.outside.lock().unwrap() = found
                 .iter()
-                .filter(|(_, _, known)| *known)
+                .filter(|(_, _, known)| *known != copies::Known::No)
                 .map(|(c, ports, _)| OutsideCopy {
                     pid: c.root,
                     name: c.name.clone(),
@@ -2283,13 +2325,13 @@ impl Supervisor {
     }
 
     /// Copies of these apps running outside Keeprun, with the ports each listens on, and
-    /// whether each is known to be the app rather than a dev tool from its folder. Running apps
+    /// whether each is the app rather than a dev tool from its folder. Running apps
     /// also update their fingerprint here.
     #[allow(clippy::type_complexity)]
     fn find_copies(
         &self,
         targets: &[Arc<Managed>],
-    ) -> Vec<(Arc<Managed>, Vec<(copies::Copy, Vec<u16>, bool)>)> {
+    ) -> Vec<(Arc<Managed>, Vec<(copies::Copy, Vec<u16>, copies::Known)>)> {
         let mut own = HashSet::new();
         let mut folders = vec![];
         for m in self.apps.read().unwrap().values() {
@@ -2327,7 +2369,12 @@ impl Supervisor {
             .iter()
             .map(|m| {
                 let fp = m.fingerprint.lock().unwrap().clone();
-                let folder = copies::folder_key(&m.spec.read().unwrap().cwd);
+                let spec = m.spec.read().unwrap().clone();
+                if copies::not_an_app_folder(&spec.cwd) {
+                    return (m.clone(), vec![]);
+                }
+                let folder = copies::folder_key(&spec.cwd);
+                let own_port = job::port_of(&m.effective_env(&spec).0);
                 let others: Vec<String> =
                     folders.iter().filter(|f| **f != folder).cloned().collect();
                 let found = copies::find(&procs, &folder, &others, &own, &listening, &probe)
@@ -2340,8 +2387,12 @@ impl Supervisor {
                             .collect();
                         p.sort();
                         p.dedup();
-                        // Until Keeprun has seen the app run, every match counts.
-                        let known = fp.is_empty() || fp.matches(&c, &p, &probe);
+                        let runtime = procs.iter().any(|q| {
+                            c.pids.contains(&q.pid)
+                                && listening.contains(&q.pid)
+                                && copies::is_runtime(&q.name)
+                        });
+                        let known = c.known(&fp, &p, own_port, runtime, &probe);
                         (c, p, known)
                     })
                     .collect();
@@ -2479,11 +2530,13 @@ impl Supervisor {
     }
 
     /// End copies of these apps running outside Keeprun, and wait until they have exited. Only
-    /// the ones known to be the app, as shown, so a start never takes down a dev tool such as
-    /// Prisma Studio running from the same folder.
-    fn end_copies(&self, targets: &[Arc<Managed>]) {
+    /// the ones that are surely the app, so a start never takes down a dev tool such as Prisma
+    /// Studio running from the same folder. With `asked`, every copy the app shows.
+    fn end_copies(&self, targets: &[Arc<Managed>], asked: bool) {
+        use copies::Known;
         for (m, found) in self.find_copies(targets) {
-            for (c, _, _) in found.iter().filter(|(_, _, known)| *known) {
+            let ends = |k: Known| k == Known::App || (asked && k == Known::Maybe);
+            for (c, _, _) in found.iter().filter(|(_, _, known)| ends(*known)) {
                 job::kill(&c.pids);
                 let id = m.spec.read().unwrap().id.clone();
                 tracing::info!(app = %id, pid = c.root, "ended a copy running outside Keeprun");
@@ -2503,7 +2556,7 @@ impl Supervisor {
     pub async fn end_outside(self: &Arc<Self>, id: &str) -> Result<AppView, SupError> {
         let m = self.get(id)?;
         let sup = self.clone();
-        tokio::task::spawn_blocking(move || sup.end_copies(&[m]))
+        tokio::task::spawn_blocking(move || sup.end_copies(&[m], true))
             .await
             .map_err(|e| anyhow!(e))?;
         self.view(id)
@@ -2511,17 +2564,20 @@ impl Supervisor {
 
     /// Stop every running app without changing desired state. Used on agent shutdown.
     pub async fn stop_all(&self) {
-        for m in self.apps.read().unwrap().values() {
-            if let Some(job) = m.task.lock().unwrap().job.clone() {
-                job.terminate(1);
-            }
-        }
+        self.closing.store(true, Ordering::SeqCst);
+        // An app whose before-start task runs has no process: its task ends first.
+        let apps = self.stop_active(|m| !m.rt.lock().unwrap().prestart);
+        tokio::join!(apps, self.finish_tasks());
+        self.stop_active(|_| true).await;
+    }
+
+    async fn stop_active(&self, which: impl Fn(&Managed) -> bool) {
         let ids: Vec<String> = self
             .apps
             .read()
             .unwrap()
             .iter()
-            .filter(|(_, m)| m.state().is_active())
+            .filter(|(_, m)| m.state().is_active() && which(m))
             .map(|(k, _)| k.clone())
             .collect();
         let futs = ids.iter().map(|id| self.stop_inner(id));
@@ -2529,6 +2585,26 @@ impl Supervisor {
             if let Err(e) = r {
                 tracing::warn!("stop on shutdown: {e}");
             }
+        }
+    }
+
+    /// Give running tasks time to finish before they are ended: a migration or an install cut
+    /// off halfway leaves a mess.
+    async fn finish_tasks(&self) {
+        let deadline =
+            Instant::now() + Duration::from_millis(self.settings.stop_timeout_ms).saturating_mul(2);
+        let jobs = || -> Vec<Arc<Job>> {
+            let apps = self.apps.read().unwrap();
+            apps.values()
+                .filter_map(|m| m.task.lock().unwrap().job.clone())
+                .collect()
+        };
+        while !jobs().is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        for job in jobs() {
+            tracing::warn!("a task did not finish in time and was ended");
+            job.terminate(1);
         }
     }
 }
@@ -2739,7 +2815,7 @@ async fn pump<R: AsyncRead + Unpin>(reader: R, m: Arc<Managed>, stream: Stream, 
         {
             Ok(0) | Err(_) => break,
             Ok(_) => {
-                let text = String::from_utf8_lossy(&buf);
+                let text = job::output_text(&buf);
                 let stale = run.is_some_and(|r| m.rt.lock().unwrap().run != r);
                 m.logs.push_line(
                     stream,
@@ -3154,6 +3230,61 @@ mod tests {
         // Task output is not part of a run.
         assert!(lines.iter().any(|l| l.task && l.text == "task output"));
         s.stop(&id).await.unwrap();
+    }
+
+    /// `npm start`: the shell ends on Ctrl+Break at once, the server behind it needs a moment.
+    #[tokio::test]
+    async fn a_stop_waits_for_the_server_behind_the_shell() {
+        let s = sup("graceful");
+        let dir = std::env::temp_dir().join(format!("keeprun-graceful-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = app(&s, "graceful", "x", RestartPolicy::Never, 5);
+        // `start /b` leaves the second process running in the job when the first one ends.
+        s.update(
+            &id,
+            UpdateApp {
+                cwd: Some(dir.clone()),
+                command: Some(
+                    "start /b cmd /c \"ping -n 3 127.0.0.1 >nul & echo done>closed.txt\" & exit 0"
+                        .into(),
+                ),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let m = s.get(&id).unwrap();
+        let generation = Supervisor::begin(&m, None, true).unwrap();
+        s.spawn_run(&m, generation, Trigger::User).unwrap();
+        // The stop arrives before the shell has ended.
+        m.rt.lock().unwrap().state = Some(AppState::Stopping);
+        assert!(wait_until_done(&m, generation, Duration::from_secs(10)).await);
+        assert!(dir.join("closed.txt").exists(), "the server was cut off");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_agent_stop_lets_a_task_finish_and_starts_nothing() {
+        let s = sup("closing");
+        let id = app(
+            &s,
+            "closing",
+            "ping -n 60 127.0.0.1 >nul",
+            RestartPolicy::Never,
+            5,
+        );
+        s.run_task(
+            &id,
+            RunTask {
+                command: Some("ping -n 2 127.0.0.1 >nul".into()),
+                start: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.stop_all().await;
+        assert_eq!(s.view(&id).unwrap().task.unwrap().exit_code, Some(0));
+        assert!(!s.view(&id).unwrap().state.is_active());
+        assert!(matches!(s.start(&id), Err(SupError::Conflict(_))));
     }
 
     #[tokio::test]
