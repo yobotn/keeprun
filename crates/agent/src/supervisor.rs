@@ -2829,6 +2829,8 @@ impl Supervisor {
         // The user may have stopped it meanwhile.
         if self.db.desired_running(id)? && !self.closing.load(Ordering::SeqCst) {
             if let Some(generation) = Self::begin(m, None, false, Some(why)) {
+                // It did come up since the agent started: from here its own limit counts.
+                m.rt.lock().unwrap().boot = false;
                 let (sup, m) = (self.clone(), m.clone());
                 crate::api::off_thread(move || sup.spawn_run(&m, generation, Trigger::Restart))
                     .await?;

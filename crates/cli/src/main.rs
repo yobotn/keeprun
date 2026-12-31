@@ -2542,6 +2542,17 @@ async fn follow_update(
                 let a: AppView = c.get(&format!("/apps/{}", enc(id))).await?;
                 let Some(run) = a.update else { return Ok(None) };
                 if !run.running {
+                    // The last lines of a failed build say why it failed.
+                    while let Ok(Some(Ok(msg))) =
+                        tokio::time::timeout(std::time::Duration::from_millis(200), ws.next()).await
+                    {
+                        let Message::Text(t) = msg else { continue };
+                        if let Ok(l) = serde_json::from_str::<LogLine>(&t) {
+                            if l.task && l.ts >= since {
+                                print_line(&l);
+                            }
+                        }
+                    }
                     return Ok(Some(run));
                 }
                 let step = run.step.unwrap_or_default();

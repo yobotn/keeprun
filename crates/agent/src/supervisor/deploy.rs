@@ -68,15 +68,31 @@ impl Supervisor {
 
     /// Read the checked-out commit. The first one seen counts as deployed, unless nothing was
     /// installed or built yet: Keeprun cannot know what runs in a folder it did not set up.
+    /// Not once an update was tried: a failed one leaves half of an install behind, which
+    /// looks like a whole one.
     pub(super) fn check_deployed(&self, m: &Managed) {
         let spec = m.spec.read().unwrap().clone();
         let head = build::head(&spec.cwd);
-        let first = head.is_some() && m.deploy.lock().unwrap().deployed.is_none();
-        let accept = first && !update::fresh(&spec);
+        let first = |d: &Deploy| d.deployed.is_none() && d.last.is_none();
+        let busy = m
+            .task
+            .lock()
+            .unwrap()
+            .run
+            .as_ref()
+            .is_some_and(|r| r.running);
+        let accept =
+            head.is_some() && !busy && first(&m.deploy.lock().unwrap()) && !update::fresh(&spec);
+        // The last build through Keeprun says more than the folder does.
+        let built = accept
+            .then(|| std::fs::read_to_string(self.built_path(&spec.id)).ok())
+            .flatten()
+            .and_then(|t| serde_json::from_str::<Built>(&t).ok())
+            .map(|b| b.commit);
         let mut d = m.deploy.lock().unwrap();
         d.head = head;
-        if accept && d.deployed.is_none() && !d.running() {
-            d.deployed = d.head.clone();
+        if accept && first(&d) {
+            d.deployed = built.or(d.head.clone());
             self.save_deploy(&spec.id, &d);
         }
     }
@@ -110,11 +126,13 @@ impl Supervisor {
         self.check_build(&m);
         self.refuse_when_busy(&m)?;
         // An app that failed is one an update may fix: it runs again afterwards. One the user
-        // stopped stays stopped.
-        let state = m.state();
-        let runs = state.is_active()
-            || (matches!(state, AppState::Failed | AppState::Exited)
-                && self.db.desired_running(id)?);
+        // stopped stays stopped, and so does a program that did its work and ended.
+        let (state, exit_code) = {
+            let rt = m.rt.lock().unwrap();
+            (rt.state.unwrap_or(AppState::Stopped), rt.exit_code)
+        };
+        let down = state == AppState::Failed || (state == AppState::Exited && exit_code != Some(0));
+        let runs = state.is_active() || (down && self.db.desired_running(id)?);
         let stale = m.build.lock().unwrap().as_ref().is_some_and(|b| b.stale);
         let steps = {
             let mut d = m.deploy.lock().unwrap();
@@ -453,6 +471,37 @@ mod tests {
         let v = s.view(&id).unwrap();
         assert!(!v.update_owed && v.deployed == Some("b".repeat(40)));
         s.stop(&id).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The first install fails halfway and leaves a folder that looks installed.
+    #[tokio::test]
+    async fn a_failed_first_update_is_not_taken_for_a_set_up_app() {
+        let s = sup("deploy-first");
+        let install = r"(if not exist .venv\Scripts mkdir .venv\Scripts) & if not exist ok exit 1";
+        let (id, dir) = repo_app(&s, "first", UP, &[("install", install)]);
+        let m = s.get(&id).unwrap();
+        assert!(s.view(&id).unwrap().update_owed);
+        let r = update(&s, &id, Request::default()).await;
+        assert_eq!(r.failed.as_deref(), Some("install"));
+        s.check_build(&m);
+        assert!(s.view(&id).unwrap().update_owed);
+        std::fs::write(dir.join("ok"), "").unwrap();
+        let r = update(&s, &id, Request::default()).await;
+        assert_eq!((r.error.as_deref(), kinds(&r).as_str()), (None, "install"));
+        assert!(!s.view(&id).unwrap().update_owed);
+        // From a version that kept only the built commit: what came after it is owed.
+        let old = "0".repeat(40);
+        Supervisor::record_built(
+            &s.built_path(&id),
+            &Built {
+                commit: old.clone(),
+                at: 1,
+            },
+        );
+        *m.deploy.lock().unwrap() = Deploy::default();
+        s.check_build(&m);
+        assert_eq!(s.view(&id).unwrap().deployed, Some(old));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

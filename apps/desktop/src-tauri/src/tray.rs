@@ -411,14 +411,26 @@ fn tray<R: Runtime>(app: &AppHandle<R>) -> Option<TrayIcon<R>> {
 }
 
 /// Names of apps that went down since the last poll. What was down before Keeprun opened is
-/// not news, and an agent that does not answer says nothing about the apps.
-fn newly_down(known: &mut Option<HashSet<String>>, apps: &[AppView]) -> Vec<String> {
+/// not news, and an agent that does not answer says nothing about the apps. An app that is
+/// tried every minute runs for a moment each time: it is up again after a minute, not before.
+fn newly_down(known: &mut Option<HashSet<String>>, apps: &[AppView], now: u64) -> Vec<String> {
     let down: Vec<&AppView> = apps
         .iter()
         .filter(|a| !a.spec.disabled && (a.state == AppState::Failed || a.failure.is_some()))
         .collect();
-    let now = down.iter().map(|a| a.spec.id.clone()).collect();
-    let Some(before) = known.replace(now) else {
+    let up = |a: &AppView| match a.state {
+        AppState::Running => a
+            .started_at
+            .is_some_and(|t| now.saturating_sub(t) >= 60_000),
+        AppState::Stopped => true,
+        _ => false,
+    };
+    let mut still: HashSet<String> = down.iter().map(|a| a.spec.id.clone()).collect();
+    if let Some(k) = known.as_ref() {
+        let trying = |a: &&AppView| k.contains(&a.spec.id) && !up(a) && !a.spec.disabled;
+        still.extend(apps.iter().filter(trying).map(|a| a.spec.id.clone()));
+    }
+    let Some(before) = known.replace(still) else {
         return vec![];
     };
     down.iter()
@@ -428,7 +440,10 @@ fn newly_down(known: &mut Option<HashSet<String>>, apps: &[AppView]) -> Vec<Stri
 }
 
 fn notify_down<R: Runtime>(app: &AppHandle<R>, apps: &[AppView]) {
-    let names = newly_down(&mut app.state::<Tray>().down.lock().unwrap(), apps);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let names = newly_down(&mut app.state::<Tray>().down.lock().unwrap(), apps, now);
     // The user looks at Keeprun: the window shows it.
     let looking = app
         .get_webview_window("main")
@@ -560,7 +575,9 @@ mod tests {
 
     #[test]
     fn an_app_that_goes_down_is_told_once() {
-        let ok = [view(AppState::Running, None, false)];
+        let newly_down = |k: &mut _, a: &[AppView]| super::newly_down(k, a, 100_000);
+        let mut ok = [view(AppState::Running, None, false)];
+        ok[0].started_at = Some(1_000);
         let mut bad = [view(AppState::Failed, Some(1), false)];
         // Down before Keeprun opened.
         let mut known = None;
@@ -574,6 +591,10 @@ mod tests {
         assert!(newly_down(&mut known, &bad).is_empty());
         bad[0].failure = Some("x".into());
         assert_eq!(newly_down(&mut known, &bad), ["a"]);
+        // The next try runs for a moment and fails: the same outage.
+        ok[0].started_at = Some(99_000);
+        assert!(newly_down(&mut known, &ok).is_empty());
+        assert!(newly_down(&mut known, &bad).is_empty());
     }
 
     #[test]
