@@ -628,8 +628,25 @@ const FILLER: &[&str] = &[
     "the", "this", "my", "app", "it", "please", "now", "again", "here", "server", "service",
 ];
 
-/// The app whose folder is the current folder or holds it. The deepest wins.
-pub(crate) fn owner<'a>(apps: &'a [AppView], cwd: &std::path::Path) -> Option<&'a AppView> {
+/// The app whose folder is the current folder or holds it. The deepest wins. Two apps may run
+/// from one folder: then none is picked for the user.
+pub(crate) fn owner<'a>(apps: &'a [AppView], cwd: &std::path::Path) -> Result<Option<&'a AppView>> {
+    match owners(apps, cwd)[..] {
+        [] => Ok(None),
+        [a] => Ok(Some(a)),
+        ref many => bail!(
+            "More than one app runs from {}. Name one: {}.",
+            many[0].spec.cwd.display(),
+            many.iter()
+                .map(|a| a.spec.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// The apps of the deepest folder that is the current folder or holds it.
+pub(crate) fn owners<'a>(apps: &'a [AppView], cwd: &std::path::Path) -> Vec<&'a AppView> {
     let key = |p: &std::path::Path| {
         let mut s = p.to_string_lossy().replace('/', "\\").to_lowercase();
         if !s.ends_with('\\') {
@@ -638,24 +655,77 @@ pub(crate) fn owner<'a>(apps: &'a [AppView], cwd: &std::path::Path) -> Option<&'
         s
     };
     let here = key(cwd);
+    let depth = |a: &AppView| key(&a.spec.cwd).len();
+    let holds = |a: &&AppView| here.starts_with(&key(&a.spec.cwd));
+    let deepest = apps.iter().filter(holds).map(depth).max();
     apps.iter()
-        .filter(|a| here.starts_with(&key(&a.spec.cwd)))
-        .max_by_key(|a| a.spec.cwd.as_os_str().len())
+        .filter(holds)
+        .filter(|a| Some(depth(a)) == deepest)
+        .collect()
+}
+
+/// The app with the id `word`, or else the only one with that name.
+fn find<'a>(apps: &'a [AppView], word: &str) -> Result<Option<&'a AppView>> {
+    if let Some(a) = apps.iter().find(|a| a.spec.id.eq_ignore_ascii_case(word)) {
+        return Ok(Some(a));
+    }
+    let named: Vec<&AppView> = apps
+        .iter()
+        .filter(|a| a.spec.name.eq_ignore_ascii_case(word))
+        .collect();
+    match named[..] {
+        [] => Ok(None),
+        [a] => Ok(Some(a)),
+        _ => bail!(
+            "More than one app is named \"{word}\". Use the id: {}.",
+            named
+                .iter()
+                .map(|a| a.spec.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// The id of the app `word` names. Never the app of the current folder: for commands where a
+/// wrong guess does harm.
+async fn named(c: &Client, word: &str) -> Result<String> {
+    let apps: Vec<AppView> = c.get("/apps").await?;
+    match find(&apps, word)? {
+        Some(a) => Ok(a.spec.id.clone()),
+        None => bail!("No app with id \"{word}\". Run `keeprun list` to see app ids."),
+    }
+}
+
+/// `v` for `--json`: secret values are masked, as everywhere else. `kr env --reveal` shows them.
+fn masked(mut v: AppView) -> AppView {
+    for (k, value) in v.spec.env.iter_mut() {
+        if v.spec.secrets.contains(k) {
+            *value = MASK.into();
+        }
+    }
+    v
+}
+
+const MASK: &str = "********";
+
+fn print_json(v: &impl serde::Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(v)?);
+    Ok(())
 }
 
 /// The app named by the first word, or else the app in the current folder, and the words
 /// left over. Filler words such as "the app" are skipped.
 async fn target(c: &Client, words: &[String]) -> Result<(AppView, Vec<String>)> {
     let apps: Vec<AppView> = c.get("/apps").await?;
-    let is_app = |w: &str| {
-        apps.iter()
-            .find(|a| a.spec.id.eq_ignore_ascii_case(w) || a.spec.name.eq_ignore_ascii_case(w))
-    };
     let words: Vec<&String> = words
         .iter()
-        .filter(|w| is_app(w).is_some() || !FILLER.contains(&w.to_lowercase().as_str()))
+        .filter(|w| {
+            !FILLER.contains(&w.to_lowercase().as_str()) || !matches!(find(&apps, w), Ok(None))
+        })
         .collect();
-    if let Some(a) = words.first().and_then(|w| is_app(w)) {
+    let first = words.first().map(|w| find(&apps, w)).transpose()?.flatten();
+    if let Some(a) = first {
         return Ok((
             a.clone(),
             words[1..].iter().map(|w| w.to_string()).collect(),
@@ -672,7 +742,7 @@ async fn target(c: &Client, words: &[String]) -> Result<(AppView, Vec<String>)> 
                 .join(", ")
         }
     };
-    match owner(&apps, &cwd) {
+    match owner(&apps, &cwd)? {
         Some(a) => Ok((a.clone(), words.iter().map(|w| w.to_string()).collect())),
         None if words.is_empty() => bail!(
             "No app runs from {}. Name one, e.g. kr restart <app>. Apps: {}.",
@@ -964,6 +1034,9 @@ async fn run() -> Result<()> {
     }
     let settings = Settings::load()?;
     let json = cli.json;
+    if json && !gives_json(&cli.cmd) {
+        bail!("--json works with status, list, detect, check, start, stop, restart, logs, env, tasks, events, issue, port and ports.");
+    }
     // Installed skills and app notes follow what this Keeprun tells agents.
     #[cfg(windows)]
     keeprun_core::agent_rules::refresh(&settings).await;
@@ -975,8 +1048,7 @@ async fn run() -> Result<()> {
                 match one(&c, app).await {
                     Ok(a) => {
                         if json {
-                            println!("{}", serde_json::to_string_pretty(&a)?);
-                            return Ok(());
+                            return print_json(&masked(a));
                         }
                         report(&c, &a, None).await?;
                         print_tree(&a);
@@ -997,6 +1069,25 @@ async fn run() -> Result<()> {
                     Err(e) if !app.is_empty() => return Err(e),
                     Err(_) => {}
                 }
+            }
+            if json {
+                let health = keeprun_core::client::get::<Health>(&settings, "/health").await;
+                let unreadable = keeprun_core::client::get::<Vec<String>>(&settings, "/unreadable")
+                    .await
+                    .unwrap_or_default();
+                print_json(&serde_json::json!({
+                    "environment": settings.env.to_string(),
+                    "pipe": settings.pipe_name(),
+                    "url": settings.base_url(),
+                    "data_dir": settings.data_dir,
+                    "agent": health.as_ref().ok(),
+                    "error": health.as_ref().err().map(|e| e.to_string()),
+                    "not_loaded": unreadable,
+                }))?;
+                if health.is_err() {
+                    std::process::exit(1);
+                }
+                return Ok(());
             }
             println!("Environment  {}", settings.env);
             println!("Agent pipe   {}", settings.pipe_name());
@@ -1022,20 +1113,27 @@ async fn run() -> Result<()> {
                         );
                     }
                 }
-                Err(e) => println!("Agent        not reachable: {e}"),
+                Err(e) => {
+                    println!("Agent        not reachable: {e}");
+                    std::process::exit(1);
+                }
             }
             return Ok(());
         }
         Cmd::Detect { dir, mode } => {
             let dir = dir.clone().map_or_else(std::env::current_dir, Ok)?;
-            let d = detect::detect_in_mode(
+            let mut d = detect::detect_in_mode(
                 &std::path::absolute(&dir)?,
                 mode_or_saved(mode.clone()).as_deref(),
             )
             .map_err(anyhow::Error::msg)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&d)?);
-                return Ok(());
+                for (k, v) in d.env_files.iter_mut().flat_map(|f| f.vars.iter_mut()) {
+                    if looks_secret(k) {
+                        *v = MASK.into();
+                    }
+                }
+                return print_json(&d);
             }
             println!("Type     {:?}", d.kind);
             println!("Name     {}", d.name);
@@ -1213,7 +1311,7 @@ async fn run() -> Result<()> {
         Cmd::List => {
             let apps: Vec<AppView> = c.get("/apps").await?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&apps)?);
+                print_json(&apps.into_iter().map(masked).collect::<Vec<_>>())?;
             } else {
                 print_apps(&apps);
             }
@@ -1266,6 +1364,9 @@ async fn run() -> Result<()> {
             // Detected one-off commands (install, migrate, build) are saved as tasks, never run.
             let detected = detect::detect_in_mode(&cwd, mode.as_deref()).ok();
             if let Some(d) = detected.as_ref() {
+                if command.is_empty() {
+                    check_file(d)?;
+                }
                 check_mode(d, mode.as_deref(), command.is_empty())?;
                 if let Some(m) = &d.mode {
                     println!("Mode: {m}.");
@@ -1398,7 +1499,7 @@ async fn run() -> Result<()> {
                 return Ok(());
             }
             if start {
-                action(&c, &app.spec.id, "start").await?;
+                action(&c, &app.spec.id, "start", false).await?;
             } else {
                 println!("Start it with: keeprun start {}", app.spec.id);
             }
@@ -1566,9 +1667,13 @@ async fn run() -> Result<()> {
                 env.extend(vars);
             }
             let vars = parse_vars(&set)?;
-            if secret {
-                secrets.extend(vars.keys().cloned());
-            }
+            // A new variable that looks like a secret is one. Those there already keep what the
+            // user chose for them.
+            secrets.extend(
+                vars.keys()
+                    .filter(|k| secret || (looks_secret(k) && !env.contains_key(*k)))
+                    .cloned(),
+            );
             env.extend(vars);
             for k in &unset {
                 env.remove(k);
@@ -1581,11 +1686,16 @@ async fn run() -> Result<()> {
                     ..Default::default()
                 };
                 let v: AppView = c.send(Method::PATCH, &format!("/apps/{app}"), &u).await?;
-                println!("Saved. Restart the app to apply.");
+                if !json {
+                    println!("Saved. Restart the app to apply.");
+                }
                 v
             } else {
                 v
             };
+            if json {
+                return print_json(&if reveal { v } else { masked(v) }.spec.env);
+            }
             if let (Some(f), Some(st)) = (&v.spec.env_file, &v.env_file_status) {
                 match &st.error {
                     Some(e) => println!("# Env file {f}: {e}"),
@@ -1604,7 +1714,7 @@ async fn run() -> Result<()> {
             }
             for (k, val) in &v.spec.env {
                 let shown = if v.spec.secrets.contains(k) && !reveal {
-                    "********"
+                    MASK
                 } else {
                     val
                 };
@@ -1612,21 +1722,26 @@ async fn run() -> Result<()> {
             }
         }
         Cmd::Remove { app } => {
-            c.call::<serde_json::Value>(Method::DELETE, &format!("/apps/{app}"), None::<&()>)
-                .await?;
+            let app = named(&c, &app).await?;
+            c.call::<serde_json::Value>(
+                Method::DELETE,
+                &format!("/apps/{}", enc(&app)),
+                None::<&()>,
+            )
+            .await?;
             println!("Removed {app}.");
         }
         Cmd::Start { app, no_wait } => {
             let a = one(&c, &app).await?;
-            start(&c, &a.spec.id, "start", no_wait).await?
+            start(&c, &a.spec.id, "start", no_wait, json).await?
         }
         Cmd::Stop { app } => {
             let a = one(&c, &app).await?;
-            action(&c, &a.spec.id, "stop").await?
+            action(&c, &a.spec.id, "stop", json).await?
         }
         Cmd::Restart { app, no_wait } => {
             let a = one(&c, &app).await?;
-            start(&c, &a.spec.id, "restart", no_wait).await?
+            start(&c, &a.spec.id, "restart", no_wait, json).await?
         }
         Cmd::Migrate {
             app,
@@ -1710,7 +1825,7 @@ async fn run() -> Result<()> {
         }
         Cmd::Events { app, limit } => {
             let path = match &app {
-                Some(a) => format!("/apps/{a}/events?limit={limit}"),
+                Some(a) => format!("/apps/{}/events?limit={limit}", enc(&named(&c, a).await?)),
                 None => format!("/events?limit={limit}"),
             };
             let mut events: Vec<Event> = c.get(&path).await?;
@@ -1943,9 +2058,11 @@ async fn run() -> Result<()> {
                         if previous { "&run=previous" } else { "" }
                     ))
                     .await?;
-                keeprun_core::model::current_run(&lines)
-                    .into_iter()
-                    .for_each(print_line);
+                let lines = keeprun_core::model::current_run(&lines);
+                if json {
+                    return print_json(&lines);
+                }
+                lines.into_iter().for_each(print_line);
                 return Ok(());
             }
             let mut ws = c.logs(&app).await?;
@@ -2014,6 +2131,36 @@ fn project_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
     Ok(std::path::absolute(
         dir.map_or_else(std::env::current_dir, Ok)?,
     )?)
+}
+
+/// Whether a command prints JSON with `--json`. The others refuse it: a script that parses the
+/// output has to know.
+fn gives_json(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Status { .. }
+            | Cmd::List
+            | Cmd::Detect { .. }
+            | Cmd::Check { .. }
+            | Cmd::Start { .. }
+            | Cmd::Stop { .. }
+            | Cmd::Restart { .. }
+            | Cmd::Logs { follow: false, .. }
+            | Cmd::Env { .. }
+            | Cmd::Tasks { .. }
+            | Cmd::Events { .. }
+            | Cmd::Issue { clear: false, .. }
+            | Cmd::Port { .. }
+            | Cmd::Ports { .. }
+    )
+}
+
+/// A keeprun.json with a mistake in it: refuse to add the app on a guess in its place.
+pub(crate) fn check_file(d: &detect::Detection) -> Result<()> {
+    match d.warnings.iter().find(|w| w.contains("was ignored")) {
+        Some(w) if d.source.is_none() => bail!("{w}"),
+        _ => Ok(()),
+    }
 }
 
 /// `keeprun check`: print what is wrong, and whether the project is ready.
@@ -2107,9 +2254,11 @@ pub(crate) fn detected_app(
     cwd: &std::path::Path,
     name: Option<String>,
     mode: Option<String>,
-) -> Result<NewApp> {
+) -> Result<(NewApp, Vec<String>)> {
     let mode = mode_or_saved(mode);
     let d = detect::detect_in_mode(cwd, mode.as_deref()).map_err(anyhow::Error::msg)?;
+    check_file(&d)?;
+    let warnings = d.warnings.iter().cloned().chain(d.install_note()).collect();
     check_mode(&d, mode.as_deref(), true)?;
     let command = d
         .suggestions
@@ -2131,7 +2280,7 @@ pub(crate) fn detected_app(
         env.insert("PORT".to_string(), p.to_string());
     }
     let (update_task, update_self_restart) = (d.update_task.clone(), d.update_self_restart);
-    Ok(NewApp {
+    let app = NewApp {
         name: name.unwrap_or_else(|| d.name.clone()),
         cwd: cwd.to_path_buf(),
         command,
@@ -2153,7 +2302,8 @@ pub(crate) fn detected_app(
         env_file,
         update_task,
         update_self_restart,
-    })
+    };
+    Ok((app, warnings))
 }
 
 /// Clone `url` for `keeprun add`, into `dir` or the clone folder setting. Git's progress and
@@ -2271,9 +2421,9 @@ async fn run_task(c: &Client, app: &str, body: &RunTask, no_wait: bool) -> Resul
 
 /// Start or restart, then wait until the app runs and print its URL or what went wrong.
 /// Exits with 1 when it does not run.
-async fn start(c: &Client, app: &str, verb: &str, no_wait: bool) -> Result<()> {
+async fn start(c: &Client, app: &str, verb: &str, no_wait: bool, json: bool) -> Result<()> {
     if no_wait {
-        return action(c, app, verb).await;
+        return action(c, app, verb, json).await;
     }
     let since = now_ms();
     let v: AppView = c
@@ -2288,11 +2438,19 @@ async fn start(c: &Client, app: &str, verb: &str, no_wait: bool) -> Result<()> {
         .spec
         .before_start
         .as_ref()
-        .filter(|_| v.state == AppState::Starting)
+        .filter(|_| v.state == AppState::Starting && !json)
     {
         println!("Running task {t} before start.");
     }
     let a = c.settle(app).await?;
+    if json {
+        let up = matches!(a.state, AppState::Running | AppState::Starting);
+        print_json(&masked(a))?;
+        if !up {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if !report(c, &a, Some(since)).await? {
         std::process::exit(1);
     }
@@ -2328,8 +2486,8 @@ async fn migrate(c: &Client, a: &AppView, restart: bool) -> Result<()> {
     }
     let now: AppView = c.get(&format!("/apps/{}", enc(id))).await?;
     match now.state {
-        s if s.is_active() => start(c, id, "restart", false).await,
-        AppState::Failed | AppState::Exited => start(c, id, "start", false).await,
+        s if s.is_active() => start(c, id, "restart", false, false).await,
+        AppState::Failed | AppState::Exited => start(c, id, "start", false, false).await,
         _ => {
             println!("{id} is stopped. Start it with: kr start {id}");
             Ok(())
@@ -2347,6 +2505,12 @@ fn now_secs() -> u64 {
 /// Lines for `keeprun ports`, one per listening process, then the held ports.
 fn ports_text(r: &PortsReport, only: Option<u16>, now: u64) -> Vec<String> {
     let mut out = vec![];
+    if let (Some((lo, hi)), Some(p)) = (r.reserved, only) {
+        out.push(format!(
+            "Windows reserves port {p} (range {lo} to {hi}, usually for Hyper-V or WSL): no program can use it."
+        ));
+        return out;
+    }
     if r.listening.is_empty() && r.held.is_empty() {
         out.push(match only {
             Some(p) => format!("Nothing listens on port {p}, and it is not held."),
@@ -2574,7 +2738,7 @@ async fn follow_update(
     }
 }
 
-async fn action(c: &Client, app: &str, verb: &str) -> Result<()> {
+async fn action(c: &Client, app: &str, verb: &str, json: bool) -> Result<()> {
     let v: AppView = c
         .call(
             Method::POST,
@@ -2583,6 +2747,9 @@ async fn action(c: &Client, app: &str, verb: &str) -> Result<()> {
         )
         .await?
         .context("Empty response")?;
+    if json {
+        return print_json(&masked(v));
+    }
     let pid = v.pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
     println!("{}: {}{}", v.spec.id, v.state, pid);
     Ok(())
@@ -2641,6 +2808,45 @@ mod tests {
         }
     }
 
+    fn view(id: &str, name: &str) -> super::AppView {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": name, "cwd": "C:\\x", "command": "x",
+            "env": { "API_KEY": "hidden", "PORT": "1" }, "secrets": ["API_KEY"],
+            "state": "running", "pid": 1, "exit_code": null, "started_at": null,
+            "next_restart_at": null, "stats": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_id_wins_over_a_name_and_a_shared_name_picks_nothing() {
+        use super::find;
+        // "web" was renamed, and another app took its old name.
+        let apps = [
+            view("old", "web"),
+            view("web", "Shop"),
+            view("a", "Same"),
+            view("b", "same"),
+        ];
+        assert_eq!(find(&apps, "WEB").unwrap().unwrap().spec.id, "web");
+        assert_eq!(find(&apps, "shop").unwrap().unwrap().spec.id, "web");
+        assert!(find(&apps, "same")
+            .unwrap_err()
+            .to_string()
+            .contains("a, b"));
+        assert!(find(&apps, "none").unwrap().is_none());
+    }
+
+    #[test]
+    fn json_output_masks_secrets() {
+        let text = serde_json::to_string(&super::masked(view("a", "a"))).unwrap();
+        assert!(
+            !text.contains("hidden") && text.contains("API_KEY"),
+            "{text}"
+        );
+        assert!(text.contains(r#""PORT":"1""#), "{text}");
+    }
+
     #[test]
     fn a_git_url_is_not_a_folder() {
         use super::looks_like_path;
@@ -2674,6 +2880,7 @@ mod tests {
                 held_until: 1_090,
                 label: Some(r"C:\src\api".into()),
             }],
+            reserved: None,
         };
         let lines = super::ports_text(&r, Some(3000), 1_000);
         assert_eq!(

@@ -1484,7 +1484,11 @@ impl Supervisor {
         listening.sort_by_key(|h| (h.port, h.pid));
         let mut held = self.holds.list();
         held.retain(|h| only.is_none_or(|p| p == h.port));
-        PortsReport { listening, held }
+        PortsReport {
+            listening,
+            held,
+            reserved: only.and_then(job::reserved_range),
+        }
     }
 
     fn auto_port_path(&self, id: &str) -> PathBuf {

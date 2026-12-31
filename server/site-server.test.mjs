@@ -229,3 +229,18 @@ test("search engines list pages only: Markdown copies name their page, data file
   }
   assert.match((await get("/.well-known/api-catalog")).headers.get("link"), /rel="api-catalog"/);
 });
+
+// fetch() cleans the path up first, so these go over a plain socket.
+test("odd request lines get an answer and leave the server running", async () => {
+  const { connect } = await import("node:net");
+  const raw = (line) =>
+    new Promise((done, fail) => {
+      const s = connect(Number(new URL(base).port), "127.0.0.1", () => s.write(`${line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+      let text = "";
+      s.on("data", (d) => (text += d)).on("end", () => done(text)).on("error", fail);
+    });
+  assert.match(await raw("GET //"), /^HTTP\/1.1 200/);
+  assert.match(await raw("GET http://["), /^HTTP\/1.1 400/);
+  assert.doesNotMatch(await raw("GET //docs"), /Location: \/\/docs/i);
+  assert.equal((await get("/")).status, 200);
+});

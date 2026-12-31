@@ -742,7 +742,23 @@ fn detect_node(dir: &Path) -> Detection {
     // npm runs lifecycle hooks (prestart, postbuild, prepare) by itself.
     let names: Vec<String> = scripts.iter().map(|(k, _)| k.clone()).collect();
     scripts.retain(|(k, _)| !is_lifecycle_hook(k, &names));
-    scripts.sort_by_key(|(k, _)| order.iter().position(|o| o == k).unwrap_or(order.len()));
+    // "start:prod" is a start script, and one for production. "start:dev" comes after every
+    // other script but "dev".
+    scripts.sort_by_key(|(k, _)| {
+        let words: Vec<String> = words(k);
+        let is = |w: &[&str]| words.iter().any(|x| w.contains(&x.as_str()));
+        let place = words
+            .iter()
+            .find_map(|w| order.iter().position(|o| o == w))
+            .unwrap_or(order.len());
+        let dev = is(&["dev", "development", "watch", "debug", "local"]);
+        (
+            dev,
+            place,
+            words.len() > 1 && !is(&["prod", "production"]),
+            words.len(),
+        )
+    });
 
     let script = |k: &str, body: &str| {
         let (label, command) = if pm == "npm" || pm == "bun" {
@@ -830,7 +846,26 @@ const TASK_WORDS: &[&str] = &[
     "compile",
     "bundle",
     "clean",
+    "cleanup",
     "install",
+    "uninstall",
+    "remove",
+    "teardown",
+    "stop",
+    "kill",
+    "down",
+    "backup",
+    "restore",
+    "import",
+    "export",
+    "sync",
+    "update",
+    "package",
+    "pack",
+    "docs",
+    "bench",
+    "benchmark",
+    "audit",
     "setup",
     "bootstrap",
     "generate",
@@ -838,6 +873,7 @@ const TASK_WORDS: &[&str] = &[
     "migrate",
     "migration",
     "migrations",
+    "upgrade",
     "seed",
     "db",
     "prisma",
@@ -847,11 +883,20 @@ const TASK_WORDS: &[&str] = &[
     "publish",
 ];
 
+/// The words of a script or file name: "db:migrate" is "db" and "migrate".
+fn words(name: &str) -> Vec<String> {
+    name.to_ascii_lowercase()
+        .split([':', '-', '_', '.', ' '])
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// "db:migrate", "build-prod", "test_unit" are tasks. "start", "start:prod", "dev" are not.
 fn is_task_script(name: &str) -> bool {
-    name.to_ascii_lowercase()
-        .split([':', '-', '_', '.'])
-        .any(|w| TASK_WORDS.contains(&w) || w.starts_with("migrat"))
+    words(name)
+        .iter()
+        .any(|w| TASK_WORDS.contains(&w.as_str()) || w.starts_with("migrat"))
 }
 
 /// npm runs `preX` and `postX` around script X, and lifecycle scripts on install and publish.
@@ -907,6 +952,11 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         }
     }
     let file = proj.file_name().unwrap().to_string_lossy().to_string();
+    let file = if file.contains(' ') {
+        format!("\"{file}\"")
+    } else {
+        file
+    };
     suggestions.push(Suggestion {
         label: "dotnet run -c Release".into(),
         command: format!("{dotnet} run -c Release --no-launch-profile --project {file}"),
@@ -917,7 +967,7 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
         label: "dotnet publish -c Release -o publish".into(),
         command: format!("{dotnet} publish {file} -c Release -o publish"),
         detail: None,
-        name: "publish".into(),
+        name: "build".into(),
     }];
     let proj_text = read_text(proj).unwrap_or_default();
     if proj_text.contains("Microsoft.EntityFrameworkCore") {
@@ -925,7 +975,7 @@ fn detect_dotnet(dir: &Path, proj: &Path) -> Detection {
             label: "dotnet ef database update".into(),
             command: format!("{dotnet} ef database update --project {file}"),
             detail: Some("Needs the dotnet-ef tool".into()),
-            name: "ef-update".into(),
+            name: "migrate".into(),
         });
     }
 
@@ -1108,6 +1158,7 @@ fn detect_python(dir: &Path) -> Detection {
 
 fn detect_custom(dir: &Path) -> Detection {
     let mut suggestions = vec![];
+    let mut tasks = vec![];
     if let Ok(rd) = std::fs::read_dir(dir) {
         let mut files: Vec<PathBuf> = rd
             .flatten()
@@ -1120,9 +1171,25 @@ fn detect_custom(dir: &Path) -> Detection {
                 })
             })
             .collect();
-        files.sort();
+        let stem = |f: &Path| {
+            f.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        };
+        // A file named after starting something is the likely one: "start.cmd" before "app.exe".
+        files.sort_by_key(|f| {
+            let starts = words(&stem(f))
+                .iter()
+                .any(|w| ["start", "run", "serve", "server"].contains(&w.as_str()));
+            (!starts, f.clone())
+        });
         for f in files {
             let name = f.file_name().unwrap().to_string_lossy().to_string();
+            // Inno Setup's uninstaller, next to the program it removes.
+            if name.to_ascii_lowercase().starts_with("unins0") {
+                continue;
+            }
             let command = if name.to_ascii_lowercase().ends_with(".ps1") {
                 format!(
                     "powershell -NoProfile -ExecutionPolicy Bypass -File {}",
@@ -1131,19 +1198,25 @@ fn detect_custom(dir: &Path) -> Detection {
             } else {
                 quote(&f)
             };
-            suggestions.push(Suggestion {
+            let task = is_task_script(&stem(&f));
+            let s = Suggestion {
                 label: name,
                 command,
                 detail: None,
-                name: String::new(),
-            });
+                name: if task { stem(&f) } else { String::new() },
+            };
+            if task {
+                tasks.push(s);
+            } else {
+                suggestions.push(s);
+            }
         }
     }
     Detection {
         kind: Kind::Custom,
         name: folder_name(dir),
         suggestions,
-        tasks: vec![],
+        tasks,
         port: None,
         env_files: vec![],
         warnings: vec![],
@@ -1250,6 +1323,46 @@ mod tests {
     }
 
     #[test]
+    fn production_scripts_come_before_development_ones() {
+        let d = tmp("node-order");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"cleanup":"node c.js","dev":"vite","start:dev":"nodemon s.js","start:prod":"node s.js","worker":"node w.js"}}"#,
+        )
+        .unwrap();
+        let r = detect(&d).unwrap();
+        let run: Vec<&str> = r.suggestions.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            run,
+            [
+                "npm run start:prod",
+                "npm run worker",
+                "npm run start:dev",
+                "npm run dev"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_of_scripts_starts_with_the_start_script() {
+        let d = tmp("custom-order");
+        for f in [
+            "build.cmd",
+            "app.exe",
+            "start.cmd",
+            "unins000.exe",
+            "uninstall.cmd",
+        ] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let r = detect(&d).unwrap();
+        let run: Vec<&str> = r.suggestions.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(run, ["start.cmd", "app.exe"]);
+        let tasks: Vec<&str> = r.tasks.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(tasks, ["build", "uninstall"]);
+    }
+
+    #[test]
     fn package_json_with_bom() {
         let d = tmp("node-bom");
         std::fs::write(
@@ -1284,6 +1397,15 @@ mod tests {
             .unwrap()
             .command
             .contains("run -c Release --no-launch-profile --project Api.csproj"));
+        // An update builds it, whatever words its name has.
+        std::fs::rename(d.join("Api.csproj"), d.join("My Docs.csproj")).unwrap();
+        let r = detect(&d).unwrap();
+        assert!(r.tasks[0].command.contains("publish \"My Docs.csproj\" -c"));
+        let tasks = [crate::model::TaskSpec {
+            name: r.tasks[0].name.clone(),
+            command: r.tasks[0].command.clone(),
+        }];
+        assert_eq!(crate::build::task(&tasks).unwrap().name, "build");
     }
 
     #[test]

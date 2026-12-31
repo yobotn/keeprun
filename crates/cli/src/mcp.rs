@@ -320,10 +320,11 @@ impl Server {
                 };
                 let r: PortsReport = self.client.get(&path).await?;
                 if r.listening.is_empty() && r.held.is_empty() {
-                    return Ok(
-                        "Nothing listens on that port, and it is not held. It is free to use."
-                            .into(),
-                    );
+                    return Ok(match r.reserved {
+                        Some((lo, hi)) => format!("Nothing listens on that port, and nothing can: Windows reserves ports {lo} to {hi}. Call free_port for one to use."),
+                        None if path == "/ports" => "Nothing listens on a TCP port.".into(),
+                        None => "Nothing listens on that port, and it is not held. It is free to use.".into(),
+                    });
                 }
                 Ok(to_text(&json!(r)))
             }
@@ -332,12 +333,12 @@ impl Server {
                 if apps.is_empty() {
                     return Ok("No apps yet. Add one in the Keeprun app or with `keeprun add --cwd <folder>`.".into());
                 }
-                let here = owner(&apps, &self.cwd).map(|a| a.spec.id.clone());
+                let here = crate::owners(&apps, &self.cwd);
                 Ok(to_text(&json!(apps
                     .iter()
                     .map(|a| {
                         let mut v = summary(a);
-                        if Some(&a.spec.id) == here.as_ref() {
+                        if here.iter().any(|h| h.spec.id == a.spec.id) {
                             v["current_folder"] = json!(true);
                         }
                         v
@@ -346,7 +347,7 @@ impl Server {
             }
             "app_status" => {
                 let a = self.app(args).await?;
-                Ok(to_text(&detail(&a)))
+                Ok(to_text(&self.detail(&a)))
             }
             "read_logs" => {
                 let a = self.app(args).await?;
@@ -411,9 +412,15 @@ impl Server {
                 let prompts: Vec<String> = r.prompt.into_iter().chain(r.port_prompt).collect();
                 if prompts.is_empty() {
                     return Ok(format!(
-                        "{} is {} and printed no errors in this run.",
+                        "{} is {} and printed no errors that Keeprun knows in {}. read_logs has the whole output{}.",
                         a.spec.id,
-                        state(&a)
+                        state(&a),
+                        if a.state.is_active() { "this run" } else { "its last run" },
+                        if a.restarts > 0 {
+                            ", and the output before the last restart with run set to previous"
+                        } else {
+                            ""
+                        }
                     ));
                 }
                 Ok(prompts.join(
@@ -542,7 +549,10 @@ impl Server {
                     None => self.cwd.clone(),
                 };
                 let added = match crate::detected_app(&cwd, text("name"), text("mode")) {
-                    Ok(body) => self.client.send(Method::POST, "/apps", &body).await,
+                    Ok((body, warnings)) => {
+                        notes.extend(warnings.iter().map(|w| format!("Warning: {w}")));
+                        self.client.send(Method::POST, "/apps", &body).await
+                    }
                     Err(e) => Err(e),
                 };
                 let a: AppView = added.map_err(|e| {
@@ -573,7 +583,7 @@ impl Server {
                 } else if start {
                     notes.push(self.start(&a.spec.id, "start").await?);
                 } else {
-                    notes.push(to_text(&detail(&a)));
+                    notes.push(to_text(&self.detail(&a)));
                 }
                 Ok(notes.join("\n\n"))
             }
@@ -619,6 +629,24 @@ impl Server {
         }
     }
 
+    /// What `detail` says, with no advice to call a tool that is off.
+    fn detail(&self, a: &AppView) -> Value {
+        let mut v = detail(a);
+        if !self.access.tasks && v["build_needed"].is_object() {
+            v["build_needed"]["fix"] = json!(format!(
+                "Ask the user to run `keeprun update {}`, which pulls, installs, builds and restarts.",
+                a.spec.id
+            ));
+        }
+        if !self.access.control && v["migration_needed"].is_object() {
+            v["migration_needed"]["fix"] = json!(format!(
+                "Ask the user to run `keeprun migrate {}`.",
+                a.spec.id
+            ));
+        }
+        v
+    }
+
     /// The app named in `args`, or the one whose folder holds the current folder.
     async fn app(&self, args: &Value) -> Result<AppView> {
         if let Some(id) = args
@@ -629,7 +657,7 @@ impl Server {
             return self.client.get(&format!("/apps/{}", enc(id))).await;
         }
         let apps: Vec<AppView> = self.client.get("/apps").await?;
-        owner(&apps, &self.cwd).cloned().ok_or_else(|| {
+        owner(&apps, &self.cwd)?.cloned().ok_or_else(|| {
             let ids: Vec<&str> = apps.iter().map(|a| a.spec.id.as_str()).collect();
             anyhow!(
                 "No app runs from {}. Name one with \"app\": {}.",
@@ -666,7 +694,7 @@ impl Server {
             .rposition(|l| l.stream == Stream::System && l.text.starts_with("Started:"))
             .unwrap_or(0);
         let new: Vec<String> = recent[from..].iter().map(|l| log_line(l)).collect();
-        let mut text = to_text(&detail(&a));
+        let mut text = to_text(&self.detail(&a));
         if !new.is_empty() {
             text.push_str("\n\nOutput of the new run:\n");
             text.push_str(&new.join("\n"));
@@ -901,10 +929,18 @@ mod tests {
             app("repo", r"C:\Code\Repo"),
             app("web", r"C:\code\repo\apps\web"),
         ];
-        let id = |p: &str| owner(&apps, Path::new(p)).map(|a| a.spec.id.as_str());
+        let id = |p: &str| {
+            owner(&apps, Path::new(p))
+                .unwrap()
+                .map(|a| a.spec.id.as_str())
+        };
         assert_eq!(id(r"C:\code\repo\apps\web\src"), Some("web"));
         assert_eq!(id(r"c:\CODE\repo"), Some("repo"));
         assert_eq!(id(r"C:\code\repository"), None);
+        // Two apps in one folder: none is picked for the user.
+        let two = [app("web", r"C:\code"), app("worker", r"C:\code\")];
+        let e = owner(&two, Path::new(r"C:\code")).unwrap_err().to_string();
+        assert!(e.contains("web, worker"), "{e}");
     }
 
     #[test]

@@ -112,12 +112,16 @@ pub fn dev_server(cwd: &Path, command: &str) -> bool {
     is_dev(command) || npm_script(cwd, command).is_some_and(|s| is_dev(&s))
 }
 
-/// The saved task that builds the app: one named "build" first, then the first task whose
-/// name or command says it builds. Watchers, dev servers and checks are never picked.
+/// The saved task that builds the app: one named "build" first, whatever else its command
+/// mentions, then the first task whose name or command says it builds. Watchers never end, so
+/// they are never picked.
 pub fn task(tasks: &[TaskSpec]) -> Option<&TaskSpec> {
     tasks
         .iter()
-        .find(|t| t.name.eq_ignore_ascii_case("build") && builds(t))
+        .find(|t| {
+            t.name.eq_ignore_ascii_case("build")
+                && !words(&arguments(&t.command)).any(|w| w == "watch")
+        })
         .or_else(|| tasks.iter().find(|t| builds(t)))
 }
 
@@ -325,6 +329,10 @@ mod tests {
         assert!(task(&tasks).is_none());
         let tasks = [t("publish", "dotnet build -c Release")];
         assert_eq!(task(&tasks).unwrap().name, "publish");
+        // Named "build", it is the build, also when the command mentions a check.
+        let tasks = [t("build", "docker build . && npm test")];
+        assert_eq!(task(&tasks).unwrap().name, "build");
+        assert!(task(&[t("build", "tsc --watch")]).is_none());
         // A folder named dev or docs in a tool path does not count.
         let tasks = [t(
             "build",

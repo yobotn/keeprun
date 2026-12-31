@@ -167,7 +167,21 @@ function sendFile(req, res, file, status, extra = {}, type) {
   headers["Content-Length"] = st.size;
   res.writeHead(status, headers);
   if (req.method === "HEAD") return res.end();
-  createReadStream(file).pipe(res);
+  // The site is replaced on a deploy: a file that is gone now must not end the server.
+  createReadStream(file)
+    .on("error", () => res.destroy())
+    .pipe(res);
+}
+
+/** The URL of a request, or null for one that is not a URL, such as `GET http://[`. Slashes in
+ * front are one: `//host` in a redirect would name another site. */
+function parseUrl(req) {
+  try {
+    const raw = req.url || "/";
+    return new URL(raw.startsWith("/") ? `http://x${raw.replace(/^[/\\]+/, "/")}` : raw, "http://x");
+  } catch {
+    return null;
+  }
 }
 
 const STATUS = { 404: "Not Found", 405: "Method Not Allowed", 429: "Too Many Requests" };
@@ -179,7 +193,7 @@ function problem(req, res, status, code, detail, resolution, site, extra = {}) {
     title: STATUS[status],
     status,
     detail,
-    instance: new URL(req.url || "/", "http://x").pathname,
+    instance: parseUrl(req)?.pathname ?? "/",
     code,
     resolution,
     docs: `${site}/developers`,
@@ -242,7 +256,11 @@ export function handler(root, site = "https://keeprun.app", { deprecations = {},
   const limiter = rateLimiter(rate, now);
   return (req, res) => {
     const host = (req.headers.host || "").toLowerCase();
-    const url = new URL(req.url || "/", "http://x");
+    const url = parseUrl(req);
+    if (!url) {
+      res.writeHead(400, { "Content-Type": "text/plain" });
+      return res.end("Bad request");
+    }
     if (host.startsWith("www.")) {
       res.writeHead(301, { Location: `${site}${url.pathname}${url.search}` });
       return res.end();

@@ -760,6 +760,10 @@ pub struct HeldPort {
 pub struct PortsReport {
     pub listening: Vec<PortHolder>,
     pub held: Vec<HeldPort>,
+    /// The range Windows keeps for itself that holds the port asked about, usually for Hyper-V
+    /// or WSL. Nothing listens on it, and no program can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved: Option<(u16, u16)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

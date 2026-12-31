@@ -89,6 +89,9 @@ fn spawn(
     }
     #[cfg(not(windows))]
     cmd.args(["/C", command]);
+    // Set in some terminals, it stops cmd.exe from finding `start.cmd` in the app folder. The
+    // agent has no such variable.
+    cmd.env_remove("NoDefaultCurrentDirectoryInExePath");
     cmd.current_dir(cwd)
         .envs(env)
         .stdin(Stdio::null())
