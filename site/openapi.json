@@ -385,6 +385,7 @@
           "stop_to_build": { "type": "boolean", "description": "Stop the app while an update builds it, and start it again afterwards. For apps whose build writes over the files they serve, such as Next.js." },
           "update_task": { "type": "string", "description": "Saved task that is the project's own update command. An update pulls, then runs it in place of the install, build and migrate tasks. An empty string turns it off.", "examples": ["update"] },
           "update_self_restart": { "type": "boolean", "description": "The update command puts the new code live itself, so Keeprun does not restart the app after it." },
+          "run_as": { "type": "string", "description": "Account the app and its tasks run as, such as NT AUTHORITY\\NetworkService. An empty string goes back to LocalSystem." },
           "project": { "$ref": "#/components/schemas/Applied", "description": "What the app took from its keeprun.json. Send it with no commands to stop following the file." }
         }
       },
@@ -422,7 +423,10 @@
           "commits": { "type": "integer" },
           "failed": { "type": ["string", "null"], "description": "The step that failed." },
           "error": { "type": ["string", "null"], "description": "Why the update stopped. Null when it worked." },
-          "tries": { "type": "integer", "description": "Failed updates to this commit in a row, this one included." }
+          "tries": { "type": "integer", "description": "Failed updates to this commit in a row, this one included." },
+          "done": { "type": "array", "items": { "type": ["string", "object"] }, "description": "Steps that finished: a name, or the step with the task it ran.", "examples": [[{ "build": "build" }, "restart"]] },
+          "notes": { "type": "array", "items": { "type": "string", "enum": ["no_install_task", "no_migrate_task"] }, "description": "Changes no task of the app takes care of." },
+          "automatic": { "type": "boolean", "description": "Started by the agent's own schedule." }
         }
       },
       "RunTask": {
@@ -431,7 +435,8 @@
         "properties": {
           "name": { "type": "string" },
           "command": { "type": "string" },
-          "restart": { "type": "boolean", "default": false, "description": "When the task succeeds, restart the app, or start it if it ended or failed." }
+          "restart": { "type": "boolean", "default": false, "description": "When the task succeeds, restart the app, or start it if it ended or failed." },
+          "start": { "type": "boolean", "default": false, "description": "When the task succeeds, start the app if it is not running." }
         }
       },
       "MigrationStatus": {
@@ -464,7 +469,53 @@
           "cpu_percent": { "type": "number" },
           "memory_bytes": { "type": "integer" },
           "processes": { "type": "integer" },
-          "ports": { "type": "array", "items": { "type": "integer" }, "description": "TCP ports the tree listens on." }
+          "ports": { "type": "array", "items": { "type": "integer" }, "description": "TCP ports the tree listens on." },
+          "local_only": { "type": "array", "items": { "type": "integer" }, "description": "Of those, the ports only this computer can open." },
+          "lan_ip": { "type": "string", "description": "The address other computers reach the app at, for the other ports." },
+          "main_port": { "type": "integer", "description": "The app's own port, the one to open." },
+          "uses": { "type": "array", "items": { "$ref": "#/components/schemas/PortUse" }, "description": "Every port, with the process that holds it." },
+          "tree": { "type": "array", "items": { "$ref": "#/components/schemas/ProcUse" }, "description": "Every process with its own share, the largest memory first." }
+        }
+      },
+      "PortUse": {
+        "type": "object",
+        "required": ["port", "pid", "process", "kind", "local_only"],
+        "properties": {
+          "port": { "type": "integer" },
+          "pid": { "type": "integer" },
+          "process": { "type": "string", "description": "Executable file name." },
+          "kind": { "type": "string", "enum": ["app", "database", "internal", "other"] },
+          "local_only": { "type": "boolean" }
+        }
+      },
+      "ProcUse": {
+        "type": "object",
+        "required": ["pid", "name", "cpu_percent", "memory_bytes"],
+        "properties": {
+          "pid": { "type": "integer" },
+          "name": { "type": "string", "description": "Executable file name." },
+          "cpu_percent": { "type": "number" },
+          "memory_bytes": { "type": "integer" }
+        }
+      },
+      "PortMismatch": {
+        "type": "object",
+        "required": ["wanted", "listening"],
+        "description": "The app runs, but not on the port it is set to.",
+        "properties": {
+          "wanted": { "type": "integer" },
+          "listening": { "type": "array", "items": { "type": "integer" } },
+          "pinned_by": { "type": ["object", "null"], "description": "The command or npm script that sets the other port, when Keeprun can tell." }
+        }
+      },
+      "Notice": {
+        "type": "object",
+        "required": ["kind", "text"],
+        "description": "Something that will make a start, a task or an update fail.",
+        "properties": {
+          "kind": { "type": "string", "enum": ["folder_missing", "folder_open", "folder_access", "git_owner", "program_missing", "port_in_use", "project_file", "auto_update", "secret_unreadable"] },
+          "text": { "type": "string", "description": "What is wrong and what to do." },
+          "fix": { "type": "string", "description": "A command for a terminal, when one fixes it." }
         }
       },
       "TaskRun": {
@@ -502,10 +553,13 @@
           "stop_to_build": { "type": "boolean" },
           "update_task": { "type": "string", "description": "Saved task an update runs in place of install, build and migrate. Absent when there is none." },
           "update_self_restart": { "type": "boolean" },
+          "run_as": { "type": "string", "description": "Account the app and its tasks run as, such as NT AUTHORITY\\NetworkService. Absent for LocalSystem." },
           "project": { "$ref": "#/components/schemas/Applied", "description": "What the app took from its keeprun.json. Absent when it does not follow one." },
           "deployed": { "type": ["string", "null"], "description": "Commit of the last update that finished." },
           "update_owed": { "type": "boolean", "description": "The app has not been updated to the checked-out commit: deployApp runs the steps." },
           "update": { "oneOf": [{ "$ref": "#/components/schemas/UpdateRun" }, { "type": "null" }], "description": "The running or last update." },
+          "service_updates": { "type": "boolean", "description": "With automatic updates: whether the agent does them. False: its Git cannot read the remote, so the desktop app does them while it runs. Absent before the first check." },
+          "pulling": { "type": "boolean", "description": "The agent pulls the app's repository now." },
           "restart": { "$ref": "#/components/schemas/RestartPolicy" },
           "max_restarts": { "type": "integer" },
           "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
@@ -523,7 +577,13 @@
           "outside": { "type": "array", "items": { "$ref": "#/components/schemas/OutsideCopy" }, "description": "Copies of the app running outside Keeprun, e.g. npm run dev started by a coding agent. Checked every 10 seconds." },
           "migration": { "oneOf": [{ "$ref": "#/components/schemas/MigrationStatus" }, { "type": "null" }], "description": "The database seems to need migrating. Null when nothing says so." },
           "build": { "oneOf": [{ "$ref": "#/components/schemas/BuildStatus" }, { "type": "null" }], "description": "The build against the checked-out commit. Null without a build task, outside a Git repository, or for a development server." },
-          "steps": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The saved tasks an update runs, by step: install, build, migrate and update. With update, that one runs in place of the others.", "examples": [{ "install": "install", "build": "build" }] }
+          "steps": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The saved tasks an update runs, by step: install, build, migrate and update. With update, that one runs in place of the others.", "examples": [{ "install": "install", "build": "build" }] },
+          "auto_port": { "type": "integer", "description": "The port picked for PORT=auto." },
+          "port_mismatch": { "$ref": "#/components/schemas/PortMismatch" },
+          "phase": { "type": "string", "enum": ["starting", "building", "compiling", "ready"], "description": "Where a running app is in starting up." },
+          "notices": { "type": "array", "items": { "$ref": "#/components/schemas/Notice" }, "description": "What will make a start, a task or an update fail. Checked every 10 seconds." },
+          "failure": { "type": "string", "description": "Why the app is failed when its start or before-start task failed. Absent after crashes in a row." },
+          "restart_needed": { "type": "boolean", "description": "The folder, command or environment changed since this run started." }
         }
       },
       "HealthStatus": {
@@ -567,7 +627,8 @@
           "last_at": { "type": "integer", "description": "Unix time in milliseconds of the latest error line." },
           "count": { "type": "integer", "description": "Times the first error was printed." },
           "summary": { "type": "string", "description": "The first error line." },
-          "excerpt": { "type": "array", "items": { "type": "string" }, "description": "Output around the first occurrence, with repeats removed." }
+          "excerpt": { "type": "array", "items": { "type": "string" }, "description": "Output around the first occurrence, with repeats removed." },
+          "hint": { "type": "string", "enum": ["reserved-port"], "description": "A cause Keeprun recognises." }
         }
       },
       "IssueReport": {
@@ -575,7 +636,8 @@
         "required": ["issue", "prompt"],
         "properties": {
           "issue": { "oneOf": [{ "$ref": "#/components/schemas/AppIssue" }, { "type": "null" }] },
-          "prompt": { "type": ["string", "null"], "description": "Text for a coding agent: the error, the app folder and command, recent events, and the keeprun commands to check a fix." }
+          "prompt": { "type": ["string", "null"], "description": "Text for a coding agent: the error, the app folder and command, recent events, and the keeprun commands to check a fix." },
+          "port_prompt": { "type": "string", "description": "Text for a coding agent, when the app ignores its port or listens only on this computer." }
         }
       },
       "LogLine": {
@@ -585,6 +647,7 @@
           "ts": { "type": "integer", "description": "Unix time in milliseconds." },
           "stream": { "type": "string", "enum": ["stdout", "stderr", "system"] },
           "text": { "type": "string" },
+          "new_run": { "type": "boolean", "description": "Present and true for the first line of a run, or of a task: a log view drops what it showed before." },
           "task": { "type": "boolean", "description": "Present and true for task output." },
           "level": { "type": ["string", "null"], "enum": ["error", "warn", null], "description": "Judged by the text, not the stream: an error line or a line of the stack trace or code frame under one, a warning, or null. Tools also print notices and progress to stderr." }
         }
@@ -596,7 +659,7 @@
           "id": { "type": "integer" },
           "app_id": { "type": "string" },
           "ts": { "type": "integer", "description": "Unix time in milliseconds." },
-          "kind": { "type": "string", "enum": ["added", "config-changed", "started", "start-failed", "stopped", "exited", "crashed", "restarted", "failed", "task-started", "task-finished", "task-failed"] },
+          "kind": { "type": "string", "enum": ["added", "config-changed", "started", "start-failed", "stopped", "exited", "crashed", "restarted", "failed", "task-started", "task-finished", "task-failed", "updated", "update-failed"] },
           "message": { "type": "string" },
           "user": { "type": "string", "description": "The Windows account (DOMAIN\\name) whose request over the agent's named pipe caused the event. Absent for what the agent did on its own and for requests made with the token." }
         }
