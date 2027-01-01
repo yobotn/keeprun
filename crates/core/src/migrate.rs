@@ -256,6 +256,7 @@ mod tests {
         TaskSpec {
             name: name.into(),
             command: command.into(),
+            about: None,
         }
     }
 

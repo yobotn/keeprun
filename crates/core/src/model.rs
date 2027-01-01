@@ -138,6 +138,9 @@ pub struct Applied {
     /// The update command restarts the app itself.
     #[serde(default)]
     pub update_restarts: bool,
+    /// What the tasks are for, by name, for those that say it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub about: BTreeMap<String, String>,
 }
 
 /// The variable of an app that holds a read-only access token for its Git repository, with which
@@ -162,6 +165,9 @@ pub fn time_of_day(v: &str) -> Option<(u8, u8)> {
 pub struct TaskSpec {
     pub name: String,
     pub command: String,
+    /// What it is for, in the project's words. Shown next to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// Body of `POST /apps/{id}/tasks/run`: a saved task name or a command line.

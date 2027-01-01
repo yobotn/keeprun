@@ -240,7 +240,7 @@
 {#snippet what(name: string, note: string, command: string)}
   <span class="w-32 shrink-0 truncate font-mono text-[13px]" dir="ltr" title={name}>{name}</span>
   <span class="min-w-0 flex-1">
-    {#if note}<span class="block truncate text-xs">{note}</span>{/if}
+    {#if note}<span class="block truncate text-xs" title={note} dir="auto">{note}</span>{/if}
     <span class="selectable block truncate font-mono text-xs text-fg-muted" title={command}>{command}</span>
   </span>
 {/snippet}
@@ -251,7 +251,7 @@
     {@render editor()}
   {:else}
     <li class="flex items-center gap-3 border-b border-border px-3 py-1.5 last:border-0 hover:bg-bg-hover">
-      {@render what(taskCommand(task.name), when(task.name), task.command)}
+      {@render what(taskCommand(task.name), when(task.name) || (task.about ?? ""), task.command)}
       <button class="btn-icon" onclick={() => edit(i)} title={t("tasks.edit", { name: task.name })} disabled={busy}><Pencil size={14} /></button>
       {#if removing === i}
         <!-- A saved task cannot be brought back: one more click, and a way out. -->

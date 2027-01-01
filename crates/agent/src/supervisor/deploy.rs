@@ -426,6 +426,7 @@ mod tests {
                         .map(|(n, c)| TaskSpec {
                             name: n.to_string(),
                             command: c.to_string(),
+                            about: None,
                         })
                         .collect(),
                 ),
@@ -507,6 +508,7 @@ mod tests {
         let task = |n: &str, c: &str| TaskSpec {
             name: n.into(),
             command: c.into(),
+            about: None,
         };
         let took = keeprun_core::model::Applied {
             commands: [("install".to_string(), "x".to_string())].into(),

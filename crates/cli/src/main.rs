@@ -1167,8 +1167,11 @@ async fn run() -> Result<()> {
             }
             if !d.tasks.is_empty() {
                 println!("Tasks (saved with the app, run on demand)");
-                for t in &d.tasks {
+                for t in &d.task_specs() {
                     println!("    {:<16}  {}", t.name, t.command);
+                    if let Some(about) = &t.about {
+                        println!("    {:<16}  {about}", "");
+                    }
                 }
             }
             if let Some(t) = &d.update_task {
@@ -1402,15 +1405,7 @@ async fn run() -> Result<()> {
                 .as_ref()
                 .map(|d| (d.update_task.clone(), d.update_self_restart))
                 .unwrap_or_default();
-            let tasks: Vec<TaskSpec> = detected
-                .map(|d| d.tasks)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|t| TaskSpec {
-                    name: if t.name.is_empty() { t.label } else { t.name },
-                    command: t.command,
-                })
-                .collect();
+            let tasks: Vec<TaskSpec> = detected.map(|d| d.task_specs()).unwrap_or_default();
             let (name, command) = match (name, command.is_empty()) {
                 (Some(name), false) => (name, join_command(&command)),
                 (name, _) => {
@@ -1862,7 +1857,11 @@ async fn run() -> Result<()> {
                 let command = join_command(&command);
                 match tasks.iter_mut().find(|t| t.name == name) {
                     Some(t) => t.command = command,
-                    None => tasks.push(TaskSpec { name, command }),
+                    None => tasks.push(TaskSpec {
+                        name,
+                        command,
+                        about: None,
+                    }),
                 }
                 true
             } else if let Some(name) = rm {
@@ -1890,18 +1889,22 @@ async fn run() -> Result<()> {
                 return Ok(());
             }
             // The start command first, then every task the way it is typed.
-            let rows: Vec<(String, &str)> =
-                std::iter::once(("kr start".to_string(), v.spec.command.as_str()))
-                    .chain(
-                        v.spec
-                            .tasks
-                            .iter()
-                            .map(|t| (task_command(&t.name), t.command.as_str())),
-                    )
+            let rows: Vec<(String, &str, Option<&str>)> =
+                std::iter::once(("kr start".to_string(), v.spec.command.as_str(), None))
+                    .chain(v.spec.tasks.iter().map(|t| {
+                        (
+                            task_command(&t.name),
+                            t.command.as_str(),
+                            t.about.as_deref(),
+                        )
+                    }))
                     .collect();
             let w = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
-            for (name, command) in &rows {
+            for (name, command, about) in &rows {
                 println!("{name:<w$}  {command}");
+                if let Some(about) = about {
+                    println!("{:<w$}  {about}", "");
+                }
             }
             if v.spec.tasks.is_empty() {
                 println!(
@@ -2272,14 +2275,7 @@ pub(crate) fn detected_app(
         autostart: true,
         restart: RestartPolicy::OnFailure,
         max_restarts: 5,
-        tasks: d
-            .tasks
-            .into_iter()
-            .map(|t| TaskSpec {
-                name: if t.name.is_empty() { t.label } else { t.name },
-                command: t.command,
-            })
-            .collect(),
+        tasks: d.task_specs(),
         watch_errors: true,
         env_file,
         update_task,

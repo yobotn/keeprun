@@ -338,7 +338,7 @@
       "Task": {
         "type": "object",
         "required": ["name", "command"],
-        "properties": { "name": { "type": "string", "examples": ["db:migrate"] }, "command": { "type": "string", "examples": ["npm run db:migrate"] } }
+        "properties": { "name": { "type": "string", "examples": ["db:migrate"] }, "command": { "type": "string", "examples": ["npm run db:migrate"] }, "about": { "type": "string", "description": "What it is for, in the project's words. Absent when the project does not say." } }
       },
       "NewApp": {
         "type": "object",
@@ -396,7 +396,8 @@
         "properties": {
           "mode": { "type": "string", "description": "The mode whose commands were taken, when the file names commands per mode." },
           "commands": { "type": "object", "additionalProperties": { "type": "string" }, "description": "run, install, build, migrate, update and the names of other tasks.", "examples": [{ "run": "npm run start", "install": "npm ci" }] },
-          "update_restarts": { "type": "boolean", "default": false, "description": "The update command restarts the app itself." }
+          "update_restarts": { "type": "boolean", "default": false, "description": "The update command restarts the app itself." },
+          "about": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What the tasks are for, by name, for those that say it." }
         }
       },
       "UpdateRequest": {

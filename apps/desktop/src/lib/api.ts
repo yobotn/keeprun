@@ -122,6 +122,8 @@ export interface Applied {
   mode?: string;
   commands: Record<string, string>;
   update_restarts: boolean;
+  /** What the tasks are for, by name. */
+  about?: Record<string, string>;
 }
 
 /** The build against the checked-out commit, for an app with a build task in a Git folder. */
@@ -241,6 +243,8 @@ export interface IssueReport {
 export interface TaskSpec {
   name: string;
   command: string;
+  /** What it is for, in the project's words. */
+  about?: string;
 }
 
 export interface TaskRun {

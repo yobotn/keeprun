@@ -62,12 +62,13 @@ NewApp = {
                                                      // build and migrate. PATCH "" turns it off.
   update_self_restart?: boolean;                     // that task restarts the app itself; default false
   project?: Applied | null;                          // what the app took from its keeprun.json
-  tasks?: { name: string; command: string }[];       // saved one-off commands
+  tasks?: { name: string; command: string; about?: string }[]; // saved one-off commands, and what each is for
 }
 // The commands as they stand in keeprun.json: "run", "install", "build", "migrate", "update" and
 // the tasks. An update compares the file with them. PATCH with no commands: the app no longer
 // follows the file.
-Applied = { mode?: string; commands: Record<string, string>; update_restarts?: boolean }
+Applied = { mode?: string; commands: Record<string, string>; update_restarts?: boolean;
+            about?: Record<string, string> }              // what the tasks are for, by name
 AppView = NewApp & {
   id: string;
   disabled: boolean;                                 // switched off: cannot start, never autostarts

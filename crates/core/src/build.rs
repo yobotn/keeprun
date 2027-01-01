@@ -186,6 +186,55 @@ pub fn output_missing(cwd: &Path, command: &str) -> bool {
         && !exists
 }
 
+/// The script in `dir` that `command` starts, itself or through an npm script, when it runs a
+/// build: `start.mjs` with `vite build` in it. A guess from its text, for advice only.
+pub fn script_that_builds(dir: &Path, command: &str) -> Option<String> {
+    const SCRIPTS: &[&str] = &["js", "mjs", "cjs", "ts", "mts", "cmd", "bat", "ps1", "py"];
+    const TOOLS: &[&str] = &[
+        "vite", "next", "nuxt", "astro", "run", "dotnet", "cargo", "go",
+    ];
+    let command = npm_script_named(dir, command).map_or(command.to_string(), |(_, body)| body);
+    let stem = |w: &str| {
+        let path = Path::new(w);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let named = ["js", "mjs", "cmd", "exe"].contains(&ext);
+        let name = if named {
+            path.file_stem()
+        } else {
+            path.file_name()
+        };
+        name.and_then(|n| n.to_str()).unwrap_or("").to_string()
+    };
+    command.split_whitespace().find_map(|w| {
+        let file = Path::new(w.trim_matches('"'));
+        let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+        if file.is_absolute() || !SCRIPTS.contains(&ext.as_str()) {
+            return None;
+        }
+        let text = std::fs::read_to_string(dir.join(file)).ok()?;
+        let builds = text
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| {
+                let l = l.to_ascii_lowercase();
+                !["//", "#", "rem ", "::", "*", "/*"]
+                    .iter()
+                    .any(|c| l.starts_with(c))
+            })
+            .any(|l| {
+                let words: Vec<&str> = l
+                    .split(|c: char| c.is_whitespace() || "'\"`,()[]".contains(c))
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                words.windows(2).any(|p| {
+                    (p[1] == "build" && TOOLS.contains(&stem(p[0]).as_str()))
+                        || (p[1] == "publish" && stem(p[0]) == "dotnet")
+                })
+            });
+        builds.then(|| file.display().to_string())
+    })
+}
+
 /// Whether the project builds a program Windows locks while it runs, so the app has to stop for
 /// its build: .NET, Rust and Go.
 pub fn locks_output(cwd: &Path) -> bool {
@@ -353,7 +402,38 @@ mod tests {
         TaskSpec {
             name: name.into(),
             command: command.into(),
+            about: None,
         }
+    }
+
+    #[test]
+    fn a_start_script_that_builds_is_found() {
+        let dir = std::env::temp_dir().join(format!("keeprun-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        file(
+            "package.json",
+            r#"{"scripts":{"start":"node --x start.mjs"}}"#,
+        );
+        file(
+            "start.mjs",
+            "// npm start\nspawn(node, ['node_modules/vite/bin/vite.js', 'build'], {});",
+        );
+        file(
+            "start.cmd",
+            "@echo off\r\ncall npm run build\r\nnode server.js",
+        );
+        file(
+            "server.js",
+            "// run `npm run build` first\nimport('./build/handler.js'); serve('build');",
+        );
+        let found = |c: &str| script_that_builds(&dir, c);
+        assert_eq!(found("npm run start").as_deref(), Some("start.mjs"));
+        assert_eq!(found("start.cmd").as_deref(), Some("start.cmd"));
+        assert_eq!(found("node server.js"), None);
+        assert_eq!(found("node gone.js"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

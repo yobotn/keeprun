@@ -288,6 +288,7 @@ mod tests {
                 tasks: Some(vec![TaskSpec {
                     name: "build".into(),
                     command: "echo built-it".into(),
+                    about: None,
                 }]),
                 ..Default::default()
             },
@@ -454,6 +455,7 @@ mod tests {
             let tasks = vec![TaskSpec {
                 name: "build".into(),
                 command: "ping -n 2 127.0.0.1 >nul".into(),
+                about: None,
             }];
             s.update(
                 &id,

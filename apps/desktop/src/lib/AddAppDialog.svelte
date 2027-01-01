@@ -155,7 +155,7 @@
         restart: "on-failure",
         max_restarts: 5,
         // One-off commands (install, migrate, build) are saved, never run on start.
-        tasks: (d?.tasks ?? []).map((t) => ({ name: t.name || t.label, command: t.command })),
+        tasks: (d?.tasks ?? []).map((t) => ({ name: t.name || t.label, command: t.command, about: d?.project?.about?.[t.name] })),
         update_task: d?.update_task ?? null,
         update_self_restart: d?.update_self_restart ?? false,
         project: d?.project ?? null,

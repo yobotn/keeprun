@@ -5,7 +5,6 @@
 //!
 //! It runs without the agent, as the user who runs the check.
 
-use keeprun_core::model::TaskSpec;
 use keeprun_core::{build, detect, git, update};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -244,14 +243,7 @@ pub fn run(dir: &Path, o: &Options, mut report: impl FnMut(&Step)) -> Result<Vec
 
     let cwd = clone.join(inside);
     let d = detect::detect_in_mode(&cwd, o.mode.as_deref())?;
-    let tasks: Vec<TaskSpec> = d
-        .tasks
-        .iter()
-        .map(|t| TaskSpec {
-            name: t.name.clone(),
-            command: t.command.clone(),
-        })
-        .collect();
+    let tasks = d.task_specs();
     let mut env = o.env.clone();
     // With a keeprun.json, its steps by name. Without, what an update would pick.
     let named = |step: &str| tasks.iter().find(|t| t.name == step);

@@ -543,6 +543,7 @@ mod tests {
         let t = |n: &str, c: &str| TaskSpec {
             name: n.into(),
             command: c.into(),
+            about: None,
         };
         let tasks = [
             t("deps", "pnpm install --frozen-lockfile"),

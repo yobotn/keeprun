@@ -180,6 +180,23 @@ deleted, the app keeps its settings.
 `keeprun check` finds mistakes in the file before it ships. The [playbook](playbook.md) has the
 rules.
 
+### What a task is for
+
+`run`, `install`, `build` and `migrate` mean the same in every project. A task can say what it does:
+
+```json
+{
+  "run": "node server.js",
+  "tasks": {
+    "import": { "command": "npm run import", "about": "Rebuilds the database from output/raw" },
+    "seed": "node seed.js"
+  }
+}
+```
+
+The desktop app, `keeprun tasks <app>` and the MCP server show the text next to the task. An update
+takes over a changed text like a changed command.
+
 ### Commands per mode
 
 The same project often runs one way on a developer's machine and another on a server. Every

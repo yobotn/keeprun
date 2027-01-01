@@ -96,11 +96,11 @@ Commit the lock file, and name an `install` command that installs exactly what i
 
 ### build
 
-When the app runs from a build, name a `build` command, and let `run` only start the app. A fresh clone has no build, so the first start fails. Without the command, an update restarts the app on the old build. An app that builds in `run` builds again after every crash and reboot, and is down for as long.
+When the app runs from a build, name a `build` command, and let `run` only start the app. A fresh clone has no build, so the first start fails. Without the command, an update restarts the app on the old build. An app that builds in `run` builds again after every crash and reboot, and is down for as long. It also hides a failed build: Keeprun then reports the update as done. An app that watches for new commits and rebuilds itself does the work of an update twice: leave that out under Keeprun.
 
 ### steps
 
-Name the steps next to `run`: `install`, `build` and `migrate`, or one `update` command that does all of them. `tasks` is for every other command. An update runs the steps by their names. It never runs anything under `tasks`.
+Name the steps next to `run`: `install`, `build` and `migrate`, or one `update` command that does all of them. `tasks` is for every other command, with an `about` text when its name does not say what it does. An update runs the steps by their names. It never runs anything under `tasks`. People and coding agents see the text next to the task before they run it.
 
 ### port
 

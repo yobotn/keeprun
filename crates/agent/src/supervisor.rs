@@ -3018,7 +3018,12 @@ fn clean_tasks(tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, SupError> {
                 "Two tasks are named \"{name}\". Give each task its own name."
             )));
         }
-        out.push(TaskSpec { name, command });
+        let about = t.about.as_deref().and_then(keeprun_core::detect::one_line);
+        out.push(TaskSpec {
+            name,
+            command,
+            about,
+        });
     }
     Ok(out)
 }
@@ -3251,6 +3256,7 @@ mod tests {
             tasks: vec![TaskSpec {
                 name: "hello".into(),
                 command: "echo task-output".into(),
+                about: None,
             }],
             watch_errors: true,
             env_file: None,
@@ -3506,6 +3512,7 @@ mod tests {
         let t = |n: &str, c: &str| TaskSpec {
             name: n.into(),
             command: c.into(),
+            about: None,
         };
         assert_eq!(
             clean_tasks(vec![t(" a ", " x "), t("", "")]).unwrap(),
@@ -3760,6 +3767,7 @@ mod tests {
                 tasks: Some(vec![TaskSpec {
                     name: "migrate".into(),
                     command: "if not exist database-is-up exit 1".into(),
+                    about: None,
                 }]),
                 before_start: Some("migrate".into()),
                 ..Default::default()
@@ -3957,6 +3965,7 @@ mod tests {
                     .map(|(n, c)| TaskSpec {
                         name: n.to_string(),
                         command: c.to_string(),
+                        about: None,
                     })
                     .collect(),
             ),

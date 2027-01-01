@@ -983,7 +983,13 @@ fn detail(a: &AppView) -> Value {
             .spec
             .tasks
             .iter()
-            .map(|t| json!({ "name": t.name, "command": t.command }))
+            .map(|t| {
+                let mut v = json!({ "name": t.name, "command": t.command });
+                if let Some(about) = &t.about {
+                    v["about"] = json!(about);
+                }
+                v
+            })
             .collect::<Vec<_>>());
     }
     v

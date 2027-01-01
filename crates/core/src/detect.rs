@@ -4,7 +4,7 @@
 //! LocalSystem and cannot see per-user tool installs on its PATH. Commands use absolute
 //! executable paths so they work under any account.
 
-use crate::model::Applied;
+use crate::model::{Applied, TaskSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,19 @@ pub struct Detection {
 }
 
 impl Detection {
+    /// The found tasks as an app saves them, with what the project file says they are for.
+    pub fn task_specs(&self) -> Vec<TaskSpec> {
+        let about = self.project.as_ref().map(|p| &p.about);
+        self.tasks
+            .iter()
+            .map(|t| TaskSpec {
+                name: if t.name.is_empty() { &t.label } else { &t.name }.clone(),
+                command: t.command.clone(),
+                about: about.and_then(|a| a.get(&t.name)).cloned(),
+            })
+            .collect()
+    }
+
     /// What to tell the user when the dependencies are not installed yet.
     pub fn install_note(&self) -> Option<String> {
         let name = self.install_task.as_ref()?;
@@ -314,7 +327,7 @@ pub struct ProjectFile {
     pub port: Option<u16>,
     /// Any other command by name. Shown as buttons and run on demand only.
     #[serde(default)]
-    pub tasks: BTreeMap<String, Commands>,
+    pub tasks: BTreeMap<String, TaskCommand>,
 }
 
 /// The fields of keeprun.json that hold a command. A task cannot have such a name.
@@ -347,7 +360,7 @@ impl ProjectFile {
         ]
         .into_iter()
         .filter_map(|(n, c)| Some((n, c?)))
-        .chain(self.tasks.iter().map(|(n, c)| (n.trim(), c)))
+        .chain(self.tasks.iter().map(|(n, c)| (n.trim(), &c.command)))
         .filter(|(n, _)| !n.is_empty())
     }
 
@@ -380,7 +393,7 @@ impl ProjectFile {
     /// The commands of `mode` as they stand in the file, for the app to remember.
     pub fn applied(&self, mode: Option<&str>) -> Applied {
         let mode = self.chosen(mode);
-        let commands = self
+        let commands: BTreeMap<String, String> = self
             .run
             .iter()
             .map(|c| ("run", c))
@@ -390,14 +403,105 @@ impl ProjectFile {
                 (!text.is_empty()).then(|| (name.to_string(), text.to_string()))
             })
             .collect();
+        let about = self
+            .tasks
+            .iter()
+            .filter_map(|(name, t)| Some((name.trim().to_string(), one_line(t.about.as_ref()?)?)))
+            .filter(|(name, _)| commands.contains_key(name))
+            .collect();
         Applied {
             mode,
             commands,
+            about,
             update_restarts: self
                 .update
                 .as_ref()
                 .is_some_and(|u| u.restart == UpdateRestart::Itself),
         }
+    }
+}
+
+/// A text for people on one line, with nothing a terminal would act on. None when empty.
+pub fn one_line(text: &str) -> Option<String> {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// A task in the project file: a command, or an object that also says what it is for, such as
+/// `{ "command": "npm run import", "about": "Rebuilds the database" }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskCommand {
+    pub command: Commands,
+    pub about: Option<String>,
+}
+
+/// The fields of a task's object, so no mode can have these names.
+const TASK_FIELDS: [&str; 2] = ["command", "about"];
+
+impl<'de> Deserialize<'de> for TaskCommand {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = TaskCommand;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#"a command, or an object such as {"command": "npm run import", "about": "Rebuilds the database"}"#)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<TaskCommand, E> {
+                Ok(TaskCommand {
+                    command: Commands::One(v.to_string()),
+                    about: None,
+                })
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<TaskCommand, A::Error> {
+                use serde::de::Error;
+                let mut v: Vec<(String, Commands)> = vec![];
+                while let Some(entry) = map.next_entry()? {
+                    v.push(entry);
+                }
+                let plain = |(name, c): (String, Commands)| match c {
+                    Commands::One(c) => Ok((name, c)),
+                    Commands::PerMode(_) => Err(A::Error::custom(format!(
+                        "\"{name}\" has an object where a text belongs"
+                    ))),
+                };
+                if !v.iter().any(|(k, _)| TASK_FIELDS.contains(&k.as_str())) {
+                    let modes = v.into_iter().map(plain).collect::<Result<_, _>>()?;
+                    return Ok(TaskCommand {
+                        command: Commands::per_mode(modes).map_err(A::Error::custom)?,
+                        about: None,
+                    });
+                }
+                let (mut command, mut about) = (None, None);
+                for (key, value) in v {
+                    match key.as_str() {
+                        "command" if command.is_none() => command = Some(value),
+                        "about" if about.is_none() => about = Some(plain((key, value))?.1),
+                        "command" | "about" => {
+                            return Err(A::Error::custom(format!("\"{key}\" is given twice")))
+                        }
+                        _ => {
+                            return Err(A::Error::custom(format!(
+                                "a task has \"command\" and \"about\", not \"{key}\""
+                            )))
+                        }
+                    }
+                }
+                Ok(TaskCommand {
+                    command: command.ok_or_else(|| {
+                        A::Error::custom("a task with \"about\" needs \"command\"")
+                    })?,
+                    about,
+                })
+            }
+        }
+        d.deserialize_any(V)
     }
 }
 
@@ -480,6 +584,31 @@ impl Commands {
         }
     }
 
+    /// One command per mode, from the entries of an object.
+    fn per_mode(entries: Vec<(String, String)>) -> Result<Self, String> {
+        for (i, (mode, _)) in entries.iter().enumerate() {
+            let mode = mode.trim();
+            if mode.is_empty() {
+                return Err("a mode name is empty".into());
+            }
+            if TASK_FIELDS.contains(&mode) {
+                return Err(format!(
+                    "\"{mode}\" is for what stands under \"tasks\". Give this step its command as a text"
+                ));
+            }
+            if entries[..i]
+                .iter()
+                .any(|(m, _)| m.trim().eq_ignore_ascii_case(mode))
+            {
+                return Err(format!("mode \"{mode}\" is given twice"));
+            }
+        }
+        if entries.is_empty() {
+            return Err("no command in the object".into());
+        }
+        Ok(Commands::PerMode(entries))
+    }
+
     fn modes(&self) -> impl Iterator<Item = &str> {
         let v: &[(String, String)] = match self {
             Commands::One(_) => &[],
@@ -505,24 +634,10 @@ impl<'de> Deserialize<'de> for Commands {
                 mut map: A,
             ) -> Result<Commands, A::Error> {
                 let mut v: Vec<(String, String)> = vec![];
-                while let Some((mode, command)) = map.next_entry::<String, String>()? {
-                    if mode.trim().is_empty() {
-                        return Err(serde::de::Error::custom("a mode name is empty"));
-                    }
-                    if v.iter()
-                        .any(|(m, _)| m.trim().eq_ignore_ascii_case(mode.trim()))
-                    {
-                        return Err(serde::de::Error::custom(format!(
-                            "mode \"{}\" is given twice",
-                            mode.trim()
-                        )));
-                    }
-                    v.push((mode, command));
+                while let Some(entry) = map.next_entry()? {
+                    v.push(entry);
                 }
-                if v.is_empty() {
-                    return Err(serde::de::Error::custom("no command in the object"));
-                }
-                Ok(Commands::PerMode(v))
+                Commands::per_mode(v).map_err(serde::de::Error::custom)
             }
         }
         d.deserialize_any(V)
@@ -1367,6 +1482,45 @@ mod tests {
     }
 
     #[test]
+    fn a_task_can_say_what_it_is_for() {
+        let p = ProjectFile::parse(
+            r#"{ "run": "a", "tasks": {
+                "import": { "command": "npm run import", "about": "Rebuilds\n the  database" },
+                "seed": { "command": { "demo": "x", "live": "y" }, "about": " " },
+                "old": { "demo": "z" }, "plain": "p" } }"#,
+        )
+        .unwrap();
+        let a = p.applied(Some("demo"));
+        assert_eq!(a.commands["import"], "npm run import");
+        assert_eq!(a.commands["seed"], "x");
+        assert_eq!(a.commands["old"], "z");
+        assert_eq!(a.about.len(), 1);
+        assert_eq!(a.about["import"], "Rebuilds the database");
+        assert_eq!(p.modes(), ["demo", "live"]);
+        // The text goes with its command.
+        assert!(!p.applied(Some("live")).commands.contains_key("old"));
+
+        for (file, says) in [
+            (
+                r#"{ "tasks": { "a": { "about": "x" } } }"#,
+                "needs \"command\"",
+            ),
+            (
+                r#"{ "tasks": { "a": { "command": "x", "abuot": "y" } } }"#,
+                "not \"abuot\"",
+            ),
+            (r#"{ "tasks": { "a": {} } }"#, "no command"),
+            (
+                r#"{ "build": { "command": "x", "about": "y" } }"#,
+                "under \"tasks\"",
+            ),
+        ] {
+            let e = ProjectFile::parse(file).unwrap_err();
+            assert!(e.contains(says), "{file}: {e}");
+        }
+    }
+
+    #[test]
     fn node_prefers_start_and_finds_port() {
         let d = tmp("node");
         std::fs::write(
@@ -1528,6 +1682,7 @@ mod tests {
         let tasks = [crate::model::TaskSpec {
             name: r.tasks[0].name.clone(),
             command: r.tasks[0].command.clone(),
+            about: None,
         }];
         assert_eq!(crate::build::task(&tasks).unwrap().name, "build");
     }

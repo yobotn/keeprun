@@ -49,13 +49,17 @@ pub const RULES: &[Rule] = &[
                the app.",
         why: "A fresh clone has no build, so the first start fails. Without the command, an \
               update restarts the app on the old build. An app that builds in `run` builds again \
-              after every crash and reboot, and is down for as long.",
+              after every crash and reboot, and is down for as long. It also hides a failed build: \
+              Keeprun then reports the update as done. An app that watches for new commits and \
+              rebuilds itself does the work of an update twice: leave that out under Keeprun.",
     },
     Rule {
         id: "steps",
         rule: "Name the steps next to `run`: `install`, `build` and `migrate`, or one `update` \
-               command that does all of them. `tasks` is for every other command.",
-        why: "An update runs the steps by their names. It never runs anything under `tasks`.",
+               command that does all of them. `tasks` is for every other command, with an `about` text \
+               when its name does not say what it does.",
+        why: "An update runs the steps by their names. It never runs anything under `tasks`. People and \
+              coding agents see the text next to the task before they run it.",
     },
     Rule {
         id: "port",
@@ -120,16 +124,6 @@ fn script_named(command: &str) -> Option<String> {
     (matches!(tool, "npm" | "pnpm" | "yarn" | "bun")
         && matches!(w.next(), Some("run" | "run-script")))
     .then(|| w.next().map(str::to_string))?
-}
-
-fn task_specs(d: &Detection) -> Vec<TaskSpec> {
-    d.tasks
-        .iter()
-        .map(|t| TaskSpec {
-            name: t.name.clone(),
-            command: t.command.clone(),
-        })
-        .collect()
 }
 
 const NPM_LOCKS: &[&str] = &[
@@ -270,7 +264,7 @@ fn check_mode(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
         }
     }
 
-    let tasks = task_specs(&d);
+    let tasks = d.task_specs();
     let own_update = d.update_task.is_some();
     // Without a file, what Keeprun would guess.
     let install = match &file {
@@ -333,7 +327,21 @@ fn check_mode(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
         .as_ref()
         .is_some_and(|p| p["scripts"].get("build").is_some());
     let builds = tasks.iter().any(|t| t.name == "build") || build::task(&tasks).is_some();
-    if has_build_script && !dev && !own_update && !builds {
+    let script = run
+        .as_deref()
+        .and_then(|c| build::script_that_builds(dir, c));
+    if let Some(script) = script.filter(|_| !dev && !own_update && !builds) {
+        add(
+            "build",
+            Warning,
+            format!(
+                "{script} seems to build the app when it starts. An update then stops the app \
+                 before the build, so it is down for that long, and Keeprun cannot tell that a \
+                 build failed. Make the build a command of its own, name it in \"build\", and \
+                 let \"run\" only start the app."
+            ),
+        );
+    } else if has_build_script && !dev && !own_update && !builds {
         add(
             "build",
             Warning,
@@ -359,6 +367,7 @@ fn check_mode(dir: &Path, mode: Option<&str>) -> Result<Vec<Finding>, String> {
             .map(|t| TaskSpec {
                 name: t.name.clone(),
                 command: t.label.clone(),
+                about: None,
             })
             .collect();
         if let Some(t) = migrate::task(&found) {
@@ -488,7 +497,7 @@ pub fn init(dir: &Path) -> Result<String, String> {
         "Nothing that starts the app was found. Write keeprun.json yourself, with the start \
          command in \"run\".",
     )?;
-    let specs = task_specs(&d);
+    let specs = d.task_specs();
     let dev = build::dev_server(dir, &run.command);
     let mut run = portable(dir, &run.command);
     let mut tasks: Vec<(&str, String)> = vec![];
@@ -564,6 +573,7 @@ fn changes(old: &Applied, now: &Applied) -> Vec<String> {
         .chain(now.commands.keys())
         .filter(|n| {
             old.commands.get(*n) != now.commands.get(*n)
+                || old.about.get(*n) != now.about.get(*n)
                 || (*n == "update" && old.update_restarts != now.update_restarts)
         })
         .collect();
@@ -639,7 +649,7 @@ pub fn sync(dir: &Path, spec: &AppSpec) -> Result<Option<UpdateApp>, String> {
         return Ok(None);
     }
     let d = detect::detect_in_mode(dir, old.mode.as_deref())?;
-    Ok(Some(settings(dir, &d, spec, &changes(old, &now))))
+    Ok(Some(settings(dir, &d, spec, &changes(old, &now), false)))
 }
 
 /// The settings that bring an app in line with everything its keeprun.json says, for
@@ -662,32 +672,37 @@ pub fn apply(dir: &Path, d: &Detection, spec: &AppSpec) -> Result<UpdateApp, Str
         .collect();
     names.sort();
     names.dedup();
-    Ok(settings(dir, d, spec, &names))
+    Ok(settings(dir, d, spec, &names, true))
 }
 
 /// The settings that take over the commands `names` from the file: new and changed ones are
 /// saved, and those the file no longer has go, unless the user changed them or runs them
-/// before every start.
-fn settings(dir: &Path, d: &Detection, spec: &AppSpec, names: &[String]) -> UpdateApp {
+/// before every start. `all`: also over what the user changed.
+fn settings(dir: &Path, d: &Detection, spec: &AppSpec, names: &[String], all: bool) -> UpdateApp {
     let old = spec.project.clone().unwrap_or_default();
+    let now = d.project.clone().unwrap_or_default();
     let installed = old.commands.contains_key("install");
     let mut u = UpdateApp {
-        project: Some(d.project.clone().unwrap_or_default()),
+        project: Some(now.clone()),
         ..Default::default()
     };
     let mut tasks = spec.tasks.clone();
+    let found = d.task_specs();
     for name in names {
         if name == "run" {
             u.command = (d.own_commands > 0).then(|| d.suggestions[0].command.clone());
             continue;
         }
-        if let Some(t) = d.tasks.iter().find(|t| &t.name == name) {
+        if let Some(t) = found.iter().find(|t| &t.name == name) {
             match tasks.iter_mut().find(|x| &x.name == name) {
-                Some(x) => x.command.clone_from(&t.command),
-                None => tasks.push(TaskSpec {
-                    name: name.clone(),
-                    command: t.command.clone(),
-                }),
+                Some(x) => {
+                    // Only its text changed: a command the user changed stays.
+                    if all || old.commands.get(name) != now.commands.get(name) {
+                        x.command.clone_from(&t.command);
+                    }
+                    x.about.clone_from(&t.about);
+                }
+                None => tasks.push(t.clone()),
             }
             if name == "update" {
                 u.update_task = Some(name.clone());
@@ -994,6 +1009,34 @@ mod tests {
             .iter()
             .find(|t| t.name == name)
             .map(|t| t.command.as_str())
+    }
+
+    #[test]
+    fn a_changed_text_of_a_task_leaves_its_command_alone() {
+        let dir = folder("about", &[("a.cmd", ""), ("b.cmd", "")]);
+        let write = |about: &str| {
+            let text = format!(
+                r#"{{ "run": "a.cmd", "tasks": {{ "t": {{ "command": "a.cmd", "about": "{about}" }} }} }}"#
+            );
+            std::fs::write(dir.join("keeprun.json"), text).unwrap();
+        };
+        write("one");
+        let d = detect::detect(&dir).unwrap();
+        let mut s: AppSpec = serde_json::from_value(serde_json::json!({
+            "id": "x", "name": "x", "cwd": dir, "command": "a.cmd"
+        }))
+        .unwrap();
+        s = saved(&s, apply(&dir, &d, &s).unwrap());
+        assert_eq!(s.tasks[0].about.as_deref(), Some("one"));
+        assert!(sync(&dir, &s).unwrap().is_none());
+
+        s.tasks[0].command = "b.cmd".into();
+        write("two");
+        assert!(drift(&dir, &s).is_some());
+        s = saved(&s, sync(&dir, &s).unwrap().unwrap());
+        assert_eq!(s.tasks[0].about.as_deref(), Some("two"));
+        assert_eq!(s.tasks[0].command, "b.cmd");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
