@@ -55,7 +55,7 @@
   "f7.h": "Poorten zonder verrassingen",
   "f7.p": "Stel per app een poort in. Keeprun staat geen twee apps op één poort toe en laat zien welk proces een bezette poort gebruikt.",
   "f8.h": "Taken op aanvraag",
-  "f8.p": "Migraties, seeds en installaties worden opgeslagen als taken en draaien wanneer u wilt, met de map en omgeving van de app.",
+  "f8.p": "Migraties, seeds en installaties worden opgeslagen als taken en draaien wanneer u wilt, met de map en omgeving van de app. Een update voert de nodige installaties en migraties zelf uit.",
   "f9.h": "Versleutelde geheimen",
   "f9.p": "Omgevingswaarden die als geheim zijn gemarkeerd, worden opgeslagen met DPAPI, gemaskeerd in de interface en buiten de eigen logboeken van Keeprun gehouden.",
   "f10.h": "Zet nieuwe commits live",

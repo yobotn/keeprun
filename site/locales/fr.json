@@ -55,7 +55,7 @@
   "f7.h": "Des ports sans surprise",
   "f7.p": "Définissez un port par application. Keeprun refuse deux applications sur le même port et vous indique quel processus occupe un port déjà pris.",
   "f8.h": "Tâches à la demande",
-  "f8.p": "Migrations, seeds et installations sont enregistrées comme tâches et s'exécutent quand vous le décidez, avec le dossier et l'environnement de l'application.",
+  "f8.p": "Migrations, seeds et installations sont enregistrées comme tâches et s'exécutent quand vous le décidez, avec le dossier et l'environnement de l'application. Une mise à jour lance d'elle-même les installations et migrations nécessaires.",
   "f9.h": "Secrets chiffrés",
   "f9.p": "Les valeurs d'environnement marquées comme secrètes sont stockées avec DPAPI, masquées dans l'interface et exclues des journaux de Keeprun.",
   "f10.h": "Déploie les nouveaux commits",

@@ -55,7 +55,7 @@
   "f7.h": "Ports ohne Überraschungen",
   "f7.p": "Legen Sie pro App einen Port fest. Keeprun lässt keine zwei Apps auf demselben Port zu und zeigt, welcher Prozess einen belegten Port hält.",
   "f8.h": "Aufgaben auf Abruf",
-  "f8.p": "Migrationen, Seeds und Installationen werden als Aufgaben gespeichert und laufen, wann Sie wollen, mit dem Ordner und der Umgebung der App.",
+  "f8.p": "Migrationen, Seeds und Installationen werden als Aufgaben gespeichert und laufen, wann Sie wollen, mit dem Ordner und der Umgebung der App. Ein Update führt die nötigen Installationen und Migrationen selbst aus.",
   "f9.h": "Verschlüsselte Geheimnisse",
   "f9.p": "Als geheim markierte Umgebungswerte werden mit DPAPI gespeichert, in der Oberfläche maskiert und aus den eigenen Protokollen von Keeprun herausgehalten.",
   "f10.h": "Bringt neue Commits live",

@@ -55,7 +55,7 @@
   "f7.h": "Sürprizsiz bağlantı noktaları",
   "f7.p": "Her uygulamaya bir bağlantı noktası atayın. Keeprun iki uygulamanın aynı bağlantı noktasını kullanmasına izin vermez ve meşgul bir bağlantı noktasını hangi işlemin tuttuğunu söyler.",
   "f8.h": "İstediğinizde görevler",
-  "f8.p": "Geçişler, seed işlemleri ve kurulumlar görev olarak kaydedilir ve istediğiniz zaman uygulamanın klasörü ve ortamıyla çalışır.",
+  "f8.p": "Geçişler, seed işlemleri ve kurulumlar görev olarak kaydedilir ve istediğiniz zaman uygulamanın klasörü ve ortamıyla çalışır. Güncelleme, gereken kurulumları ve geçişleri kendisi çalıştırır.",
   "f9.h": "Şifreli gizli değerler",
   "f9.p": "Gizli olarak işaretlenen ortam değerleri DPAPI ile saklanır, arayüzde maskelenir ve Keeprun'un kendi günlüklerine yazılmaz.",
   "f10.h": "Yeni commitleri yayına alır",

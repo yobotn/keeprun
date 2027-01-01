@@ -55,7 +55,7 @@
   "f7.h": "Porty bez niespodzianek",
   "f7.p": "Ustaw port dla każdej aplikacji. Keeprun nie pozwoli dwóm aplikacjom zająć jednego portu i pokaże, który proces zajmuje port.",
   "f8.h": "Zadania na żądanie",
-  "f8.p": "Migracje, zasilanie bazy danymi i instalacje są zapisywane jako zadania i uruchamiane, kiedy chcesz, w folderze i środowisku aplikacji.",
+  "f8.p": "Migracje, zasilanie bazy danymi i instalacje są zapisywane jako zadania i uruchamiane, kiedy chcesz, w folderze i środowisku aplikacji. Aktualizacja sama uruchamia potrzebne instalacje i migracje.",
   "f9.h": "Szyfrowane wartości tajne",
   "f9.p": "Wartości zmiennych środowiskowych oznaczone jako tajne są przechowywane z użyciem DPAPI, maskowane w interfejsie i pomijane we własnych dziennikach Keeprun.",
   "f10.h": "Wdraża nowe commity",

@@ -55,7 +55,7 @@
   "f7.h": "Portas sem surpresas",
   "f7.p": "Defina uma porta por aplicativo. O Keeprun não deixa dois aplicativos na mesma porta e mostra qual processo está ocupando uma porta em uso.",
   "f8.h": "Tarefas sob demanda",
-  "f8.p": "Migrações, seeds e instalações ficam salvas como tarefas e rodam quando você quiser, com a pasta e o ambiente do aplicativo.",
+  "f8.p": "Migrações, seeds e instalações ficam salvas como tarefas e rodam quando você quiser, com a pasta e o ambiente do aplicativo. Uma atualização roda sozinha as instalações e migrações necessárias.",
   "f9.h": "Segredos criptografados",
   "f9.p": "Valores de ambiente marcados como secretos são armazenados com a DPAPI, mascarados na interface e mantidos fora dos logs do próprio Keeprun.",
   "f10.h": "Implanta os novos commits",
