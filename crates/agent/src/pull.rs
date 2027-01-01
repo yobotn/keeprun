@@ -219,7 +219,8 @@ fn wants_sign_in(error: &str) -> bool {
         "could not read Password",
         "Authentication failed",
         "terminal prompts disabled",
-        "Permission denied",
+        // Of SSH. A file the account may not write is another matter.
+        "Permission denied (",
         "Host key verification failed",
         "Repository not found",
         "returned error: 401",
@@ -287,6 +288,15 @@ mod tests {
             panic!("{text}")
         };
         assert!(f.sign_in);
-        assert!(!Failure::from("fatal: Could not resolve host".to_string()).sign_in);
+        for (error, sign_in) in [
+            ("fatal: Could not resolve host", false),
+            ("git@github.com: Permission denied (publickey).", true),
+            (
+                "error: cannot open '.git/FETCH_HEAD': Permission denied",
+                false,
+            ),
+        ] {
+            assert_eq!(Failure::from(error.to_string()).sign_in, sign_in, "{error}");
+        }
     }
 }

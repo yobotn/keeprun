@@ -281,17 +281,18 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
                     .cloned()
                     .collect();
                 tell_agent_updates(&handle, &opted, &mut schedule);
-                let quiet: HashSet<String> = folders(&opted)
-                    .into_iter()
-                    .map(|(cwd, _)| cwd.to_lowercase())
-                    .collect();
+                let keys = |apps: &[AppView]| -> HashSet<String> {
+                    let all = folders(apps).into_iter();
+                    all.map(|(cwd, _)| cwd.to_lowercase()).collect()
+                };
+                let (quiet, ours) = (keys(&opted), keys(&automatic));
                 if due {
                     last = Some(Instant::now());
                     auto_last = Some(Instant::now());
-                    check_all(&handle, folders(&apps), &quiet).await;
+                    check_all(&handle, folders(&apps), &quiet, &ours).await;
                 } else if auto_due && !automatic.is_empty() {
                     auto_last = Some(Instant::now());
-                    check_all(&handle, folders(&automatic), &quiet).await;
+                    check_all(&handle, folders(&automatic), &quiet, &ours).await;
                 }
                 update_due(&handle, &automatic, &mut schedule).await;
             }
@@ -315,11 +316,14 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Fetch each folder, and notify about new commits, except for apps that update on their own.
+/// Fetch each folder, and notify about new commits, except for apps that update on their own
+/// (`quiet`). Of those, tell why the ones this app updates (`ours`) cannot: the agent says it
+/// of the others.
 async fn check_all<R: Runtime>(
     app: &AppHandle<R>,
     folders: Vec<(String, String)>,
     quiet: &HashSet<String>,
+    ours: &HashSet<String>,
 ) {
     for (cwd, name) in folders {
         let handle = app.clone();
@@ -333,9 +337,10 @@ async fn check_all<R: Runtime>(
             continue;
         };
         let auto = quiet.contains(&cwd.to_lowercase());
+        let ours = ours.contains(&cwd.to_lowercase());
         // Not a Git repository, or no Git: nothing to say, now or later. An app that should
         // update on its own and never could is told below.
-        if !auto && (result.as_ref().is_err_and(|e| e == "no-git") || checked.status.is_none()) {
+        if !ours && (result.as_ref().is_err_and(|e| e == "no-git") || checked.status.is_none()) {
             continue;
         }
         let _ = app.emit("git-checked", &checked);
@@ -344,7 +349,7 @@ async fn check_all<R: Runtime>(
             Err(e) => {
                 // An app that updates on its own stops doing so while its remote cannot be
                 // read: nobody clicks, so nobody would see why.
-                if auto {
+                if ours {
                     let e = match e.as_str() {
                         "no-git" => "Git is not installed or not on PATH.".to_string(),
                         _ => e,
@@ -354,7 +359,7 @@ async fn check_all<R: Runtime>(
                 continue;
             }
         };
-        if auto {
+        if ours {
             // Only a branch that is behind its remote, and nothing else, can fast-forward.
             let text = state.text.lock().unwrap().clone();
             let word = |key: &str, or: &str| {

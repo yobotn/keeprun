@@ -95,7 +95,8 @@ impl Supervisor {
                 // First, so the apps are up before anything changes them.
                 tokio::time::sleep(TICK).await;
                 let apps: Vec<Arc<Managed>> = sup.apps.read().unwrap().values().cloned().collect();
-                // One after the other: two apps can share a repository.
+                // One after the other, each to its end: two apps can share a repository, and
+                // builds of all the apps at 03:00 at once would slow down the ones that run.
                 for m in apps {
                     sup.auto_update(&m).await;
                 }
@@ -141,17 +142,22 @@ impl Supervisor {
         };
         let git = |ask| pull::ask(&spec.cwd, spec.run_as.as_deref(), token.as_deref(), ask);
         if due {
+            // Before a pull moves the commit: what is deployed now.
+            self.check_deployed(m);
             let found = git(Ask::Check).await;
+            let owed = m.deploy.lock().unwrap().owed();
             let mut a = m.auto.lock().unwrap();
             a.checked = Some(Instant::now());
             a.tried = false;
             match found {
                 Ok(Answer::Status(s)) => {
                     a.own = Some(true);
-                    a.notice = stuck(&s);
-                    if s.sync == Sync::InSync {
+                    if s.sync == Sync::InSync && !owed {
                         a.told = None;
                     }
+                    // What stopped the last try still stands, also when the next one is a day
+                    // away.
+                    a.notice = stuck(&s).or_else(|| a.told.clone().map(notice));
                     a.status = Some(s);
                 }
                 Ok(_) => return,
@@ -190,6 +196,8 @@ impl Supervisor {
         };
         tracing::info!(app = %spec.id, "automatic update");
         let pulled = git(Ask::Pull(since)).await;
+        // The pulled commit is owed from here on, also when the update below is refused.
+        self.check_deployed(m);
         m.auto.lock().unwrap().pulling = false;
         let begun = match pulled {
             Ok(Answer::Pulled(p)) => {
@@ -209,13 +217,20 @@ impl Supervisor {
             Ok(_) => return,
             Err(f) => Err(f.error),
         };
-        let mut a = m.auto.lock().unwrap();
         match begun {
             Ok(_) => {
-                a.ran_on = day;
-                a.told = None;
+                {
+                    let mut a = m.auto.lock().unwrap();
+                    a.ran_on = day;
+                    a.told = None;
+                    a.notice = None;
+                }
+                while m.deploy.lock().unwrap().running() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
             }
             Err(e) => {
+                let mut a = m.auto.lock().unwrap();
                 let text = format!("The automatic update did not run. {}", e.trim());
                 a.notice = Some(notice(text.clone()));
                 // Every check finds it again: once in the events is enough.
@@ -363,6 +378,101 @@ mod tests {
         s.check_notices(&m, &[]);
         let left = s.view(&id).unwrap().notices;
         assert!(left.iter().all(|n| n.kind != NoticeKind::AutoUpdate));
+    }
+
+    fn told(s: &Supervisor, id: &str) -> usize {
+        let events = s.events(Some(id), 50).unwrap();
+        let failed = |e: &&Event| e.kind == EventKind::UpdateFailed;
+        events.iter().filter(failed).count()
+    }
+
+    fn noticed(s: &Supervisor, id: &str) -> Option<String> {
+        s.check_notices(&s.get(id).unwrap(), &[]);
+        let notices = s.view(id).unwrap().notices;
+        let mut ours = notices.into_iter();
+        ours.find(|n| n.kind == NoticeKind::AutoUpdate)
+            .map(|n| n.text)
+    }
+
+    #[tokio::test]
+    async fn a_mistake_in_the_pulled_file_is_told_once_and_stays_shown() {
+        let s = sup("auto-file");
+        let (id, origin, _) = cloned(&s, "auto-file");
+        let took = keeprun_core::model::Applied {
+            commands: [("run".to_string(), UP.to_string())].into(),
+            ..Default::default()
+        };
+        s.update(
+            &id,
+            UpdateApp {
+                project: Some(took),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        commit(&origin, "keeprun.json", r#"{ "no-such-field": 1 }"#);
+        for _ in 0..3 {
+            check(&s, &id).await;
+            let text = noticed(&s, &id).expect("no notice");
+            assert!(text.contains("keeprun.json"), "{text}");
+        }
+        assert_eq!(told(&s, &id), 1);
+        assert!(s.view(&id).unwrap().update.is_none());
+
+        commit(&origin, "keeprun.json", r#"{ "run": "start.cmd" }"#);
+        check(&s, &id).await;
+        assert!(ended(&s, &id).await.error.is_none());
+        assert_eq!(noticed(&s, &id), None);
+    }
+
+    #[tokio::test]
+    async fn what_stopped_a_timed_update_still_shows_later() {
+        let s = sup("auto-later");
+        let (id, origin, clone) = cloned(&s, "auto-later");
+        std::fs::write(clone.join("one.txt"), "mine").unwrap();
+        commit(&origin, "one.txt", "theirs");
+        check(&s, &id).await;
+        let text = noticed(&s, &id).unwrap();
+        // The next check is not at the app's time: as if the hour had passed.
+        let m = s.get(&id).unwrap();
+        let mut hours = (0..24).map(|h| format!("{h:02}:00"));
+        let later = hours.find(|h| due_day(h).is_none()).unwrap();
+        m.spec.write().unwrap().auto_update = Some(later.clone());
+        m.auto.lock().unwrap().key.as_mut().unwrap().when = later;
+        check(&s, &id).await;
+        assert_eq!(noticed(&s, &id), Some(text));
+        assert_eq!(told(&s, &id), 1);
+    }
+
+    /// The schedule goes on to the next app when this one's update has ended.
+    #[tokio::test]
+    async fn apps_update_one_after_the_other() {
+        let s = sup("auto-turns");
+        let mut ids = vec![];
+        for name in ["auto-turn-a", "auto-turn-b"] {
+            let (id, origin, _) = cloned(&s, name);
+            let tasks = vec![TaskSpec {
+                name: "build".into(),
+                command: "ping -n 2 127.0.0.1 >nul".into(),
+            }];
+            s.update(
+                &id,
+                UpdateApp {
+                    tasks: Some(tasks),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            commit(&origin, "two.txt", "2");
+            ids.push(id);
+        }
+        for id in &ids {
+            check(&s, id).await;
+        }
+        let run = |id: &String| s.view(id).unwrap().update.unwrap();
+        let (a, b) = (run(&ids[0]), run(&ids[1]));
+        assert!(a.error.is_none() && b.error.is_none());
+        assert!(b.started_at >= a.finished_at.unwrap());
     }
 
     #[tokio::test]
