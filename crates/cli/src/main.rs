@@ -1932,57 +1932,14 @@ async fn run() -> Result<()> {
         } => {
             let v = one(&c, &app).await?;
             let id = v.spec.id.clone();
-            // The project's own command decides these. Refused before the pull, not ignored.
-            if let Some(t) = &v.spec.update_task {
-                if no_migrate {
-                    bail!("{id} updates with its own {t} task, which decides about migrations. Run the update without --no-migrate.");
-                }
-                if no_restart && v.spec.update_self_restart {
-                    bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
-                }
-            }
-            // Before the pull, not after it: the agent would refuse, with the new commits
-            // already checked out.
-            if v.update.as_ref().is_some_and(|u| u.running) {
-                bail!("{id} is being updated already.");
-            }
-            if let Some(t) = v.task.as_ref().filter(|t| t.running) {
-                bail!(
-                    "A task is running for {id}: {}. Wait for it to end, then update.",
-                    t.name.as_deref().unwrap_or(&t.command)
-                );
-            }
+            update_allowed(&v, !no_restart, !no_migrate)?;
             println!("Pulling in {} ...", v.spec.cwd.display());
-            let r = keeprun_core::git::pull_since(&v.spec.cwd, v.deployed.as_deref(), true).map_err(|e| match e.as_str() {
-                "no-git" => anyhow::anyhow!("Git is not installed or not on PATH."),
-                _ => match keeprun_core::git::blocked_pull(&v.spec.cwd, &e) {
-                    Some(b) => anyhow::anyhow!(
-                        "Git did not pull in {}: the pull would overwrite changes made to these files on this computer: {}. {}",
-                        v.spec.cwd.display(),
-                        b.files.join(", "),
-                        if b.tools_only {
-                            format!(
-                                "Only npm and TypeScript tools rewrite these files by themselves. Discard their changes with git checkout -- {}, then update again.",
-                                b.files.join(" ")
-                            )
-                        } else {
-                            "Commit, stash or undo the changes, then update again.".to_string()
-                        }
-                    ),
-                    None => anyhow::anyhow!("git pull in {}: {e}", v.spec.cwd.display()),
-                },
-            })?;
+            let r = pull_app(&v, true).await?;
             let branch = r.status.branch.as_deref().unwrap_or("HEAD");
             if r.commits > 0 {
                 println!("Pulled {branch}. New commits: {}.", r.commits);
             }
-            let body = update::Request {
-                restart: !no_restart,
-                migrate: !no_migrate,
-                ..update::Request::after_pull(&v.spec, &r).map_err(|e| {
-                    anyhow::anyhow!("{e}\n{id} runs on as it was, and the update is still owed.")
-                })?
-            };
+            let body = update_request(&v, &r, !no_restart, !no_migrate)?;
             if body.settings.is_some() {
                 println!("keeprun.json changed. The app takes its new commands.");
             }
@@ -2689,6 +2646,79 @@ fn update_line(task: &str, self_restart: bool) -> String {
             "a restart"
         }
     )
+}
+
+/// Whether an update can begin, asked before the pull: the agent would refuse after it, with
+/// the new commits already checked out.
+fn update_allowed(v: &AppView, restart: bool, migrate: bool) -> Result<()> {
+    let id = &v.spec.id;
+    // The project's own command decides these: refused, not ignored.
+    if let Some(t) = &v.spec.update_task {
+        if !migrate {
+            bail!("{id} updates with its own {t} task, which decides about migrations. Run the update without --no-migrate.");
+        }
+        if !restart && v.spec.update_self_restart {
+            bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
+        }
+    }
+    if v.update.as_ref().is_some_and(|u| u.running) {
+        bail!("{id} is being updated already.");
+    }
+    if let Some(t) = v.task.as_ref().filter(|t| t.running) {
+        bail!(
+            "A task is running for {id}: {}. Wait for it to end, then update.",
+            t.name.as_deref().unwrap_or(&t.command)
+        );
+    }
+    Ok(())
+}
+
+/// Pull the app's folder for an update, as the user who runs this. `interactive` lets Git ask
+/// for credentials. Prints nothing: the MCP server's output is its protocol.
+async fn pull_app(v: &AppView, interactive: bool) -> Result<keeprun_core::git::Pulled> {
+    let (cwd, since) = (v.spec.cwd.clone(), v.deployed.clone());
+    tokio::task::spawn_blocking(move || {
+        keeprun_core::git::pull_since(&cwd, since.as_deref(), interactive).map_err(|e| {
+            if e == "no-git" {
+                return anyhow::anyhow!("Git is not installed or not on PATH.");
+            }
+            match keeprun_core::git::blocked_pull(&cwd, &e) {
+                Some(b) => anyhow::anyhow!(
+                    "Git did not pull in {}: the pull would overwrite changes made to these files on this computer: {}. {}",
+                    cwd.display(),
+                    b.files.join(", "),
+                    if b.tools_only {
+                        format!(
+                            "Only npm and TypeScript tools rewrite these files by themselves. Discard their changes with git checkout -- {}, then update again.",
+                            b.files.join(" ")
+                        )
+                    } else {
+                        "Commit, stash or undo the changes, then update again.".to_string()
+                    }
+                ),
+                None => anyhow::anyhow!("git pull in {}: {e}", cwd.display()),
+            }
+        })
+    })
+    .await?
+}
+
+/// What to ask the agent after the pull.
+fn update_request(
+    v: &AppView,
+    pulled: &keeprun_core::git::Pulled,
+    restart: bool,
+    migrate: bool,
+) -> Result<update::Request> {
+    let id = &v.spec.id;
+    let body = update::Request::after_pull(&v.spec, pulled).map_err(|e| {
+        anyhow::anyhow!("{e}\n{id} runs on as it was, and the update is still owed.")
+    })?;
+    Ok(update::Request {
+        restart,
+        migrate,
+        ..body
+    })
 }
 
 /// Start the update in the agent and print its steps and their output until it ends. None

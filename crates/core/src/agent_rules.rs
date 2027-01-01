@@ -41,8 +41,9 @@ pub const RULES: &[Rule] = &[
         shell: "New commits on the remote: `kr update` pulls (fast-forward only), then runs the\n  \
                 project's own update command, or else the install, build and migrate tasks the\n  \
                 change needs, and restarts. `kr status` says when the build is behind the code.",
-        mcp: "When it shows build_needed, the code changed since the last build: run_task with \
-              the build task, then restart_app, or `kr update` in a shell, which also pulls.",
+        mcp: "New commits on the remote, or build_needed in app_status: call update_app, which \
+              pulls, then installs, builds, migrates and restarts as the change needs. When that \
+              tool is off, `kr update` in a shell does the same.",
     },
     Rule {
         shell: "Port and address: Keeprun sets PORT. Read it and HOST (defaults 3000 and\n  \

@@ -13,6 +13,7 @@ use keeprun_core::model::{
     AppState, AppView, Event, FreePort, FreePortRequest, IssueReport, LogLevel, LogLine,
     PortsReport, RunTask, Stream,
 };
+use keeprun_core::update::Started;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -243,6 +244,13 @@ impl Server {
                 "annotations": { "destructiveHint": false, "openWorldHint": true },
             }));
             tools.push(json!({
+                "name": "update_app",
+                "title": "Update app",
+                "description": "Bring an app to the newest code: pull its Git branch (fast-forward only, with this computer's Git credentials), then run the install, build and migrate steps the change needs, or the project's own update command, and restart the app. Also runs what an earlier update left undone, and the first install and build of a fresh clone. A stopped app stays stopped. Changes on this computer that stop the pull are reported, never discarded. Use it when app_status shows build_needed or update_owed. Returns what was done, the output and the state.",
+                "inputSchema": { "type": "object", "properties": { "app": app } },
+                "annotations": { "destructiveHint": true, "openWorldHint": true },
+            }));
+            tools.push(json!({
                 "name": "run_task",
                 "title": "Run task",
                 "description": "Run a saved task of an app (e.g. build, migrate, test) and return its output once it ends.",
@@ -281,6 +289,10 @@ impl Server {
         }
         if name == "run_task" && !self.access.tasks {
             bail!("Running tasks is off. Start the server with --allow-tasks to allow it.");
+        }
+        // Pulled code runs, so an update is gated like tasks.
+        if name == "update_app" && !self.access.tasks {
+            bail!("Updating apps is off. Start the server with --allow-tasks to allow it, or ask the user to run `keeprun update <app>`.");
         }
         // Adding an app runs its project's commands, so it is gated like tasks.
         if name == "add_app" && !self.access.tasks {
@@ -337,7 +349,7 @@ impl Server {
                 Ok(to_text(&json!(apps
                     .iter()
                     .map(|a| {
-                        let mut v = summary(a);
+                        let mut v = self.allowed(summary(a), a);
                         if here.iter().any(|h| h.spec.id == a.spec.id) {
                             v["current_folder"] = json!(true);
                         }
@@ -570,8 +582,8 @@ impl Server {
                 let never_built = a.not_set_up();
                 if start && never_built {
                     notes.push(format!(
-                        "Not started: nothing is installed or built here yet. Ask the user to run `keeprun update {id}`, which installs and builds, then call start_app.",
-                        id = a.spec.id
+                        "Not started: nothing is installed or built here yet. Call update_app with app \"{}\", which installs and builds, then start_app.",
+                        a.spec.id
                     ));
                 }
                 let start = start && !never_built;
@@ -587,6 +599,7 @@ impl Server {
                 }
                 Ok(notes.join("\n\n"))
             }
+            "update_app" => self.update(self.app(args).await?).await,
             "stop_app" => {
                 let a = self.app(args).await?;
                 let a: AppView = self
@@ -629,9 +642,12 @@ impl Server {
         }
     }
 
-    /// What `detail` says, with no advice to call a tool that is off.
     fn detail(&self, a: &AppView) -> Value {
-        let mut v = detail(a);
+        self.allowed(detail(a), a)
+    }
+
+    /// `v`, with no advice to call a tool that is off.
+    fn allowed(&self, mut v: Value, a: &AppView) -> Value {
         if !self.access.tasks && v["build_needed"].is_object() {
             v["build_needed"]["fix"] = json!(format!(
                 "Ask the user to run `keeprun update {}`, which pulls, installs, builds and restarts.",
@@ -702,6 +718,59 @@ impl Server {
         Ok(text)
     }
 
+    /// Pull as the user, let the agent run the steps, and wait for them up to 10 minutes. Never
+    /// asks for credentials: nobody may be at the screen.
+    async fn update(&self, a: AppView) -> Result<String> {
+        let id = a.spec.id.clone();
+        crate::update_allowed(&a, true, true)?;
+        let pulled = crate::pull_app(&a, false).await?;
+        let body = crate::update_request(&a, &pulled, true, true)?;
+        let begun: Started = self
+            .client
+            .send(Method::POST, &format!("/apps/{}/update", enc(&id)), &body)
+            .await?;
+        let Some(since) = begun
+            .app
+            .update
+            .as_ref()
+            .filter(|_| begun.started)
+            .map(|u| u.started_at)
+        else {
+            return Ok(format!("{id} is up to date and {}.", state(&begun.app)));
+        };
+        let mut now = begun.app;
+        for _ in 0..1200 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            now = self.client.get(&format!("/apps/{}", enc(&id))).await?;
+            if !now.update.as_ref().is_some_and(|u| u.running) {
+                break;
+            }
+        }
+        let run = now.update.clone().unwrap_or_default();
+        let mut text = match &run.error {
+            _ if run.running => format!(
+                "The update is still running after 10 minutes, at its {} step. It goes on by itself: app_status says how it ends.",
+                run.step.as_deref().unwrap_or("next")
+            ),
+            Some(e) if now.update_owed => format!(
+                "Update failed: {e} {id} is {}. Fix the cause, then call update_app again: it runs the steps that are left.",
+                state(&now)
+            ),
+            Some(e) => format!("Update failed: {e} {id} is {}.", state(&now)),
+            None => keeprun_core::update::summary(run.commits, &run.done),
+        };
+        for n in &run.notes {
+            text.push(' ');
+            text.push_str(&n.text(&id));
+        }
+        let output = self.task_output(&id, since).await?;
+        if !output.is_empty() {
+            text.push_str(&format!("\n\nOutput of the steps:\n{output}"));
+        }
+        text.push_str(&format!("\n\n{}", to_text(&self.detail(&now))));
+        Ok(text)
+    }
+
     /// Run a saved task and wait for it, up to 10 minutes. Returns its exit code (None when
     /// it did not end or gave none) and its output.
     async fn run_saved(&self, id: &str, task: &str) -> Result<(Option<i32>, String)> {
@@ -725,6 +794,11 @@ impl Server {
                 break;
             }
         }
+        Ok((code, self.task_output(id, since).await?))
+    }
+
+    /// What the tasks of an app printed since `since`.
+    async fn task_output(&self, id: &str, since: u64) -> Result<String> {
         let lines: Vec<LogLine> = self
             .client
             .get(&format!(
@@ -737,7 +811,7 @@ impl Server {
             .filter(|l| l.task && l.ts >= since)
             .map(log_line)
             .collect();
-        Ok((code, output.join("\n")))
+        Ok(output.join("\n"))
     }
 }
 
@@ -825,20 +899,14 @@ fn summary(a: &AppView) -> Value {
             "built_commit": keeprun_core::build::short(b.built_commit.as_deref().unwrap_or("")),
             "commit": keeprun_core::build::short(&b.commit),
             "fix": if b.never_built() {
-                format!(
-                    "The app was never built here. Ask the user to run `keeprun update {}`, which installs and builds.",
-                    a.spec.id
-                )
+                "The app was never built here. Call update_app, which installs and builds.".into()
             } else if a.spec.update_task.as_ref() == Some(&b.task) {
                 format!(
-                    "The code changed since the app was last updated. Ask the user to run `keeprun update {}`, which pulls and runs the project's own \"{}\" task.",
-                    a.spec.id, b.task
+                    "The code changed since the app was last updated. Call update_app, which pulls and runs the project's own \"{}\" task.",
+                    b.task
                 )
             } else {
-                format!(
-                    "The code changed since the last build. Call run_task with \"{}\", then restart_app. Or ask the user to run `keeprun update {}`, which pulls, installs, builds, migrates and restarts.",
-                    b.task, a.spec.id
-                )
+                "The code changed since the last build. Call update_app, which pulls, runs the install, build and migrate steps it needs, and restarts the app.".into()
             },
         });
     }
@@ -885,6 +953,19 @@ fn detail(a: &AppView) -> Value {
     }
     if let Some(a) = &a.spec.run_as {
         v["runs_as"] = json!(a);
+    }
+    if a.update_owed {
+        v["update_owed"] = json!(true);
+    }
+    if let Some(u) = &a.update {
+        let mut last = json!({ "running": u.running, "started_at": time(u.started_at) });
+        if let Some(s) = &u.step {
+            last["step"] = json!(s);
+        }
+        if let Some(e) = &u.error {
+            last["error"] = json!(e);
+        }
+        v["last_update"] = last;
     }
     v["env_keys"] = json!(a.spec.env.keys().collect::<Vec<_>>());
     if let Some(f) = &a.spec.env_file {
@@ -949,6 +1030,38 @@ mod tests {
         assert!(text.contains("API_KEY"));
         assert!(!text.contains("secret-value"));
         assert!(text.contains("http://localhost:3000"));
+    }
+
+    /// Advice names a tool the server has, in the list of apps too.
+    #[tokio::test]
+    async fn advice_fits_the_tools() {
+        let server = |tasks| Server {
+            client: Client::new(keeprun_core::Settings::defaults(keeprun_core::Env::Dev)).unwrap(),
+            access: Access {
+                control: true,
+                tasks,
+            },
+            cwd: PathBuf::new(),
+        };
+        let mut a = app("web", r"C:\web");
+        a.build = Some(
+            serde_json::from_value(json!({
+                "task": "build", "stale": true, "commit": "b".repeat(40),
+                "built_commit": "a".repeat(40), "built_at": null
+            }))
+            .unwrap(),
+        );
+        for (tasks, says) in [(true, "update_app"), (false, "keeprun update web")] {
+            let s = server(tasks);
+            let has = s.tools().iter().any(|t| t["name"] == "update_app");
+            assert_eq!(has, tasks);
+            for v in [s.allowed(summary(&a), &a), s.detail(&a)] {
+                let fix = v["build_needed"]["fix"].as_str().unwrap().to_string();
+                assert!(fix.contains(says), "{fix}");
+            }
+        }
+        let refused = server(false).run("update_app", &json!({})).await;
+        assert!(refused.unwrap_err().to_string().contains("--allow-tasks"));
     }
 
     #[test]

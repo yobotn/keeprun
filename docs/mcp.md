@@ -35,7 +35,7 @@ without naming it.
 | Tool | What it does |
 |---|---|
 | `list_apps` | Every app with state, URL, folder, command and current errors |
-| `app_status` | State, URL, ports, CPU, memory, restarts, errors, health check, env variable names, tasks, copies running outside Keeprun, `migration_needed` when the database needs migrating, and `build_needed` when the code changed since the last build |
+| `app_status` | State, URL, ports, CPU, memory, restarts, errors, health check, env variable names, tasks, copies running outside Keeprun, `migration_needed` when the database needs migrating, `build_needed` when the code changed since the last build, and the last update with why it stopped |
 | `read_logs` | Recent output, with `tail`, `errors_only` (errors and their stack traces, not every stderr line) and `search` |
 | `get_errors` | Errors the app printed while running, as a ready fix prompt |
 | `list_events` | Started, stopped, crashed, restarted, config changed |
@@ -46,6 +46,7 @@ without naming it.
 | `restart_app` | Restart and wait until it runs. Returns the first output of the new run |
 | `add_app` | Add an app from a folder, or clone a Git URL first (`dir`, `branch`). Uses the project's `keeprun.json`, or detection without one; `mode` picks its commands when it names them per mode (default: the user's `keeprun mode`). Never prompts for credentials. `start` defaults to false, and is skipped when a copy of the app already runs outside Keeprun. Only with `--allow-tasks` |
 | `migrate_app` | Run the app's migrate task, then restart it. Returns the task output and the new run |
+| `update_app` | Bring the app to the newest code, as `keeprun update` does: pull (fast-forward only), run the install, build and migrate steps the change needs, restart. Never prompts for credentials and never discards local changes. Returns what was done, the output and the state. Only with `--allow-tasks` |
 | `run_task` | Run a saved task and return its output. Only with `--allow-tasks` |
 
 ## Options
@@ -53,13 +54,13 @@ without naming it.
 ```text
 keeprun mcp                  Read tools plus start, stop, restart and migrate
 keeprun mcp --read-only      Only status, logs, errors, events and ports (free_port only holds a port)
-keeprun mcp --allow-tasks    Also run saved tasks (build, migrate, test) and add apps
+keeprun mcp --allow-tasks    Also run saved tasks (build, migrate, test), update and add apps
 keeprun mcp --env dev        Use the dev agent
 ```
 
 `migrate_app` runs only the app's saved migrate task, and never one that creates, resets or rolls
-back migrations. See [Migrations](cli.md#migrations). Adding apps needs `--allow-tasks`,
-because an added project's `keeprun.json` names commands that then run. Removing apps, changing
+back migrations. See [Migrations](cli.md#migrations). Adding and updating apps
+needs `--allow-tasks`, because the commands and the code of the project then run. Removing apps, changing
 variables and running arbitrary commands are not available through MCP. Use the desktop app or
 the CLI for those.
 
