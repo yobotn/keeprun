@@ -400,10 +400,16 @@ pub fn plan(spec: &AppSpec, runs: bool, first: bool, r: &Request) -> Plan {
     plan
 }
 
+/// Whether the app has a build, or an update command of its own, that never ran here.
+pub fn never_built(spec: &AppSpec) -> bool {
+    (build_task(spec).is_some() && build::never_built(&spec.cwd))
+        || (code_task(spec).is_some() && build::output_missing(&spec.cwd, &spec.command))
+}
+
 /// Whether nothing was installed or built for the app yet, such as in a fresh clone.
 pub fn fresh(spec: &AppSpec) -> bool {
     build::packages_missing(&spec.cwd)
-        || (build_task(spec).is_some() && build::never_built(&spec.cwd))
+        || never_built(spec)
         || install_step(spec).is_some_and(|t| build::venv_missing(&spec.cwd, &t.command))
 }
 

@@ -148,7 +148,9 @@ pub fn never_built(cwd: &Path) -> bool {
     }
     if cwd.join("Cargo.toml").is_file() {
         // A member of a workspace builds into the folder of the workspace.
-        return !cwd.ancestors().any(|d| d.join("target").is_dir());
+        return !cwd
+            .ancestors()
+            .any(|d| d.join("target").is_dir() && d.join("Cargo.toml").is_file());
     }
     let project = std::fs::read_dir(cwd).is_ok_and(|entries| {
         entries.flatten().any(|e| {
@@ -159,6 +161,29 @@ pub fn never_built(cwd: &Path) -> bool {
         })
     });
     project && none(&["bin", "obj", "publish", "out"])
+}
+
+/// Whether `command` starts a program of the project that is not there, such as
+/// `target\release\app.exe` in a fresh clone: its build makes it.
+pub fn output_missing(cwd: &Path, command: &str) -> bool {
+    let command = command.trim_start();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => command.split_whitespace().next(),
+    }
+    .unwrap_or_default();
+    let path = cwd.join(program);
+    let exists = ["", ".exe", ".cmd", ".bat", ".com"].iter().any(|ext| {
+        let mut file = path.clone().into_os_string();
+        file.push(ext);
+        Path::new(&file).is_file()
+    });
+    // A variable or a cmd.exe construct is not plainly a file.
+    program.contains(['\\', '/'])
+        && !program.contains(['%', '(', ')', '&', '|', '<', '>', '=', '^', '!', '*', '?'])
+        && path.starts_with(cwd)
+        && cwd.is_dir()
+        && !exists
 }
 
 /// Whether the project builds a program Windows locks while it runs, so the app has to stop for
@@ -329,6 +354,34 @@ mod tests {
             name: name.into(),
             command: command.into(),
         }
+    }
+
+    #[test]
+    fn a_program_the_build_makes_says_whether_it_ran() {
+        let root = std::env::temp_dir().join(format!("keeprun-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("svc");
+        // The folder above has a "target" of something else.
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("Cargo.toml"), "").unwrap();
+        assert!(never_built(&cwd));
+        let run = r"target\release\svc --port 1";
+        assert!(output_missing(&cwd, run));
+        assert!(output_missing(&cwd, r#""bin/my app.exe" x"#));
+        for not_judged in [
+            "node server.js",
+            "start.cmd",
+            r"%TOOLS%\svc.exe",
+            r"C:\no-such-folder\svc.exe",
+            "",
+        ] {
+            assert!(!output_missing(&cwd, not_judged), "{not_judged}");
+        }
+        std::fs::create_dir_all(cwd.join(r"target\release")).unwrap();
+        std::fs::write(cwd.join(r"target\release\svc.exe"), "").unwrap();
+        assert!(!output_missing(&cwd, run) && !never_built(&cwd));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

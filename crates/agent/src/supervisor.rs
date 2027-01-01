@@ -2498,11 +2498,12 @@ impl Supervisor {
     /// known without a build task or update command, outside a Git repository, or for a development server.
     fn check_build(&self, m: &Managed) {
         self.check_deployed(m);
-        let (id, cwd, task, own) = {
+        let (id, cwd, command, task, own) = {
             let spec = m.spec.read().unwrap();
             let task = update::code_task(&spec).map(|t| t.name.clone());
             let own = update::update_task(&spec).is_some();
-            (spec.id.clone(), spec.cwd.clone(), task, own)
+            let command = spec.command.clone();
+            (spec.id.clone(), spec.cwd.clone(), command, task, own)
         };
         let status = task.and_then(|task| {
             let commit = build::head(&cwd)?;
@@ -2513,8 +2514,11 @@ impl Supervisor {
             let built = match built {
                 Some(b) => b,
                 // A fresh clone: nothing was built, so there is nothing to record. The
-                // project's own update command may build elsewhere, so it is not judged.
-                None if !own && build::never_built(&cwd) => {
+                // project's own update command may build elsewhere, so it is judged by the
+                // program it makes alone.
+                None if (!own && build::never_built(&cwd))
+                    || build::output_missing(&cwd, &command) =>
+                {
                     return Some(BuildStatus {
                         task,
                         commit,
