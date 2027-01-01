@@ -2,17 +2,16 @@
 //! also while the window is closed, fetch each app's repository and tell the user when a remote
 //! branch has commits to pull. Only fetches: the working tree never changes here.
 //!
-//! Apps that opted into automatic updates are checked every 15 minutes whatever the
-//! preference says, and updated when the check finds new commits: right away, or at the time
-//! of day the app's settings name. That is the one case where Keeprun changes a working tree
-//! on its own, and the app's own settings asked for it.
-//!
-//! This runs in the desktop shell, as the signed-in user, never in the agent: the service
-//! account has none of the user's Git credentials.
+//! Apps that opted into automatic updates are updated by the agent, also while this app is
+//! closed, and the user is told here what each update did. An app whose repository the agent
+//! cannot read, for want of the user's Git credentials, is this app's work: checked every 15
+//! minutes whatever the preference says, and updated when the check finds new commits, right
+//! away or at the time of day the app's settings name.
 
 use crate::app_update::{self, Progress, Updates};
 use keeprun_core::git::{GitStatus, Sync};
-use keeprun_core::model::{time_of_day, AppView};
+use keeprun_core::model::{AppView, NoticeKind};
+use keeprun_core::update::{due_day, MAX_TRIES};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -27,11 +26,6 @@ const FIRST: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(30);
 /// Apps with automatic updates are checked at least this often.
 const AUTO_CHECK: Duration = Duration::from_secs(15 * 60);
-/// A timed update runs within this many minutes after its time, once a day.
-const UPDATE_WINDOW_MINUTES: u32 = 60;
-/// Failed updates to one commit before the schedule waits for a newer one: each try may stop
-/// the app for its build.
-const MAX_TRIES: u32 = 3;
 
 /// Notification text from the UI, in its language.
 #[derive(Deserialize, Clone)]
@@ -275,12 +269,19 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
                 && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(minutes as u64 * 60));
             let auto_due = auto_last.is_none_or(|t| t.elapsed() >= AUTO_CHECK);
             if let Some(apps) = crate::tray::list_apps().await {
-                let automatic: Vec<AppView> = apps
+                let opted: Vec<AppView> = apps
                     .iter()
                     .filter(|a| a.spec.auto_update.is_some())
                     .cloned()
                     .collect();
-                let quiet: HashSet<String> = folders(&automatic)
+                // The others are the agent's.
+                let automatic: Vec<AppView> = opted
+                    .iter()
+                    .filter(|a| a.service_updates == Some(false))
+                    .cloned()
+                    .collect();
+                tell_agent_updates(&handle, &opted, &mut schedule);
+                let quiet: HashSet<String> = folders(&opted)
                     .into_iter()
                     .map(|(cwd, _)| cwd.to_lowercase())
                     .collect();
@@ -404,12 +405,38 @@ struct Schedule {
     tried: HashMap<String, u64>,
     /// The error last told per app: the same one is not told again.
     told_error: HashMap<String, String>,
+    /// When the agent's last automatic update ended, per app id, as last seen.
+    agent_ended: HashMap<String, Option<u64>>,
+}
+
+/// Tell the user about the automatic updates the agent did, and why it cannot do them. What
+/// ended before this app started is not news: the app's own page shows it.
+fn tell_agent_updates<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mut Schedule) {
+    for a in apps.iter().filter(|a| !a.spec.disabled) {
+        let id = &a.spec.id;
+        let run = a.update.as_ref().filter(|u| u.automatic && !u.running);
+        let at = run.and_then(|u| u.finished_at);
+        let before = sched.agent_ended.get(id).copied();
+        if at.is_some() || before.is_none() {
+            sched.agent_ended.insert(id.clone(), at);
+        }
+        if let (Some(run), Some(before)) = (run, before) {
+            if at != before {
+                notify_update(app, &a.spec.name, &app_update::ended(id, run), sched);
+            }
+        }
+        if a.service_updates == Some(true) {
+            let why = a.notices.iter().find(|n| n.kind == NoticeKind::AutoUpdate);
+            let cwd = a.spec.cwd.to_string_lossy();
+            app.state::<Remotes>()
+                .stuck(app, &cwd, &a.spec.name, why.map(|n| n.text.clone()));
+        }
+    }
 }
 
 /// Update the apps whose settings say so: right away when the last check found new commits,
 /// or at their time of day when there are new commits or the build is behind the code.
 async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mut Schedule) {
-    let now = time::OffsetDateTime::now_local().ok();
     for a in apps.iter().filter(|a| !a.spec.disabled) {
         let Some(when) = a.spec.auto_update.as_deref() else {
             continue;
@@ -435,24 +462,13 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
                 .as_ref()
                 .and_then(|c| c.status.as_ref())
                 .is_some_and(|s| s.sync == Sync::InSync);
-        let mut timed = None;
-        let go = if when == "now" {
-            (behind || owed) && sched.tried.get(id) != Some(&at)
-        } else {
-            let (Some((h, m)), Some(now)) = (time_of_day(when), now) else {
-                continue;
-            };
-            let Some((_, day)) = in_window(now, h, m) else {
-                continue;
-            };
-            // One try per check, so a failure is tried again after the next check within the
-            // hour, and not every half minute.
-            timed = Some(day);
-            (behind || owed)
-                && sched.ran_on.get(id) != Some(&day)
-                && sched.tried.get(id) != Some(&at)
+        let Some(timed) = due_day(when) else {
+            continue;
         };
-        if !go {
+        let ran = timed.is_some() && sched.ran_on.get(id) == timed.as_ref();
+        // One try per check, so a failure is tried again after the next check, and not every
+        // half minute.
+        if !(behind || owed) || ran || sched.tried.get(id) == Some(&at) {
             continue;
         }
         let result = app_update::run(app, id, false, true).await;
@@ -472,20 +488,6 @@ async fn update_due<R: Runtime>(app: &AppHandle<R>, apps: &[AppView], sched: &mu
         }
         notify_update(app, &a.spec.name, &p, sched);
     }
-}
-
-/// Whether `now` is within the hour after the time of day `h:m`: an update of another app, or
-/// a slow fetch, may hold the loop past the minute itself. Returns the minutes since that time
-/// and the day it fell on, which counts as the day of the update, also past midnight.
-fn in_window(now: time::OffsetDateTime, h: u8, m: u8) -> Option<(u32, i32)> {
-    let minute = u32::from(now.hour()) * 60 + u32::from(now.minute());
-    let target = u32::from(h) * 60 + u32::from(m);
-    let since = (minute + 24 * 60 - target) % (24 * 60);
-    if since >= UPDATE_WINDOW_MINUTES {
-        return None;
-    }
-    let at = now - time::Duration::minutes(i64::from(since));
-    Some((since, at.date().to_julian_day()))
 }
 
 /// Tell the user what an automatic update did, or why it stopped. A failure is told once.
@@ -572,25 +574,6 @@ mod tests {
             sync: if n > 0 { Sync::Behind } else { Sync::InSync },
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn timed_updates_run_within_the_hour_also_past_midnight() {
-        use time::macros::datetime;
-        let at = |t: time::PrimitiveDateTime| t.assume_utc();
-        let (since, day) = in_window(at(datetime!(2026-12-03 03:00)), 3, 0).unwrap();
-        assert_eq!(since, 0);
-        assert_eq!(
-            in_window(at(datetime!(2026-12-03 03:59)), 3, 0).unwrap().1,
-            day
-        );
-        assert!(in_window(at(datetime!(2026-12-03 04:00)), 3, 0).is_none());
-        assert!(in_window(at(datetime!(2026-12-03 02:59)), 3, 0).is_none());
-        // 23:30: the window runs into the next day, which still counts as the day before.
-        let (_, d1) = in_window(at(datetime!(2026-12-03 23:45)), 23, 30).unwrap();
-        let (since, d2) = in_window(at(datetime!(2026-12-04 00:20)), 23, 30).unwrap();
-        assert_eq!((since, d1), (50, d2));
-        assert!(in_window(at(datetime!(2026-12-04 00:30)), 23, 30).is_none());
     }
 
     #[test]

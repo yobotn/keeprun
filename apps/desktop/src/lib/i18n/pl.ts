@@ -473,7 +473,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "Gdy tylko pojawią się nowe commity",
   "settings.autoUpdateAt": "Codziennie o stałej porze",
   "settings.autoUpdateTime": "Godzina",
-  "settings.autoUpdateHint": "Sprawdza zdalną gałąź co 15 minut, dopóki działa aplikacja desktopowa, także przy zamkniętym oknie. Aktualizacja robi pull (tylko fast-forward), uruchamia zadania install, build i migrate, których wymaga zmiana, i uruchamia ponownie. Zatrzymuje się na pierwszym błędzie i o tym informuje. Nigdy nie scala, nie commituje ani nie pushuje.",
+  "settings.autoUpdateHint": "Sprawdza zdalną gałąź co 15 minut, także przy zamkniętej aplikacji desktopowej. Prywatne repozytorium wymaga do tego tokenu dostępu tylko do odczytu w tajnej zmiennej KEEPRUN_GIT_TOKEN. Aktualizacja robi pull (tylko fast-forward), uruchamia zadania install, build i migrate, których wymaga zmiana, i uruchamia ponownie. Zatrzymuje się na pierwszym błędzie i o tym informuje. Nigdy nie scala, nie commituje ani nie pushuje.",
   "settings.stopToBuild": "Zatrzymaj aplikację, gdy aktualizacja ją buduje",
   "settings.stopToBuildHint": "Dla aplikacji, których build nadpisuje serwowane pliki, np. Next.js: budowanie obok działającej aplikacji psuje ją do końca builda. Aplikacja jest zatrzymana na czas builda i uruchamia się potem, także gdy build się nie powiedzie.",
   "settings.updateHow": "Jak przebiega aktualizacja",

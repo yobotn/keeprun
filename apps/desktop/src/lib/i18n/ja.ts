@@ -452,7 +452,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "新しいコミットが見つかり次第",
   "settings.autoUpdateAt": "毎日決まった時刻に",
   "settings.autoUpdateTime": "時刻",
-  "settings.autoUpdateHint": "デスクトップアプリの実行中は、ウィンドウを閉じていても15分ごとにリモートブランチを確認します。更新では pull（fast-forward のみ）を行い、変更に必要な install、build、migrate タスクを実行して再起動します。最初の失敗で止まり、通知します。マージ、コミット、プッシュはしません。",
+  "settings.autoUpdateHint": "デスクトップアプリを終了していても、15分ごとにリモートブランチを確認します。非公開リポジトリの場合は、シークレット変数 KEEPRUN_GIT_TOKEN に読み取り専用のアクセストークンが必要です。更新では pull（fast-forward のみ）を行い、変更に必要な install、build、migrate タスクを実行して再起動します。最初の失敗で止まり、通知します。マージ、コミット、プッシュはしません。",
   "settings.stopToBuild": "更新がビルドする間アプリを停止する",
   "settings.stopToBuildHint": "ビルドが配信中のファイルを上書きするアプリ（Next.js など）向けです。実行中のアプリの横でビルドすると、ビルドが終わるまでアプリが壊れます。ビルド中はアプリを停止し、ビルドが失敗しても後で起動します。",
   "settings.updateHow": "更新の実行方法",

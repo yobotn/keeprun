@@ -452,7 +452,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "一旦发现新提交",
   "settings.autoUpdateAt": "每天在固定时间",
   "settings.autoUpdateTime": "时间",
-  "settings.autoUpdateHint": "桌面应用运行期间（即使窗口已关闭）每 15 分钟检查一次远程分支。更新会拉取（仅快进），运行此次变更需要的 install、build 和 migrate 任务，然后重启。遇到第一个失败就停止并通知你。从不合并、提交或推送。",
+  "settings.autoUpdateHint": "每 15 分钟检查一次远程分支，桌面应用关闭时也会检查。私有仓库需要在机密变量 KEEPRUN_GIT_TOKEN 中保存只读访问令牌。更新会拉取（仅快进），运行此次变更需要的 install、build 和 migrate 任务，然后重启。遇到第一个失败就停止并通知你。从不合并、提交或推送。",
   "settings.stopToBuild": "更新构建时停止应用",
   "settings.stopToBuildHint": "适用于构建会覆盖其所提供文件的应用，例如 Next.js：在运行中的应用旁构建会让它在构建结束前无法正常工作。构建期间应用会停止，构建结束后再启动，构建失败时也会启动。",
   "settings.updateHow": "更新的运行方式",

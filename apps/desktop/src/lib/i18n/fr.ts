@@ -473,7 +473,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "Dès que de nouveaux commits sont trouvés",
   "settings.autoUpdateAt": "Chaque jour à une heure fixe",
   "settings.autoUpdateTime": "Heure",
-  "settings.autoUpdateHint": "Vérifie la branche distante toutes les 15 minutes tant que l'app de bureau tourne, fenêtre fermée comprise. Une mise à jour fait un pull (avance rapide seulement), lance les tâches install, build et migrate dont le changement a besoin, et redémarre. Elle s'arrête au premier échec et vous prévient. Jamais de merge, de commit ni de push.",
+  "settings.autoUpdateHint": "Vérifie la branche distante toutes les 15 minutes, même quand l'app de bureau est fermée. Pour un dépôt privé, il faut un jeton d'accès en lecture seule dans la variable secrète KEEPRUN_GIT_TOKEN. Une mise à jour fait un pull (avance rapide seulement), lance les tâches install, build et migrate dont le changement a besoin, et redémarre. Elle s'arrête au premier échec et vous prévient. Jamais de merge, de commit ni de push.",
   "settings.stopToBuild": "Arrêter l'app pendant qu'une mise à jour la construit",
   "settings.stopToBuildHint": "Pour les apps dont le build écrase les fichiers qu'elles servent, comme Next.js : construire à côté de l'app en marche la casse jusqu'à la fin du build. L'app est arrêtée pendant le build et redémarre ensuite, même si le build échoue.",
   "settings.updateHow": "Déroulement d'une mise à jour",

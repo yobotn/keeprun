@@ -452,7 +452,7 @@ export const en = {
   "settings.autoUpdateNow": "As soon as new commits are found",
   "settings.autoUpdateAt": "Every day at a set time",
   "settings.autoUpdateTime": "Time of day",
-  "settings.autoUpdateHint": "Checks the remote branch every 15 minutes while the desktop app runs, also with the window closed. An update pulls (fast-forward only), runs the install, build and migrate tasks the change needs, and restarts. It stops at the first failure and tells you. Never merges, commits or pushes.",
+  "settings.autoUpdateHint": "Checks the remote branch every 15 minutes, also with the desktop app closed. For a private repository, that needs a read-only access token in the secret variable KEEPRUN_GIT_TOKEN. An update pulls (fast-forward only), runs the install, build and migrate tasks the change needs, and restarts. It stops at the first failure and tells you. Never merges, commits or pushes.",
   "settings.stopToBuild": "Stop the app while an update builds it",
   "settings.stopToBuildHint": "For apps whose build writes over the files they serve, such as Next.js: building beside the running app breaks it until the build ends. The app is down for the build, and starts again afterwards, also when the build fails.",
   "settings.updateHow": "How an update runs",

@@ -820,8 +820,9 @@ const PLAYBOOK_END: &str = r#"## 4. On the server
   [an account of its own](cli.md#run-as-another-account).
 - **The app folder.** Folders directly under a drive are often writable by every user, and
   Keeprun runs what is in them with full rights. The Overview tab warns about it.
-- **Access to the repository.** The clone and every pull run as you. A private repository needs a
-  Git sign-in on the server with an account that can read it.
+- **Access to the repository.** The clone and every pull you ask for run as you. A private
+  repository needs a Git sign-in on the server with an account that can read it. For
+  [automatic updates](cli.md#updates) with nobody signed in, it needs a read-only access token.
 - **Data.** Keep the app's data out of Git and in one folder, and back it up before an update that
   migrates. An update that fails keeps the running version, but nothing undoes a migration.
 - **`.env`.** Copy `.env.example`, and fill it in on the server.

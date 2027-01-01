@@ -19,6 +19,7 @@ mod job;
 mod pipe;
 mod port;
 mod preflight;
+mod pull;
 mod runas;
 mod service;
 mod supervisor;
@@ -82,6 +83,17 @@ enum Cmd {
     /// Used by the agent to run an app as another account. Do not run by hand.
     #[command(hide = true)]
     ExecAs,
+    /// Used by the agent to run Git in an app's folder, with the app's rights. Do not run by
+    /// hand.
+    #[command(hide = true)]
+    Git {
+        /// Fast-forward the branch. Without it: only fetch.
+        #[arg(long)]
+        pull: bool,
+        /// The commit of the last finished update.
+        #[arg(long)]
+        since: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -97,6 +109,10 @@ fn main() -> Result<()> {
             }
         }
     }
+    if let Some(Cmd::Git { pull, since }) = cli.cmd {
+        pull::helper(pull, since);
+        return Ok(());
+    }
     if let Some(env) = cli.env {
         std::env::set_var("KEEPRUN_ENV", env.as_str());
     }
@@ -111,7 +127,7 @@ fn main() -> Result<()> {
             }))
         }
         Cmd::Service => service::run_dispatcher(settings),
-        Cmd::ExecAs => unreachable!("handled above"),
+        Cmd::ExecAs | Cmd::Git { .. } => unreachable!("handled above"),
         Cmd::Install {
             no_start,
             grant_user,
@@ -272,6 +288,7 @@ pub async fn serve(
     sup.autostart()?;
     sup.watch_copies();
     sup.watch_health();
+    sup.watch_updates();
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {

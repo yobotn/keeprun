@@ -213,8 +213,8 @@ enum Cmd {
         #[arg(long, value_name = "TASK")]
         before_start: Option<String>,
         /// Update the app on its own when its remote branch has new commits: "now" (as soon as
-        /// the desktop app's check finds them), a time of day such as 03:00, or "none". Needs
-        /// the desktop app running, which does the pull as you.
+        /// a check finds them), a time of day such as 03:00, or "none". A private repository
+        /// needs a read-only access token in the secret variable KEEPRUN_GIT_TOKEN.
         #[arg(long, value_name = "WHEN")]
         auto_update: Option<String>,
         /// Stop the app before an update builds it, and start it again afterwards: true or
@@ -2661,7 +2661,7 @@ fn update_allowed(v: &AppView, restart: bool, migrate: bool) -> Result<()> {
             bail!("{id} updates with its own {t} task, which restarts the app itself. Run the update without --no-restart.");
         }
     }
-    if v.update.as_ref().is_some_and(|u| u.running) {
+    if v.pulling || v.update.as_ref().is_some_and(|u| u.running) {
         bail!("{id} is being updated already.");
     }
     if let Some(t) = v.task.as_ref().filter(|t| t.running) {
@@ -2682,22 +2682,7 @@ async fn pull_app(v: &AppView, interactive: bool) -> Result<keeprun_core::git::P
             if e == "no-git" {
                 return anyhow::anyhow!("Git is not installed or not on PATH.");
             }
-            match keeprun_core::git::blocked_pull(&cwd, &e) {
-                Some(b) => anyhow::anyhow!(
-                    "Git did not pull in {}: the pull would overwrite changes made to these files on this computer: {}. {}",
-                    cwd.display(),
-                    b.files.join(", "),
-                    if b.tools_only {
-                        format!(
-                            "Only npm and TypeScript tools rewrite these files by themselves. Discard their changes with git checkout -- {}, then update again.",
-                            b.files.join(" ")
-                        )
-                    } else {
-                        "Commit, stash or undo the changes, then update again.".to_string()
-                    }
-                ),
-                None => anyhow::anyhow!("git pull in {}: {e}", cwd.display()),
-            }
+            anyhow::anyhow!("{}", keeprun_core::git::explain_pull(&cwd, &e))
         })
     })
     .await?

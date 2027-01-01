@@ -304,8 +304,8 @@ reported, not touched.
 - **What runs.** `keeprun update <app>` and **Update and restart** fast-forward the branch,
   then run `install` when a lockfile or other dependency list changed, `build` when the app has
   one, `migrate` when a migration changed, and restart the app when it runs. The Tasks tab and
-  `keeprun tasks <app>` show which commands these are. Each task shows in the app's task log. Git runs as you, with your credentials: in the
-  desktop app or the CLI, never in the agent. The steps after the pull run in the agent, so
+  `keeprun tasks <app>` show which commands these are. Each task shows in the app's task log. Git runs as you, with your credentials, in the
+  desktop app or the CLI. The steps after the pull run in the agent, so
   closing the terminal or the desktop app does not stop them.
 - **After a failed step.** The app runs on as it was. Keeprun knows the commit of the last update
   that finished, so the next `keeprun update`, or **Try again** on the Git row, runs everything
@@ -334,10 +334,18 @@ reported, not touched.
   it updates within the hour after that time when there are new commits or the build is
   behind the code, once a day, which is
   the right choice for a production app: a predictable window, and a restart that bothers
-  nobody. The desktop app does the work, as the signed-in user, while it runs, also in the
-  notification area with the window closed: it checks such apps every 15 minutes whatever the
-  background check preference says, and sends a Windows notification with what an update did
-  or why it stopped. Nothing updates while the desktop app is closed.
+  nobody. The agent does the work, so nobody has to be signed in: it checks such apps every 15
+  minutes, as the account the app runs as. The Events tab and the Overview tab say what an
+  update did or why it stopped, and the desktop app sends a Windows notification while it runs.
+  Git must be installed for all users of the computer.
+- **Automatic updates from a private repository.** The agent has no Git sign-in. Give the app a
+  read-only access token for its repository, such as a fine-grained GitHub token with read access
+  to **Contents**, as the secret variable `KEEPRUN_GIT_TOKEN`: in the app's Settings, or with
+  `keeprun env <app> --secret --set KEEPRUN_GIT_TOKEN=<token>`. It is stored encrypted, like every
+  secret. Keeprun sends it only to the host of the app's remote, over https, and does not pass it
+  to the app or its tasks. A host that wants a user name too takes `name:token`. Without a token,
+  or with an SSH remote, the app says so on its Overview tab, and the desktop app does its
+  updates while it runs, with your sign-in.
 - **While it builds.** A .NET, Rust or Go app is stopped for its build and started again, since
   Windows locks a program that runs. Any other app keeps running during the build and restarts once
   the chain is done, so a failed step leaves it on the code it runs. Some tools, Next.js among
@@ -372,7 +380,7 @@ keeprun set hr-portal --update-task update --update-self-restart true
 - **Same triggers, same log.** `keeprun update`, **Update and restart** and automatic updates all
   run it. Its output is in the app's log, and a notification says how an automatic update ended.
   When it exits with an error, the update stops there and Keeprun does not restart the app.
-- **Leave the pull to Keeprun.** Keeprun pulls first, as you, with your Git credentials. The
+- **Leave the pull to Keeprun.** Keeprun pulls first. The
   command then runs in the agent, as LocalSystem, where Git has no credentials and refuses
   repositories another account owns. A script that also pulls needs a way to skip that part.
 - **Behind the code.** Keeprun remembers the commit the command last succeeded on. When the

@@ -469,7 +469,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "En cuanto se encuentren commits nuevos",
   "settings.autoUpdateAt": "Cada día a una hora fija",
   "settings.autoUpdateTime": "Hora",
-  "settings.autoUpdateHint": "Comprueba la rama remota cada 15 minutos mientras la app de escritorio está abierta, también con la ventana cerrada. Una actualización hace pull (solo avance rápido), ejecuta las tareas install, build y migrate que el cambio necesita, y reinicia. Se detiene en el primer fallo y te avisa. Nunca hace merge, commit ni push.",
+  "settings.autoUpdateHint": "Comprueba la rama remota cada 15 minutos, también con la app de escritorio cerrada. Para un repositorio privado hace falta un token de acceso de solo lectura en la variable secreta KEEPRUN_GIT_TOKEN. Una actualización hace pull (solo avance rápido), ejecuta las tareas install, build y migrate que el cambio necesita, y reinicia. Se detiene en el primer fallo y te avisa. Nunca hace merge, commit ni push.",
   "settings.stopToBuild": "Detener la app mientras una actualización la compila",
   "settings.stopToBuildHint": "Para apps cuya compilación sobrescribe los archivos que sirven, como Next.js: compilar junto a la app en marcha la rompe hasta que termina. La app se detiene durante la compilación y se inicia después, también si la compilación falla.",
   "settings.updateHow": "Cómo se ejecuta una actualización",

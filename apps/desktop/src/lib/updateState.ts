@@ -11,7 +11,7 @@ const fromAgent = (id: string, r: UpdateRun): AppUpdate => ({
   step: r.step ?? null,
   startedAt: r.started_at,
   finishedAt: r.finished_at ?? null,
-  automatic: false,
+  automatic: r.automatic ?? false,
   commits: r.commits ?? 0,
   done: (r.done ?? []).map(kind),
   notes: r.notes ?? [],

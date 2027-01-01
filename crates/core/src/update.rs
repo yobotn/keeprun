@@ -2,9 +2,10 @@
 //!
 //! One chain, the same from the CLI, the desktop app and its schedule: pull, install when a
 //! dependency list changed, build when the app has a build task, migrate when a migration
-//! changed, then restart. The pull runs in the client, as the signed-in user, who has the Git
-//! credentials. Everything after it runs in the agent, so closing the client never leaves an
-//! app half updated. The chain stops at the first step that fails.
+//! changed, then restart. The pull of an update somebody asks for runs in the client, as the
+//! signed-in user, who has the Git credentials; that of an automatic one runs in the agent when
+//! its Git can read the repository. Everything after it runs in the agent, so closing the
+//! client never leaves an app half updated. The chain stops at the first step that fails.
 //!
 //! The agent keeps the commit of the last update that finished. What an update has to do is
 //! what changed since that commit, not since the last pull: an update that failed, a pull from
@@ -141,6 +142,9 @@ pub struct Request {
     /// The agent saves it before it plans the steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<UpdateApp>,
+    /// The agent's own schedule asks, not a person.
+    #[serde(skip)]
+    pub automatic: bool,
 }
 
 fn yes() -> bool {
@@ -156,6 +160,7 @@ impl Default for Request {
             restart: true,
             migrate: true,
             settings: None,
+            automatic: false,
         }
     }
 }
@@ -213,6 +218,40 @@ pub struct Run {
     /// Failed updates to this commit in a row, this one included.
     #[serde(default)]
     pub tries: u32,
+    /// Started by the agent's own schedule.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
+}
+
+/// Failed updates to one commit before the schedule waits for a newer one: each try may stop
+/// the app for its build.
+pub const MAX_TRIES: u32 = 3;
+
+/// A timed update runs within this many minutes after its time, once a day.
+const WINDOW_MINUTES: u32 = 60;
+
+/// Whether an app's `auto_update` lets it update at this moment. None: not now. A timed update
+/// comes with the day it counts for, so it runs once a day; "now" has none.
+pub fn due_day(when: &str) -> Option<Option<i32>> {
+    if when == "now" {
+        return Some(None);
+    }
+    let (h, m) = crate::model::time_of_day(when)?;
+    window_day(time::OffsetDateTime::now_local().ok()?, h, m).map(Some)
+}
+
+/// The day of the time `h:m` when `now` is within the hour after it: an update of another app,
+/// or a slow fetch, may hold the schedule past the minute itself. Past midnight it is still the
+/// day before.
+fn window_day(now: time::OffsetDateTime, h: u8, m: u8) -> Option<i32> {
+    let minute = u32::from(now.hour()) * 60 + u32::from(now.minute());
+    let target = u32::from(h) * 60 + u32::from(m);
+    let since = (minute + 24 * 60 - target) % (24 * 60);
+    (since < WINDOW_MINUTES).then(|| {
+        (now - time::Duration::minutes(i64::from(since)))
+            .date()
+            .to_julian_day()
+    })
 }
 
 /// Answer to `POST /apps/{id}/update`.
@@ -390,6 +429,24 @@ pub fn summary(commits: u32, done: &[Step]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_updates_run_within_the_hour_also_past_midnight() {
+        use time::macros::datetime;
+        let at = |t: time::PrimitiveDateTime| t.assume_utc();
+        let day = window_day(at(datetime!(2026-12-03 03:00)), 3, 0);
+        assert!(day.is_some());
+        assert_eq!(window_day(at(datetime!(2026-12-03 03:59)), 3, 0), day);
+        assert_eq!(window_day(at(datetime!(2026-12-03 04:00)), 3, 0), None);
+        assert_eq!(window_day(at(datetime!(2026-12-03 02:59)), 3, 0), None);
+        // 23:30: the window runs into the next day, which still counts as the day before.
+        let late = window_day(at(datetime!(2026-12-03 23:45)), 23, 30);
+        assert!(late.is_some());
+        assert_eq!(window_day(at(datetime!(2026-12-04 00:20)), 23, 30), late);
+        assert_eq!(window_day(at(datetime!(2026-12-04 00:30)), 23, 30), None);
+        assert_eq!(due_day("now"), Some(None));
+        assert_eq!(due_day("soon"), None);
+    }
 
     fn app(tasks: &[(&str, &str)]) -> AppSpec {
         serde_json::from_value(serde_json::json!({

@@ -454,7 +454,7 @@ const tr: Catalog = {
   "settings.autoUpdateNow": "Yeni commit'ler bulunur bulunmaz",
   "settings.autoUpdateAt": "Her gün belirli bir saatte",
   "settings.autoUpdateTime": "Saat",
-  "settings.autoUpdateHint": "Masaüstü uygulaması çalıştığı sürece, pencere kapalıyken de, uzak dalı 15 dakikada bir denetler. Güncelleme pull yapar (yalnızca fast-forward), değişikliğin gerektirdiği install, build ve migrate görevlerini çalıştırır ve yeniden başlatır. İlk hatada durur ve size bildirir. Asla merge, commit veya push yapmaz.",
+  "settings.autoUpdateHint": "Masaüstü uygulaması kapalıyken de uzak dalı 15 dakikada bir denetler. Özel bir depo için bunun gizli KEEPRUN_GIT_TOKEN değişkeninde salt okunur bir erişim belirteci olması gerekir. Güncelleme pull yapar (yalnızca fast-forward), değişikliğin gerektirdiği install, build ve migrate görevlerini çalıştırır ve yeniden başlatır. İlk hatada durur ve size bildirir. Asla merge, commit veya push yapmaz.",
   "settings.stopToBuild": "Güncelleme derlerken uygulamayı durdur",
   "settings.stopToBuildHint": "Derlemesi sunduğu dosyaların üzerine yazan uygulamalar için, örneğin Next.js: çalışan uygulamanın yanında derlemek onu derleme bitene kadar bozar. Uygulama derleme boyunca durur ve derleme başarısız olsa da sonra yeniden başlar.",
   "settings.updateHow": "Güncelleme nasıl çalışır",

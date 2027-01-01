@@ -141,6 +141,68 @@ Check 'Back to LocalSystem' { (& $kr run smoke-runas -- @who 2>&1 | Out-String) 
 & $kr rm smoke-runas *> $null
 Remove-Item -Recurse -Force $limited -ErrorAction SilentlyContinue
 
+# Automatic updates by the service alone: no desktop app, and repositories that belong to other
+# accounts than the one Git runs as. Once as LocalSystem, once as the app's own account.
+$auto = Join-Path $env:SystemDrive 'keeprun-smoke-auto'
+Remove-Item -Recurse -Force $auto -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $auto | Out-Null
+icacls $auto /grant '*S-1-5-20:(OI)(CI)M' *> $null
+$g = '-c', 'user.name=smoke', '-c', 'user.email=smoke@example.com', '-c', 'core.autocrlf=false'
+function Get-App([string]$id) { & $kr --json list | Out-String | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -eq $id }
+function Publish-Version([string]$src, [string]$version) {
+    Set-Content "$src\run.cmd" "@echo code $version`r`n@ping -n 600 127.0.0.1 > nul"
+    Set-Content "$src\keeprun.json" '{ "run": "run.cmd", "build": "echo built" }'
+    git -C $src add . *> $null
+    git -C $src @g commit -qm $version *> $null
+}
+# The account Git runs as owns the repository it fetches from, as Git demands for a local one.
+$cases = @(
+    @{ Id = 'smoke-auto'; Git = '*S-1-5-18'; Folder = '*S-1-5-20'; RunAs = 'none' },
+    @{ Id = 'smoke-auto-as'; Git = '*S-1-5-20'; Folder = '*S-1-5-18'; RunAs = 'NetworkService' }
+)
+foreach ($c in $cases) {
+    $src = "$auto\$($c.Id)-src"; $origin = "$auto\$($c.Id).git"; $clone = "$auto\$($c.Id)"
+    git init -q -b main $src *> $null
+    Publish-Version $src 'v1'
+    git clone -q --bare $src $origin *> $null
+    git clone -q $origin $clone *> $null
+    & $kr add $c.Id --cwd $clone *> $null
+    & $kr set $c.Id --run-as $c.RunAs *> $null
+    & $kr start $c.Id *> $null
+    Publish-Version $src 'v2'
+    git -C $src push -q $origin main *> $null
+    icacls $origin /setowner $c.Git /T /C /Q *> $null
+    icacls $clone /setowner $c.Folder /T /C /Q *> $null
+    & $kr set $c.Id --auto-update now *> $null
+}
+foreach ($c in $cases) {
+    $a = $null
+    for ($i = 0; $i -lt 90; $i++) {
+        $a = Get-App $c.Id
+        if ($a.update -and -not $a.update.running) { break }
+        Start-Sleep -Seconds 1
+    }
+    $text = & $kr logs $c.Id -n 100 | Out-String
+    Check "$($c.Id): the service updates the app on its own" { $a.update.automatic -and -not $a.update.error -and $a.service_updates }
+    Check "$($c.Id): the new code runs, and the log begins with it" { $a.state -eq 'running' -and $text -match 'code v2' -and $text -notmatch 'code v1' }
+    Check "$($c.Id): the events name the update" { (& $kr events $c.Id -n 20 | Out-String) -match 'New commits: 1' }
+    if ($failed) { Write-Host ($a | ConvertTo-Json -Depth 6); Write-Host $text }
+    & $kr stop $c.Id *> $null
+    & $kr rm $c.Id *> $null
+}
+Remove-Item -Recurse -Force $auto -ErrorAction SilentlyContinue
+
+# An app that stays down is an error in the Windows Event Log.
+& $kr add smoke-down --cwd $app -- exit 4 *> $null
+& $kr set smoke-down --max-restarts 1 *> $null
+& $kr start smoke-down *> $null
+for ($i = 0; $i -lt 40 -and (Get-App 'smoke-down').state -ne 'failed'; $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep -Seconds 1
+Check 'An app that stays down is in the Event Log' {
+    [bool](Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Keeprun'; Level = 2 } -MaxEvents 5 -ErrorAction Stop | Where-Object { $_.Message -match 'smoke-down' })
+}
+& $kr rm smoke-down *> $null
+
 # An account outside Keeprun Users is refused by Windows and told why; once in the group, it
 # gets in through the pipe's client access (not the Administrators entry), and agent.log names it.
 $outsider = 'krsmoke' + (Get-Random -Maximum 99999)

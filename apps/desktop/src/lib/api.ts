@@ -174,6 +174,8 @@ export interface UpdateRun {
   notes: UpdateNote[];
   error?: string | null;
   failed?: string | null;
+  /** Started by the agent's own schedule. */
+  automatic?: boolean;
 }
 
 /** Local changes that stopped a pull. */
@@ -275,6 +277,10 @@ export interface AppView extends AppSpec {
   update?: UpdateRun | null;
   /** The checked-out commit is not the one the app was last updated to. */
   update_owed?: boolean;
+  /** With automatic updates: whether the agent does them, or the desktop app while it runs. */
+  service_updates?: boolean | null;
+  /** The agent pulls the app's repository now. */
+  pulling?: boolean;
   port_mismatch?: PortMismatch | null;
   /** Where a running app is in starting up. Missing when it does not run, or nothing tells. */
   phase?: RunPhase | null;
@@ -288,7 +294,7 @@ export interface AppView extends AppSpec {
 
 /** Something about the folder, a command or the port that will make a start or a task fail. */
 export interface Notice {
-  kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use" | "project_file" | "secret_unreadable";
+  kind: "folder_missing" | "folder_open" | "folder_access" | "git_owner" | "program_missing" | "port_in_use" | "project_file" | "secret_unreadable" | "auto_update";
   /** What is wrong and what to do. From the agent, in English. */
   text: string;
   /** A command that fixes it, to copy into a terminal. */

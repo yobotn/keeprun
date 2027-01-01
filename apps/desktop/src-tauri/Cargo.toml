@@ -25,5 +25,5 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["time", "sync"] }
 futures-util = "0.3"
-time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
+time = { version = "0.3", features = ["formatting"] }
 winreg = "0.56"

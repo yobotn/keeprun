@@ -451,7 +451,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "새 커밋이 발견되는 즉시",
   "settings.autoUpdateAt": "매일 정해진 시각에",
   "settings.autoUpdateTime": "시각",
-  "settings.autoUpdateHint": "데스크톱 앱이 실행 중인 동안 창이 닫혀 있어도 15분마다 원격 브랜치를 확인합니다. 업데이트는 pull(fast-forward만)을 하고, 변경에 필요한 install, build, migrate 작업을 실행한 뒤 다시 시작합니다. 첫 실패에서 멈추고 알려 줍니다. 병합, 커밋, 푸시는 하지 않습니다.",
+  "settings.autoUpdateHint": "데스크톱 앱이 닫혀 있어도 15분마다 원격 브랜치를 확인합니다. 비공개 저장소라면 비밀 변수 KEEPRUN_GIT_TOKEN에 읽기 전용 액세스 토큰이 필요합니다. 업데이트는 pull(fast-forward만)을 하고, 변경에 필요한 install, build, migrate 작업을 실행한 뒤 다시 시작합니다. 첫 실패에서 멈추고 알려 줍니다. 병합, 커밋, 푸시는 하지 않습니다.",
   "settings.stopToBuild": "업데이트가 빌드하는 동안 앱 중지",
   "settings.stopToBuildHint": "빌드가 제공 중인 파일을 덮어쓰는 앱(예: Next.js)용입니다. 실행 중인 앱 옆에서 빌드하면 빌드가 끝날 때까지 앱이 깨집니다. 빌드 동안 앱을 중지하고, 빌드가 실패해도 이후 다시 시작합니다.",
   "settings.updateHow": "업데이트 실행 방법",

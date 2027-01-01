@@ -154,7 +154,7 @@ async fn chain<R: Runtime>(
 ) -> Result<(), (Option<String>, String)> {
     let agent = Agent::new();
     let view = agent.app(&p.id).await.map_err(|e| (None, e))?;
-    if view.update.as_ref().is_some_and(|u| u.running) {
+    if view.pulling || view.update.as_ref().is_some_and(|u| u.running) {
         return Err((None, "This app is being updated already.".into()));
     }
     if view.task.as_ref().is_some_and(|t| t.running) {
@@ -228,6 +228,22 @@ async fn chain<R: Runtime>(
         Some(e) => Err((run.failed, e)),
         None => Ok(()),
     }
+}
+
+/// An update the agent did on its own.
+pub fn ended(id: &str, run: &Run) -> Progress {
+    let mut p = Progress {
+        id: id.to_string(),
+        started_at: run.started_at,
+        finished_at: run.finished_at,
+        automatic: true,
+        commits: run.commits,
+        error: run.error.clone(),
+        failed: run.failed.clone(),
+        ..Default::default()
+    };
+    follow(&mut p, run);
+    p
 }
 
 /// Where the update in the agent is.

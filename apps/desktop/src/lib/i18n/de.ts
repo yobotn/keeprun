@@ -454,7 +454,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "Sobald neue Commits gefunden werden",
   "settings.autoUpdateAt": "Täglich zu einer festen Uhrzeit",
   "settings.autoUpdateTime": "Uhrzeit",
-  "settings.autoUpdateHint": "Prüft den Remote-Branch alle 15 Minuten, solange die Desktop-App läuft, auch bei geschlossenem Fenster. Eine Aktualisierung macht einen Pull (nur Fast-Forward), führt die Tasks install, build und migrate aus, die die Änderung braucht, und startet neu. Beim ersten Fehler hält sie an und sagt Bescheid. Nie Merge, Commit oder Push.",
+  "settings.autoUpdateHint": "Prüft den Remote-Branch alle 15 Minuten, auch bei beendeter Desktop-App. Für ein privates Repository braucht das ein Zugriffstoken mit Leserecht in der geheimen Variable KEEPRUN_GIT_TOKEN. Eine Aktualisierung macht einen Pull (nur Fast-Forward), führt die Tasks install, build und migrate aus, die die Änderung braucht, und startet neu. Beim ersten Fehler hält sie an und sagt Bescheid. Nie Merge, Commit oder Push.",
   "settings.stopToBuild": "App anhalten, während eine Aktualisierung sie baut",
   "settings.stopToBuildHint": "Für Apps, deren Build die Dateien überschreibt, die sie ausliefern, etwa Next.js: ein Build neben der laufenden App macht sie bis zum Ende des Builds kaputt. Die App ist während des Builds aus und startet danach wieder, auch wenn der Build fehlschlägt.",
   "settings.updateHow": "So läuft eine Aktualisierung",

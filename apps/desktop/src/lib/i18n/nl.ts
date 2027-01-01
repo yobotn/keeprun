@@ -454,7 +454,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "Zodra nieuwe commits worden gevonden",
   "settings.autoUpdateAt": "Elke dag op een vast tijdstip",
   "settings.autoUpdateTime": "Tijdstip",
-  "settings.autoUpdateHint": "Controleert de remote branch elke 15 minuten zolang de desktop-app draait, ook met het venster gesloten. Een update doet een pull (alleen fast-forward), voert de taken install, build en migrate uit die de wijziging nodig heeft, en herstart. Stopt bij de eerste fout en meldt dat. Nooit mergen, committen of pushen.",
+  "settings.autoUpdateHint": "Controleert de remote branch elke 15 minuten, ook als de desktop-app is afgesloten. Voor een privérepository is daarvoor een alleen-lezen toegangstoken nodig in de geheime variabele KEEPRUN_GIT_TOKEN. Een update doet een pull (alleen fast-forward), voert de taken install, build en migrate uit die de wijziging nodig heeft, en herstart. Stopt bij de eerste fout en meldt dat. Nooit mergen, committen of pushen.",
   "settings.stopToBuild": "App stoppen terwijl een update hem bouwt",
   "settings.stopToBuildHint": "Voor apps waarvan de build de bestanden overschrijft die ze serveren, zoals Next.js: bouwen naast de draaiende app breekt hem tot de build klaar is. De app staat stil tijdens de build en start daarna weer, ook als de build mislukt.",
   "settings.updateHow": "Hoe een update verloopt",

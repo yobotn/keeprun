@@ -184,6 +184,7 @@ impl Supervisor {
                 commits: req.commits,
                 notes: plan.notes,
                 tries,
+                automatic: req.automatic,
                 ..Default::default()
             });
             self.save_deploy(id, &d);

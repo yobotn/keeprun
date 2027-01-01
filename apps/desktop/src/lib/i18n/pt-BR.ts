@@ -465,7 +465,7 @@ const catalog: Catalog = {
   "settings.autoUpdateNow": "Assim que novos commits forem encontrados",
   "settings.autoUpdateAt": "Todo dia em um horário fixo",
   "settings.autoUpdateTime": "Horário",
-  "settings.autoUpdateHint": "Verifica a branch remota a cada 15 minutos enquanto o app desktop estiver aberto, mesmo com a janela fechada. Uma atualização faz pull (só fast-forward), executa as tarefas install, build e migrate que a mudança precisa, e reinicia. Para na primeira falha e avisa você. Nunca faz merge, commit nem push.",
+  "settings.autoUpdateHint": "Verifica a branch remota a cada 15 minutos, mesmo com o app desktop fechado. Para um repositório privado, isso exige um token de acesso somente leitura na variável secreta KEEPRUN_GIT_TOKEN. Uma atualização faz pull (só fast-forward), executa as tarefas install, build e migrate que a mudança precisa, e reinicia. Para na primeira falha e avisa você. Nunca faz merge, commit nem push.",
   "settings.stopToBuild": "Parar o app enquanto uma atualização o compila",
   "settings.stopToBuildHint": "Para apps cujo build sobrescreve os arquivos que servem, como Next.js: compilar ao lado do app em execução o quebra até o build terminar. O app fica parado durante o build e inicia depois, mesmo se o build falhar.",
   "settings.updateHow": "Como uma atualização roda",

@@ -16,6 +16,10 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
 tokio-tungstenite = "0.26"
+time = { version = "0.3", features = ["local-offset"] }
+
+[dev-dependencies]
+time = { version = "0.3", features = ["macros"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"

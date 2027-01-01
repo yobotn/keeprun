@@ -4,6 +4,7 @@
 //! again when the agent starts (boot, crash, upgrade) if `autostart` is on. An app the user
 //! stopped stays stopped. Agent shutdown does not change desired state.
 
+mod auto;
 mod deploy;
 
 use crate::copies;
@@ -133,6 +134,8 @@ struct Managed {
     /// task or a Git repository.
     build: Mutex<Option<BuildStatus>>,
     deploy: Mutex<deploy::Deploy>,
+    /// Automatic updates. Never locked together with another of these.
+    auto: Mutex<auto::Auto>,
     /// What will make a start or a task fail, from the last check.
     notices: Mutex<Vec<Notice>>,
 }
@@ -508,11 +511,19 @@ impl Managed {
         cache.vars.clone()
     }
 
+    /// An update is at its pull or at a step after it.
+    fn updating(&self) -> bool {
+        let pulling = self.auto.lock().unwrap().pulling;
+        pulling || self.deploy.lock().unwrap().running()
+    }
+
     /// What a process of this app gets: the env file, overridden by the app variables.
     fn effective_env(&self, spec: &AppSpec) -> (EnvVars, Option<Result<EnvVars, String>>) {
         let file = self.file_env(spec);
         let mut env = file.clone().and_then(Result::ok).unwrap_or_default();
         env.extend(spec.env.clone());
+        // Keeprun's own, for the pull: see `pull`.
+        env.retain(|k, _| !is_git_token(k));
         // As in a terminal with the project's Python environment active.
         if let Some(scripts) = keeprun_core::detect::venv_scripts(&spec.cwd) {
             let own = env
@@ -658,8 +669,14 @@ impl Managed {
             new_files,
             task,
         });
+        let (service_updates, pulling) = {
+            let a = self.auto.lock().unwrap();
+            (a.own, a.pulling)
+        };
         let deploy = self.deploy.lock().unwrap();
         AppView {
+            service_updates,
+            pulling,
             update: deploy.last.clone(),
             deployed: deploy.deployed.clone(),
             update_owed: deploy.owed(),
@@ -790,6 +807,7 @@ impl Supervisor {
             migration_files: Mutex::default(),
             build: Mutex::default(),
             deploy,
+            auto: Mutex::default(),
             notices: Mutex::default(),
         })
     }
@@ -1285,7 +1303,7 @@ impl Supervisor {
             }
             Err(e) => return Err(e),
         };
-        if m.deploy.lock().unwrap().running() {
+        if m.updating() {
             return Err(SupError::Conflict(format!(
                 "\"{id}\" is being updated. Wait for the update to end before removing the app."
             )));
@@ -2038,7 +2056,7 @@ impl Supervisor {
     /// With `restart`, the app restarts once the task succeeds, or starts if it ended or failed.
     pub fn run_task(self: &Arc<Self>, id: &str, req: RunTask) -> Result<AppView, SupError> {
         let m = self.get(id)?;
-        if m.deploy.lock().unwrap().running() {
+        if m.updating() {
             return Err(SupError::Conflict(format!(
                 "\"{id}\" is being updated. Wait for the update to end, then run the task."
             )));
@@ -2542,6 +2560,7 @@ impl Supervisor {
                 },
             );
         }
+        found.extend(m.auto.lock().unwrap().notice.clone());
         *m.notices.lock().unwrap() = found;
     }
 
@@ -3000,10 +3019,19 @@ fn clean_tasks(tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, SupError> {
     Ok(out)
 }
 
+fn is_git_token(key: &str) -> bool {
+    key.eq_ignore_ascii_case(keeprun_core::model::GIT_TOKEN)
+}
+
 fn needs_restart(a: &AppSpec, b: &AppSpec) -> bool {
+    let env = |s: &AppSpec| {
+        let mut env = s.env.clone();
+        env.retain(|k, _| !is_git_token(k));
+        env
+    };
     a.cwd != b.cwd
         || a.command != b.command
-        || a.env != b.env
+        || env(a) != env(b)
         || a.env_file != b.env_file
         || a.run_as != b.run_as
 }

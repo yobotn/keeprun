@@ -95,7 +95,8 @@ pub struct AppSpec {
     pub before_start: Option<String>,
     /// Bring the app to the new commits on its remote branch without being asked: "now", as
     /// soon as a background check finds them, or a local time of day such as "03:00". The
-    /// desktop app does it, as the signed-in user: pull, install, build, migrate, restart.
+    /// agent does it: pull, install, build, migrate, restart. For a repository it cannot read,
+    /// the desktop app does, as the signed-in user, while it runs.
     /// None: only when the user clicks Update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<String>,
@@ -138,6 +139,11 @@ pub struct Applied {
     #[serde(default)]
     pub update_restarts: bool,
 }
+
+/// The variable of an app that holds a read-only access token for its Git repository, with which
+/// the agent pulls a private one for an automatic update. Keeprun's own: the app and its tasks
+/// do not get it.
+pub const GIT_TOKEN: &str = "KEEPRUN_GIT_TOKEN";
 
 /// Whether an `auto_update` value is "now" or a time of day "HH:MM".
 pub fn valid_auto_update(v: &str) -> bool {
@@ -416,6 +422,14 @@ pub struct AppView {
     /// The checked-out commit is not the deployed one: an update has steps to run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_owed: bool,
+    /// For an app with automatic updates, whether the agent does them itself. False: its Git
+    /// cannot read the remote, so the desktop app does them while it runs. None before the
+    /// first check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_updates: Option<bool>,
+    /// The agent pulls the app's repository now, for an automatic update.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pulling: bool,
     /// The app runs, but not on the port it is set to: its command or code sets its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_mismatch: Option<PortMismatch>,
@@ -476,6 +490,8 @@ pub enum NoticeKind {
     PortInUse,
     /// keeprun.json says something else than the app's settings, or is not valid.
     ProjectFile,
+    /// An app that should update on its own cannot, or only while the desktop app runs.
+    AutoUpdate,
     /// A saved secret cannot be read, e.g. after the data folder moved to another computer.
     SecretUnreadable,
 }
@@ -704,22 +720,9 @@ impl EventKind {
         }
     }
 
+    /// The kind `as_str` wrote.
     pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "added" => EventKind::Added,
-            "config-changed" => EventKind::ConfigChanged,
-            "started" => EventKind::Started,
-            "start-failed" => EventKind::StartFailed,
-            "stopped" => EventKind::Stopped,
-            "exited" => EventKind::Exited,
-            "crashed" => EventKind::Crashed,
-            "restarted" => EventKind::Restarted,
-            "failed" => EventKind::Failed,
-            "task-started" => EventKind::TaskStarted,
-            "task-finished" => EventKind::TaskFinished,
-            "task-failed" => EventKind::TaskFailed,
-            _ => return None,
-        })
+        serde_json::from_value(s.into()).ok()
     }
 }
 

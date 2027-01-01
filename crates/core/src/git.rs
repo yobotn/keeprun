@@ -1,15 +1,15 @@
 //! Git state of an app folder, and pulling it. The desktop app and the CLI run this as the
-//! signed-in user, never the agent: the service account has none of the user's credentials,
-//! and Git refuses repositories owned by another account.
+//! signed-in user, with their credentials. The agent runs it for automatic updates only, in a
+//! process of its own with the rights of the app: see its `pull` module.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// How the branch compares with its remote, from the remote-tracking refs of the last fetch.
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Sync {
     /// Same commit as the upstream branch.
@@ -32,7 +32,7 @@ pub enum Sync {
     Detached,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct GitStatus {
     /// None on a detached HEAD.
     pub branch: Option<String>,
@@ -49,7 +49,7 @@ pub struct GitStatus {
     pub default_branch: Option<String>,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Commit {
     pub hash: String,
     pub subject: String,
@@ -58,7 +58,7 @@ pub struct Commit {
     pub time: u64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Pulled {
     /// New commits on this branch.
     pub commits: u32,
@@ -492,6 +492,40 @@ pub fn blocked_pull(cwd: &Path, error: &str) -> Option<Blocked> {
         return None;
     }
     local_changes(cwd).ok().filter(|b| !b.files.is_empty())
+}
+
+/// Why a pull failed, with what to do when local changes stopped it.
+pub fn explain_pull(cwd: &Path, error: &str) -> String {
+    match blocked_pull(cwd, error) {
+        Some(b) => format!(
+            "Git did not pull in {}: the pull would overwrite changes made to these files on this computer: {}. {}",
+            cwd.display(),
+            b.files.join(", "),
+            if b.tools_only {
+                format!(
+                    "Only npm and TypeScript tools rewrite these files by themselves. Discard their changes with git checkout -- {}, then update again.",
+                    b.files.join(" ")
+                )
+            } else {
+                "Commit, stash or undo the changes, then update again.".to_string()
+            }
+        ),
+        None => format!("git pull in {}: {error}", cwd.display()),
+    }
+}
+
+/// The address the checked-out branch is pulled from.
+pub fn remote_url(cwd: &Path) -> Option<String> {
+    let ask = |args: &[&str]| {
+        git(cwd, args, false, QUICK)
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    };
+    let remote = ask(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .and_then(|b| ask(&["config", "--get", &format!("branch.{b}.remote")]))
+        .unwrap_or_else(|| "origin".into());
+    ask(&["remote", "get-url", "--", &remote])
 }
 
 /// Discard the local changes of files tools rewrite, with `git checkout -- <files>`, so a pull
