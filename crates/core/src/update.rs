@@ -543,7 +543,10 @@ mod tests {
 
         // The command puts the new code live: no restart, and none is claimed.
         a.update_self_restart = true;
-        assert_eq!(plan(&a, true, false, &r).steps, [update.clone()]);
+        assert_eq!(
+            plan(&a, true, false, &r).steps,
+            std::slice::from_ref(&update)
+        );
 
         // Stopped for the update: it starts again whoever restarts it otherwise.
         a.stop_to_build = true;
