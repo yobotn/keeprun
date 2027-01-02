@@ -118,6 +118,9 @@ work when the service runs as LocalSystem, which does not see per-user tools on 
 - When the database needs migrating, because the app prints an error such as
   `relation "users" does not exist` or a new migration file arrived, the Overview tab says so
   and offers **Migrate and restart**. See [Migrations](cli.md#migrations).
+- When the Overview warns about anything, **Copy fix prompt** at its top copies one prompt for
+  your coding agent with all of it: printed errors, the database, the build, the port, the env
+  file and every other notice you did not dismiss.
 - When something else runs a copy of the app, such as `npm run dev` started by a coding agent,
   the Overview tab says so and offers **End it**. **Tell coding agents** adds a note to the
   app's `CLAUDE.md` or `AGENTS.md` so they use Keeprun instead, or connect them with the

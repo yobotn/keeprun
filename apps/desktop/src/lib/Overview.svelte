@@ -20,6 +20,7 @@
     type GitStatus,
   } from "./api";
   import { codeState } from "./codeState";
+  import { fixPrompt, hasProblems } from "./fixPrompt";
   import { shownUpdate } from "./updateState";
   import { t } from "./i18n/index.svelte";
   import type { Key } from "./i18n/en";
@@ -95,7 +96,7 @@
     setTimeout(() => (copied = ""), 1200);
   }
 
-  // Errors while running: copy a ready prompt for a coding agent, or dismiss.
+  // Anything wrong: copy one ready prompt for a coding agent with all of it. An error can also be dismissed.
   let issueError = $state("");
   let switchingPort = $state(false);
   const reservedPort = $derived(app.issue?.hint === "reserved-port" && !isAutoPort(app.env.PORT));
@@ -114,16 +115,17 @@
     }
   }
   let promptCopied = $state(false);
+  let promptError = $state("");
   async function copyPrompt() {
-    issueError = "";
+    promptError = "";
     try {
-      const r = await api.issue(app.id);
-      if (!r.prompt) return;
-      await navigator.clipboard.writeText(r.prompt);
+      const prompt = fixPrompt(app, await api.issue(app.id), notices);
+      if (!prompt) return;
+      await navigator.clipboard.writeText(prompt);
       promptCopied = true;
       setTimeout(() => (promptCopied = false), 2000);
     } catch (e) {
-      issueError = (e as Error).message;
+      promptError = (e as Error).message;
     }
   }
   // The app ignores the port Keeprun gives it, or listens only on this computer: a prompt
@@ -314,6 +316,16 @@
 </script>
 
 <div class="flex-1 overflow-auto px-6 py-5">
+  <!-- One prompt for everything below. Not while work runs, or while a coding agent is on it already. -->
+  {#if code.kind !== "busy" && !agentWorking && hasProblems(app, notices)}
+    <div class="mb-4 flex items-center justify-end gap-3">
+      {#if promptError}<p class="selectable min-w-0 text-xs text-danger" role="alert">{promptError}</p>{/if}
+      <button class="btn btn-primary shrink-0" onclick={copyPrompt} title={t("overview.copyPromptHint")}>
+        <Copy size={13} aria-hidden="true" />
+        {promptCopied ? t("common.copied") : t("overview.copyPrompt")}
+      </button>
+    </div>
+  {/if}
   {#if app.state === "restarting" && app.failure}
     <!-- Not up since the agent started: the agent says why, and keeps trying. -->
     <p class="selectable alert mb-4" role="alert" dir="ltr">{app.failure}</p>
@@ -494,12 +506,7 @@
           <p class="selectable mt-0.5 truncate font-mono text-[12px]" dir="ltr" title={pm.pinned_by.text}>{pm.pinned_by.text}</p>
         {/if}
         <p class="mt-1 text-xs opacity-80">{t("overview.portMismatchHint")}</p>
-        {#if portError}<p class="selectable mt-2 text-xs text-danger" role="alert">{portError}</p>{/if}
       </div>
-      <button class="btn btn-primary shrink-0" onclick={copyPortPrompt} title={t("overview.portPromptHint")}>
-        <Copy size={13} />
-        {portPromptCopied ? t("common.copied") : t("overview.copyPrompt")}
-      </button>
     </div>
   {/if}
 
@@ -533,10 +540,6 @@
               {t("overview.useFreePort")}
             </button>
           {/if}
-          <button class="btn {reservedPort ? '' : 'btn-primary'}" onclick={copyPrompt} title={t("overview.copyPromptHint")}>
-            <Copy size={13} />
-            {promptCopied ? t("common.copied") : t("overview.copyPrompt")}
-          </button>
           <button class="text-xs hover:underline" onclick={dismissIssue}>{t("overview.dismiss")}</button>
         </div>
       </div>
